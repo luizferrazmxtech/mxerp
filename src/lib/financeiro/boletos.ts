@@ -24,6 +24,17 @@ const API = "/cobranca/v3/cobrancas";
 const D = (v: number) => new Prisma.Decimal(v.toFixed(2));
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const so = (s: string | null | undefined) => (s ?? "").replace(/\D/g, "");
+/**
+ * Texto que vai para o registro do boleto (pagador e mensagem): só ASCII. O registro na rede bancária não aceita
+ * travessão, "nº", aspas curvas etc.; com eles o Inter devolve o código da cobrança, mas ela fica parada em
+ * EM_PROCESSAMENTO (e nem dá para cancelar).
+ */
+export function textoBoleto(s: string | null | undefined, max: number) {
+  return (s ?? "")
+    .replace(/[º°]/g, "o").replace(/ª/g, "a").replace(/[\u2010-\u2015\u2212]/g, "-").replace(/[\u2018\u2019\u00b4`]/g, "'").replace(/[\u201c\u201d]/g, '"')
+    .normalize("NFD").replace(/[\u0300-\u036f]/g, "")
+    .replace(/[^\x20-\x7e]/g, " ").replace(/\s+/g, " ").trim().slice(0, max).trim();
+}
 
 /** Situações em que o boleto ainda pode ser pago. */
 export const ATIVOS = ["EMITINDO", "EM_PROCESSAMENTO", "A_RECEBER", "ATRASADO", "PROTESTO"];
@@ -108,10 +119,11 @@ export function pagadorInter(p: PessoaBoleto | null) {
   if (faltam.length) throw new BoletoError(`Complete o cadastro de ${p.nome} para emitir o boleto: ${faltam.join(", ")}`);
   const fone = so(p.celular || p.telefone).replace(/^55(?=\d{10,11}$)/, "");
   return {
-    cpfCnpj: doc, tipoPessoa: doc.length === 11 ? "FISICA" : "JURIDICA", nome: p.nome.slice(0, 100),
-    endereco: p.logradouro!.trim().slice(0, 90), numero: (p.numero ?? "").trim().slice(0, 10) || undefined, complemento: (p.complemento ?? "").trim().slice(0, 30) || undefined,
-    bairro: (p.bairro ?? "").trim().slice(0, 60) || undefined, cidade: p.cidade!.trim().slice(0, 60), uf: p.uf!.trim().toUpperCase(), cep,
-    email: p.email?.trim() || undefined,
+    cpfCnpj: doc, tipoPessoa: doc.length === 11 ? "FISICA" : "JURIDICA", nome: textoBoleto(p.nome, 100),
+    endereco: textoBoleto(p.logradouro, 90), numero: textoBoleto(p.numero, 10) || undefined, complemento: textoBoleto(p.complemento, 30) || undefined,
+    bairro: textoBoleto(p.bairro, 60) || undefined, cidade: textoBoleto(p.cidade, 60), uf: p.uf!.trim().toUpperCase(), cep,
+    // um e-mail só (cadastro às vezes tem "a@x.com; b@y.com")
+    email: (p.email ?? "").split(/[;,\s]+/).find((e) => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(e)) || undefined,
     ...(fone.length === 10 || fone.length === 11 ? { ddd: fone.slice(0, 2), telefone: fone.slice(2) } : {}),
   };
 }
@@ -164,8 +176,8 @@ export async function emitirBoleto(lancamentoId: string, opts: { cliente?: Clien
       seuNumero: b.seuNumero, valorNominal: Math.round(valor * 100) / 100, dataVencimento: iso(l.vencimento),
       numDiasAgenda: Math.max(0, Math.min(60, a.diasBaixa)), pagador,
       mensagem: {
-        linha1: descricaoParcela(l).slice(0, 78), ...(a.mensagemBoleto ? { linha2: a.mensagemBoleto.slice(0, 78) } : {}),
-        ...Object.fromEntries(refs.map((r, i) => [`linha${i + 3}`, r.slice(0, 78)])),
+        linha1: textoBoleto(descricaoParcela(l), 78), ...(a.mensagemBoleto ? { linha2: textoBoleto(a.mensagemBoleto, 78) } : {}),
+        ...Object.fromEntries(refs.map((r, i) => [`linha${i + 3}`, textoBoleto(r, 78)])),
       },
       ...(a.multaPct > 0 ? { multa: { codigo: "PERCENTUAL", taxa: a.multaPct } } : {}),
       ...(a.jurosMesPct > 0 ? { mora: { codigo: "TAXAMENSAL", taxa: a.jurosMesPct } } : {}),

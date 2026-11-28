@@ -43,3 +43,21 @@ export async function cancelarBoletoAcao(boletoId: string) {
     return { ok: true, mensagem: ROTULO_BOLETO[b!.situacao] ?? b!.situacao };
   } catch (e) { return msg(e); }
 }
+
+/**
+ * Boleto parado em EM_PROCESSAMENTO no Inter (que não deixa cancelar nesse estado): solta da parcela e emite
+ * outro. O antigo vira órfão e a rotina de hora em hora o cancela no Inter assim que ele sair do processamento.
+ */
+export async function substituirBoletoTravadoAcao(boletoId: string) {
+  await exigirUsuario(["ADMIN", "GERENTE"]);
+  try {
+    const b = await atualizarBoleto(boletoId).catch(() => prisma.boleto.findUniqueOrThrow({ where: { id: boletoId } }));
+    if (b.situacao !== "EM_PROCESSAMENTO") { revalidar(); return { ok: false, mensagem: `O boleto não está mais em processamento: ${ROTULO_BOLETO[b.situacao] ?? b.situacao}.` }; }
+    if (Date.now() - b.createdAt.getTime() < 30 * 60000) return { ok: false, mensagem: "O Inter costuma levar alguns minutos: espere 30 minutos desde a emissão antes de trocar o boleto." };
+    if (!b.lancamentoId) return { ok: false, mensagem: "Este boleto já foi solto da parcela." };
+    await prisma.boleto.update({ where: { id: b.id }, data: { lancamentoId: null, erro: "Substituído por outro boleto: será cancelado no Inter quando sair do processamento" } });
+    const novo = await emitirBoleto(b.lancamentoId);
+    revalidar();
+    return { ok: true, mensagem: `Novo boleto: ${ROTULO_BOLETO[novo.situacao] ?? novo.situacao} (nº ${novo.seuNumero}).` };
+  } catch (e) { revalidar(); return msg(e); }
+}
