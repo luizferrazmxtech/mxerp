@@ -30,7 +30,7 @@ import CopiarLink from "@/components/orcamentos/CopiarLink";
 import FormAnotacaoOrc from "@/components/orcamentos/FormAnotacaoOrc";
 import { avisoSituacao, baseVendas, tituloVendas } from "@/components/vendas/ListaVendas";
 import BoletoParcela from "@/components/BoletoParcela";
-import { baseLinks, boletosDisponiveis } from "@/lib/financeiro/boletos";
+import { atualizarEmProcessamento, baseLinks, boletosDisponiveis } from "@/lib/financeiro/boletos";
 import EnviosDaVenda from "@/components/frete/EnviosDaVenda";
 import { freteAtivo } from "@/lib/frete/melhorEnvio";
 
@@ -58,6 +58,7 @@ export default async function VerVenda({ params, searchParams }: { params: Promi
     },
   });
   if (!v) notFound();
+  await atualizarEmProcessamento((await prisma.lancamento.findMany({ where: { origemTipo: "VENDA", origemId: id }, select: { id: true } })).map((l) => l.id));
   const [situacoes, criador, empresa, anexos, anotacoes, campos, modelo, lancamentos, reservas, orcamento] = await Promise.all([
     prisma.situacaoVendaConfig.findMany({ orderBy: { ordem: "asc" } }),
     v.criadoPorId ? prisma.usuario.findUnique({ where: { id: v.criadoPorId }, select: { nome: true } }) : null,
