@@ -25,9 +25,8 @@ const D = (v: number) => new Prisma.Decimal(v.toFixed(2));
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const so = (s: string | null | undefined) => (s ?? "").replace(/\D/g, "");
 /**
- * Texto que vai para o registro do boleto (pagador e mensagem): só ASCII. O registro na rede bancária não aceita
- * travessão, "nº", aspas curvas etc.; com eles o Inter devolve o código da cobrança, mas ela fica parada em
- * EM_PROCESSAMENTO (e nem dá para cancelar).
+ * Texto que vai para o registro do boleto (pagador e mensagem): só ASCII, como no padrão de registro bancário
+ * (sem acentos, travessão, "nº", aspas curvas). Precaução: a mensagem com "nº" e travessão registrou normal no teste.
  */
 export function textoBoleto(s: string | null | undefined, max: number) {
   return (s ?? "")
