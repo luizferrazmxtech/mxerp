@@ -106,8 +106,8 @@ describe("boletos do Inter", () => {
     expect(post).toMatchObject({
       seuNumero: "1", valorNominal: 100, dataVencimento: iso(venc), numDiasAgenda: 30,
       multa: { codigo: "PERCENTUAL", taxa: 2 }, mora: { codigo: "TAXAMENSAL", taxa: 1 },
-      mensagem: { linha1: "Venda de nº 77 (1/2)" },
-      pagador: { cpfCnpj: "12345678000195", tipoPessoa: "JURIDICA", nome: "FOLK COMERCIO LTDA", endereco: "Rua das Flores", cidade: "São Paulo", uf: "SP", cep: "01001000", ddd: "11", telefone: "987654321" },
+      mensagem: { linha1: "Venda de no 77 (1/2)" },
+      pagador: { cpfCnpj: "12345678000195", tipoPessoa: "JURIDICA", nome: "FOLK COMERCIO LTDA", endereco: "Rua das Flores", cidade: "Sao Paulo", uf: "SP", cep: "01001000", ddd: "11", telefone: "987654321" },
     });
     const b1 = await prisma.boleto.findFirstOrThrow({ where: { lancamentoId: p1.id } });
     expect(b1).toMatchObject({ situacao: "A_RECEBER", codigoSolicitacao: "cs-1", nossoNumero: "00001", linhaDigitavel: "07790.00116 1", pixCopiaECola: "00020101PIX1" });

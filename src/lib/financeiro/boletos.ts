@@ -493,12 +493,13 @@ export async function sincronizarBoletos(opts: { dias?: number; cliente?: Client
     if (ctx.ajustes.emitirBoletos) {
       const empresas = await empresasDoInter(ctx.interId);
       const ls = await prisma.lancamento.findMany({
-        where: { tipo: "RECEBER", pagoEm: null, idLegado: null, formaPagamento: { boletoInter: true }, boletos: { none: {} }, vencimento: { gte: diaSP() },
+        where: { tipo: "RECEBER", pagoEm: null, idLegado: null, formaPagamento: { boletoInter: true }, boletos: { every: { situacao: "FALHA_EMISSAO" } }, vencimento: { gte: diaSP() },
           OR: [{ empresaId: { in: empresas.ids } }, ...(empresas.semEmpresa ? [{ empresaId: null }] : [])],
           createdAt: { gte: ctx.ajustes.boletosDesde && ctx.ajustes.boletosDesde > somarDias(fim, -7) ? ctx.ajustes.boletosDesde : somarDias(fim, -7) } },
-        select: { id: true }, take: 100,
+        select: { id: true, _count: { select: { boletos: true } } }, take: 100,
       });
-      for (const l of ls) { try { await emitirBoleto(l.id, { cliente: ctx.cliente }); res.emitidos++; } catch (e) { res.erros.push(e instanceof Error ? e.message : String(e)); } }
+      // sem boleto, ou só com "falha na emissão" do próprio Inter (registro fora do ar): tenta de novo, até 3 vezes
+      for (const l of ls.filter((x) => x._count.boletos < 3)) { try { await emitirBoleto(l.id, { cliente: ctx.cliente }); res.emitidos++; } catch (e) { res.erros.push(e instanceof Error ? e.message : String(e)); } }
     }
   } catch (e) {
     res.erros.unshift(e instanceof BoletoError ? e.message : mensagemErro(e));
