@@ -179,26 +179,52 @@ export function infoCertificado(pem: string) {
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
+/**
+ * Tokens do Inter guardados no processo, por conta (base + client_id) e conjunto de escopos. Cada tela cria um
+ * ClienteInter novo: sem isto, toda consulta pedia um token e o Inter, que limita os pedidos de token, devolvia 429.
+ */
+const tokensGuardados = new Map<string, { valor: string; expira: number }>();
+const tokensPedindo = new Map<string, Promise<string>>();
+
 export class ClienteInter {
-  /** Um token por conjunto de escopos: se a integração não tiver a permissão de boletos, o extrato continua funcionando. */
-  private tokens = new Map<string, { valor: string; expira: number }>();
   constructor(private cfg: Config, private transporte: TransporteInter = transporteMtls(cfg)) {}
 
   get configuracao() { return this.cfg; }
 
   private async obterToken(escopo = ESCOPO_EXTRATO) {
-    const t = this.tokens.get(escopo);
+    const chave = `${this.cfg.base}|${this.cfg.clientId}|${escopo}`;
+    const t = tokensGuardados.get(chave);
     if (t && t.expira > Date.now() + 60000) return t.valor;
+    // pedidos ao mesmo tempo (várias parcelas, agendador e tela) esperam o mesmo token
+    const pendente = tokensPedindo.get(chave);
+    if (pendente) return pendente;
+    const p = this.pedirToken(escopo, chave).finally(() => tokensPedindo.delete(chave));
+    tokensPedindo.set(chave, p);
+    return p;
+  }
+
+  private async pedirToken(escopo: string, chave: string) {
     const corpo = new URLSearchParams({ client_id: this.cfg.clientId, client_secret: this.cfg.clientSecret, grant_type: "client_credentials", scope: escopo }).toString();
     const r = await this.transporte("POST", `${this.cfg.base}/oauth/v2/token`, { "Content-Type": "application/x-www-form-urlencoded" }, corpo);
+    if (r.status === 429) throw new Error("O Inter limitou os pedidos por alguns instantes (HTTP 429): tente de novo em 1 minuto");
     if (r.status !== 200) throw new Error(`Inter recusou a autenticação (HTTP ${r.status}): ${explicar(r, escopo)}`);
     const j = JSON.parse(r.corpo) as { access_token: string; expires_in?: number };
-    this.tokens.set(escopo, { valor: j.access_token, expira: Date.now() + (j.expires_in ?? 3600) * 1000 });
+    tokensGuardados.set(chave, { valor: j.access_token, expira: Date.now() + (j.expires_in ?? 3600) * 1000 });
     return j.access_token;
   }
 
   /** Chamada autenticada à API (o corpo vai em JSON). */
-  async chamar(metodo: MetodoHttp, caminho: string, opts: { escopo?: string; params?: Record<string, string | number>; json?: unknown } = {}) {
+  async chamar(metodo: MetodoHttp, caminho: string, opts: { escopo?: string; params?: Record<string, string | number>; json?: unknown } = {}, novaTentativa = true): ReturnType<TransporteInter> {
+    const r = await this.chamarUmaVez(metodo, caminho, opts);
+    // token guardado que o Inter não aceita mais (credencial trocada): pede outro uma vez
+    if (r.status === 401 && novaTentativa) {
+      tokensGuardados.delete(`${this.cfg.base}|${this.cfg.clientId}|${opts.escopo ?? ESCOPO_EXTRATO}`);
+      return this.chamar(metodo, caminho, opts, false);
+    }
+    return r;
+  }
+
+  private async chamarUmaVez(metodo: MetodoHttp, caminho: string, opts: { escopo?: string; params?: Record<string, string | number>; json?: unknown }) {
     const headers: Record<string, string> = { Authorization: `Bearer ${await this.obterToken(opts.escopo)}`, Accept: "application/json" };
     if (this.cfg.conta) headers["x-conta-corrente"] = this.cfg.conta;
     if (opts.json !== undefined) headers["Content-Type"] = "application/json";
