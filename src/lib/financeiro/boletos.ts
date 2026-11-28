@@ -25,9 +25,8 @@ const D = (v: number) => new Prisma.Decimal(v.toFixed(2));
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const so = (s: string | null | undefined) => (s ?? "").replace(/\D/g, "");
 /**
- * Texto que vai para o registro do boleto (pagador e mensagem): só ASCII. O registro na rede bancária não aceita
- * travessão, "nº", aspas curvas etc.; com eles o Inter devolve o código da cobrança, mas ela fica parada em
- * EM_PROCESSAMENTO (e nem dá para cancelar).
+ * Texto que vai para o registro do boleto (pagador e mensagem): só ASCII, como no padrão de registro bancário
+ * (sem acentos, travessão, "nº", aspas curvas). Precaução: a mensagem com "nº" e travessão registrou normal no teste.
  */
 export function textoBoleto(s: string | null | undefined, max: number) {
   return (s ?? "")
@@ -168,21 +167,9 @@ export async function emitirBoleto(lancamentoId: string, opts: { cliente?: Clien
   try {
     if (valor < 2.5) throw new BoletoError("O Inter só registra boletos a partir de R$ 2,50");
     if (l.vencimento < hoje) throw new BoletoError(`O vencimento (${l.vencimento.toLocaleDateString("pt-BR", { timeZone: "UTC" })}) já passou: altere a data da parcela para emitir o boleto`);
-    const pagador = pagadorInter(l.pessoa);
-    const a = ctx.ajustes;
-    // título agrupado: as vendas/OS que geraram as contas saem nas linhas 3 a 5 da mensagem do boleto
-    const refs = l.origemTipo === "AGRUPAMENTO" ? (await (await import("./agrupar")).referenciasBoleto(l.id)).slice(0, 3) : [];
-    const corpo = {
-      seuNumero: b.seuNumero, valorNominal: Math.round(valor * 100) / 100, dataVencimento: iso(l.vencimento),
-      numDiasAgenda: Math.max(0, Math.min(60, a.diasBaixa)), pagador,
-      mensagem: {
-        linha1: textoBoleto(descricaoParcela(l), 78), ...(a.mensagemBoleto ? { linha2: textoBoleto(a.mensagemBoleto, 78) } : {}),
-        ...Object.fromEntries(refs.map((r, i) => [`linha${i + 3}`, textoBoleto(r, 78)])),
-      },
-      ...(a.multaPct > 0 ? { multa: { codigo: "PERCENTUAL", taxa: a.multaPct } } : {}),
-      ...(a.jurosMesPct > 0 ? { mora: { codigo: "TAXAMENSAL", taxa: a.jurosMesPct } } : {}),
-    };
+    const corpo = await corpoCobranca(l, b.seuNumero, ctx.ajustes);
     const r = await chamar(ctx, "POST", API, { json: corpo });
+    console.info(`[boleto ${b.id}] POST ${API} (inter ${ctx.interId}) -> HTTP ${r.status} ${r.corpo.slice(0, 300)} | corpo ${JSON.stringify({ ...corpo, pagador: { ...corpo.pagador, cpfCnpj: "***" } })}`);
     if (r.status !== 200 && r.status !== 201) falha("não registrou o boleto", r);
     const { codigoSolicitacao } = JSON.parse(r.corpo) as { codigoSolicitacao?: string };
     if (!codigoSolicitacao) throw new BoletoError(`Inter: resposta sem código da cobrança: ${r.corpo.slice(0, 200)}`);
@@ -195,6 +182,46 @@ export async function emitirBoleto(lancamentoId: string, opts: { cliente?: Clien
     await prisma.boleto.update({ where: { id: b.id }, data: { situacao: "ERRO", erro: m.slice(0, 500) } });
     throw new BoletoError(m);
   }
+}
+
+/** Corpo do POST da cobrança (também usado no diagnóstico, para comparar boletos que saíram com os que travaram). */
+export async function corpoCobranca(l: NonNullable<Awaited<ReturnType<typeof lancamentoComTudo>>>, seuNumero: string, a: Ajustes) {
+  const valor = Number(l.valor);
+  const pagador = pagadorInter(l.pessoa);
+  // título agrupado: as vendas/OS que geraram as contas saem nas linhas 3 a 5 da mensagem do boleto
+  const refs = l.origemTipo === "AGRUPAMENTO" ? (await (await import("./agrupar")).referenciasBoleto(l.id)).slice(0, 3) : [];
+  return {
+    seuNumero, valorNominal: Math.round(valor * 100) / 100, dataVencimento: iso(l.vencimento),
+    numDiasAgenda: Math.max(0, Math.min(60, a.diasBaixa)), pagador,
+    mensagem: {
+      linha1: textoBoleto(descricaoParcela(l), 78), ...(a.mensagemBoleto ? { linha2: textoBoleto(a.mensagemBoleto, 78) } : {}),
+      ...Object.fromEntries(refs.map((r, i) => [`linha${i + 3}`, textoBoleto(r, 78)])),
+    },
+    ...(a.multaPct > 0 ? { multa: { codigo: "PERCENTUAL", taxa: a.multaPct } } : {}),
+    ...(a.jurosMesPct > 0 ? { mora: { codigo: "TAXAMENSAL", taxa: a.jurosMesPct } } : {}),
+  };
+}
+
+/**
+ * Diagnóstico de um boleto (só admin): o que está gravado, o corpo que o MXERP manda ao Inter para essa parcela e a
+ * resposta crua da consulta no Inter. Serve para comparar um boleto que saiu com um que ficou em processamento.
+ */
+export async function diagnosticoBoleto(boletoId: string) {
+  const b = await prisma.boleto.findUniqueOrThrow({ where: { id: boletoId } });
+  const { pdf, token, ...gravado } = b; void pdf; void token;
+  const ctx = await contextoDoBoleto(b, null);
+  const l = b.lancamentoId ? await lancamentoComTudo(b.lancamentoId) : null;
+  let corpo: unknown = null;
+  try { corpo = l && ctx ? await corpoCobranca(l, b.seuNumero, ctx.ajustes) : null; } catch (e) { corpo = { erro: mensagemErro(e) }; }
+  if (corpo && typeof corpo === "object" && "pagador" in corpo) (corpo as { pagador: { cpfCnpj?: string } }).pagador.cpfCnpj = "***";
+  const inter = ctx && b.codigoSolicitacao
+    ? await chamar(ctx, "GET", `${API}/${b.codigoSolicitacao}`).then((r) => ({ status: r.status, corpo: (() => { try { return JSON.parse(r.corpo); } catch { return r.corpo; } })() })).catch((e) => ({ erro: mensagemErro(e) }))
+    : null;
+  return {
+    gravado, integracao: ctx ? { id: ctx.interId, base: ctx.cfg.base, conta: ctx.cfg.conta ?? null, ajustes: ctx.ajustes } : null,
+    lancamento: l ? { id: l.id, empresaId: l.empresaId, descricao: l.descricao, createdAt: l.createdAt, forma: l.formaPagamento?.nome } : null,
+    corpoEnviado: corpo, inter,
+  };
 }
 
 /** A parcela deve virar boleto sozinha? (forma "boleto Inter", lançada depois de ligar os boletos, não migrada). */
