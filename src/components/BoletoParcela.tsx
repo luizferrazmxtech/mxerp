@@ -2,7 +2,7 @@ import Icone from "@/components/Icone";
 import BotaoAcao from "@/components/ui/BotaoAcao";
 import CopiarTexto from "@/components/CopiarTexto";
 import { ATIVOS, ROTULO_BOLETO } from "@/lib/financeiro/boletos";
-import { atualizarBoletoAcao, cancelarBoletoAcao, emitirBoletoAcao } from "@/lib/financeiro/acoesBoleto";
+import { atualizarBoletoAcao, cancelarBoletoAcao, emitirBoletoAcao, substituirBoletoTravadoAcao } from "@/lib/financeiro/acoesBoleto";
 import { brl } from "@/lib/ui/format";
 
 type Boleto = {
@@ -57,6 +57,7 @@ export default function BoletoParcela({ parcela, cliente, base, interAtivo, comp
         )}
         {b && b.situacao !== "ERRO" && b.situacao !== "CANCELADO" && !compacto && <BotaoAcao acao={atualizarBoletoAcao.bind(null, b.id)} icone="atualizar" className={item}>Consultar</BotaoAcao>}
         {podeEmitir && <BotaoAcao acao={emitirBoletoAcao.bind(null, parcela.id)} icone="dinheiro" className={item}>{b ? "Emitir de novo" : "Emitir boleto"}</BotaoAcao>}
+        {b?.situacao === "EM_PROCESSAMENTO" && !compacto && <BotaoAcao acao={substituirBoletoTravadoAcao.bind(null, b.id)} icone="dinheiro" className={item} confirmar="Emitir outro boleto para esta parcela? O que está parado em processamento no Inter será cancelado lá assim que o banco liberar.">Emitir outro (travado)</BotaoAcao>}
         {ativo && !compacto && <BotaoAcao acao={cancelarBoletoAcao.bind(null, b.id)} icone="fechar" className={`${item} text-red-700`} confirmar="Cancelar este boleto no Banco Inter? O cliente não conseguirá mais pagá-lo.">Cancelar</BotaoAcao>}
       </div>
     </div>
