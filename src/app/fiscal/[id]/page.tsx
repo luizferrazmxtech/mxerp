@@ -11,6 +11,8 @@ import Icone from "@/components/Icone";
 import { numeroDaNota } from "@/lib/fiscal/numeroNota";
 import { origensDasNotas } from "@/lib/fiscal/origemNota";
 import { completarNfse, deveBuscarXml } from "@/lib/fiscal/xmlNfse";
+import { motivoDoXml, nomeEvento } from "@/lib/fiscal/eventosNota";
+import { NUMERO_USADO_NA_SEFAZ } from "@/lib/fiscal/emissao";
 
 export const dynamic = "force-dynamic";
 
@@ -19,6 +21,11 @@ type Det = { prod: { cProd: string; xProd: string; qCom: string; uCom: string; v
 const SIT: Record<string, string> = {
   AUTORIZADA: "Autorizada", REJEITADA: "Rejeitada", CANCELADA: "Cancelada", DENEGADA: "Denegada", INUTILIZADA: "Inutilizada",
   ASSINADA: "Não enviada", ENVIADA: "Aguardando a SEFAZ", RASCUNHO: "Rascunho",
+};
+
+const COR_SIT: Record<string, string> = {
+  AUTORIZADA: "border-emerald-300 bg-emerald-50 text-emerald-800", CANCELADA: "border-red-300 bg-red-50 text-red-800",
+  REJEITADA: "border-red-300 bg-red-50 text-red-800", DENEGADA: "border-red-300 bg-red-50 text-red-800", INUTILIZADA: "border-slate-300 bg-slate-100 text-slate-700",
 };
 
 export default async function Nota({ params }: { params: Promise<{ id: string }> }) {
@@ -45,7 +52,7 @@ export default async function Nota({ params }: { params: Promise<{ id: string }>
   const emissora = n.empresaId ? await prisma.empresa.findUnique({ where: { id: n.empresaId }, select: { razaoSocial: true, cnpj: true } }) : null;
   const curto = n.modelo === "NFE" ? "NF-e" : n.modelo === "NFCE" ? "NFC-e" : "NFS-e";
   return (
-    <Pagina voltar={`/fiscal?modelo=${n.modelo}`} titulo={`${curto} nº ${numeroDaNota(n)}`} icone="notas" trilha={[{ rotulo: "Fiscal", href: "/fiscal" }, { rotulo: curto, href: `/fiscal?modelo=${n.modelo}` }, { rotulo: "Visualizar" }]}>
+    <Pagina voltar={`/fiscal?modelo=${n.modelo}`} titulo={<>{curto} nº {numeroDaNota(n)} <span className={`rounded-full border px-2.5 py-0.5 text-[13px] font-semibold ${COR_SIT[n.status] ?? "border-amber-300 bg-amber-50 text-amber-800"}`}>{SIT[n.status] ?? n.status}</span></>} icone="notas" trilha={[{ rotulo: "Fiscal", href: "/fiscal" }, { rotulo: curto, href: `/fiscal?modelo=${n.modelo}` }, { rotulo: "Visualizar" }]}>
     <div className="space-y-4">
       <div className="no-print flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">
@@ -73,12 +80,15 @@ export default async function Nota({ params }: { params: Promise<{ id: string }>
       <div className="cartao flex flex-wrap items-center gap-x-6 gap-y-1 p-3 text-[13px]">
         <span><span className="text-slate-500">{n.modelo === "NFE" ? "NF-e" : n.modelo === "NFCE" ? "NFC-e" : "NFS-e"} </span><b>{numeroDaNota(n)}</b> <span className="text-slate-500">{n.modelo === "NFSE" ? `DPS ${n.serie}/${n.numero}` : `série ${n.serie}`}</span></span>
         {emissora && <span>Emitida por: <b>{emissora.razaoSocial}</b> <span className="text-slate-500">(CNPJ {docFmt(emissora.cnpj)})</span></span>}
-        <span>Situação: <b className={n.status === "AUTORIZADA" ? "text-emerald-700" : n.status === "CANCELADA" ? "text-slate-600" : "text-amber-700"}>{SIT[n.status] ?? n.status}</b></span>
+        <span>Situação: <b className={n.status === "AUTORIZADA" ? "text-emerald-700" : ["CANCELADA", "REJEITADA", "DENEGADA"].includes(n.status) ? "text-red-700" : "text-amber-700"}>{SIT[n.status] ?? n.status}</b></span>
         <span>Valor: <b>{brl(n.valorTotal)}</b></span>
         {n.protocolo && <span>Protocolo {n.protocolo}</span>}
         <span className={n.ambiente === "PRODUCAO" ? "" : "font-semibold text-amber-700"}>{n.ambiente === "PRODUCAO" ? "Produção" : "Homologação (sem valor fiscal)"}</span>
         <span className="text-slate-500">Última consulta na SEFAZ: {n.consultadaEm ? dataHora(n.consultadaEm) : "nunca"}</span>
         {n.motivo && <span className="w-full text-[12px] text-slate-500">Retorno: {n.motivo}</span>}
+        {n.status === "REJEITADA" && n.modelo !== "NFSE" && !n.idLegado && !NUMERO_USADO_NA_SEFAZ.test(n.motivo ?? "") && (
+          <span className="w-full text-[12px] text-sky-800">A nota rejeitada não fica registrada na SEFAZ: o nº {n.numero} vai na próxima nota emitida nesta série (deste documento ou de outro). Não precisa inutilizar.</span>
+        )}
       </div>
 
       {n.modelo === "NFE" && n.xml && (
@@ -197,10 +207,10 @@ export default async function Nota({ params }: { params: Promise<{ id: string }>
           <h2 className="mb-2 font-semibold">Eventos da nota</h2>
           {n.eventos.map((ev) => (
             <div key={ev.id} className="mb-2 border-b pb-2 last:border-0">
-              <div className="flex justify-between"><b>{ev.tipo === "110110" ? `Carta de correção ${ev.sequencia}` : ev.tipo === "110111" ? "Cancelamento" : ev.tipo}</b><span className="text-xs text-slate-500">{dataHora(ev.createdAt)}</span></div>
-              {ev.texto && <p className="text-xs text-slate-600">{ev.texto}</p>}
+              <div className="flex justify-between"><b>{nomeEvento(ev.tipo, ev.sequencia)}</b><span className="text-xs text-slate-500">{dataHora(ev.createdAt)}</span></div>
+              {(ev.texto ?? motivoDoXml(ev.xml)) && <p className="text-xs text-slate-600">Motivo: {ev.texto ?? motivoDoXml(ev.xml)}</p>}
               <div className="flex gap-3 text-xs">
-                <span className="text-slate-500">Protocolo {ev.protocolo}</span>
+                {ev.protocolo && <span className="text-slate-500">Protocolo {ev.protocolo}</span>}
                 {ev.xml && <a className="text-marca hover:underline" href={`/api/notas/eventos/${ev.id}`}>XML</a>}
                 {ev.tipo === "110110" && <Link className="text-marca hover:underline" href={`/fiscal/${n.id}/cce/${ev.id}`}>Imprimir</Link>}
               </div>
