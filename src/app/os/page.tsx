@@ -24,13 +24,16 @@ import TrocarVisualizacao from "@/components/os/TrocarVisualizacao";
 import Resumo from "@/components/ui/Resumo";
 import { brl } from "@/lib/ui/format";
 import { rotuloNota } from "@/lib/fiscal/numeroNota";
+import { podeAcessar } from "@/lib/auth/permissoes";
+import { situacoesFinanceiras } from "@/lib/financeiro/situacaoDocumento";
+import CelulaFinanceiro from "@/components/financeiro/CelulaFinanceiro";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Ordens de serviços" };
 
 const COLUNAS = [
   { chave: "numero", rotulo: "Nº" }, { chave: "nfse", rotulo: "NFS-e" }, { chave: "nfe", rotulo: "NF-e" }, { chave: "cliente", rotulo: "Cliente" }, { chave: "entrada", rotulo: "Entrada" }, { chave: "saida", rotulo: "Saída" },
-  { chave: "equipamentos", rotulo: "Equipamento / visita" }, { chave: "situacao", rotulo: "Situação" }, { chave: "valor", rotulo: "Valor" }, { chave: "loja", rotulo: "Loja" },
+  { chave: "equipamentos", rotulo: "Equipamento / visita" }, { chave: "situacao", rotulo: "Situação" }, { chave: "financeiro", rotulo: "Financeiro" }, { chave: "valor", rotulo: "Valor" }, { chave: "loja", rotulo: "Loja" },
 ];
 /** Descrição da visita numa linha da lista (o texto inteiro fica no title). */
 const resumoVisita = (t: string | null) => { const x = (t ?? "").replace(/\s+/g, " ").trim(); return x.length > 80 ? `${x.slice(0, 80)}…` : x; };
@@ -66,7 +69,7 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
   // melhoria sobre o Gestão Click: mostra as OS com peça em falta
   const comFalta = new Set((await prisma.reserva.findMany({ where: { origemTipo: "OS", status: "ATIVA", localId: null, origemId: { in: lista.map((o) => o.id) } }, select: { origemId: true } })).map((r) => r.origemId));
   const centros = (await prisma.ordemServico.findMany({ where: { centroCusto: { not: null } }, distinct: ["centroCusto"], select: { centroCusto: true } })).map((x) => x.centroCusto!);
-  const visSalvas = colunasVisiveis(u?.preferencias, base, COLUNAS, ["numero", "nfse", "nfe", "cliente", "entrada", "saida", "situacao", "valor"]);
+  const visSalvas = colunasVisiveis(u?.preferencias, base, COLUNAS, ["numero", "nfse", "nfe", "cliente", "entrada", "saida", "situacao", "financeiro", "valor"]);
   // coluna NF-e (nova): quem já tinha a NFS-e na lista passa a ver a NF-e ao lado
   const vis = visSalvas.includes("nfse") && !visSalvas.includes("nfe") ? visSalvas.flatMap((c) => (c === "nfse" ? ["nfse", "nfe"] : [c])) : visSalvas;
   // NFS-e de cada OS e cartões de resumo do período (por situação, sem o filtro de situação)
@@ -99,6 +102,8 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
   const pctOs = (x: number) => (tudo.v > 0 ? (x / tudo.v) * 100 : 0);
   const qtdOs = (n: number) => `${n} OS`;
   const tem = (c: string) => vis.includes(c);
+  const financeiro = !kanban && tem("financeiro") ? await situacoesFinanceiras("OS", lista.map((o) => o.id)) : new Map();
+  const verFinanceiro = !!u && podeAcessar(u.papel, "/financeiro");
   const loja = () => { const e = empresas[0]; return e ? e.nomeFantasia || e.razaoSocial : ""; };
   const modo = sp.acao;
   const podeJuntar = !!u && (await pode(u.papel, "os.juntar"));
@@ -142,6 +147,7 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
           {tem("saida") && <Ordenar base={base} params={sp} campo="saida" className="w-28">Saída</Ordenar>}
           {tem("equipamentos") && <th>Equipamento / visita</th>}
           {tem("situacao") && <Ordenar base={base} params={sp} campo="situacao" className="w-48">Situação</Ordenar>}
+          {tem("financeiro") && <th className="w-40">Financeiro</th>}
           {tem("valor") && <Ordenar base={base} params={sp} campo="valor" className="w-32 text-right">Valor</Ordenar>}
           {tem("loja") && <th className="w-32">Loja</th>}
           <th className="w-28 text-right">Ações</th>
@@ -160,6 +166,7 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
                 ? <><span className="pilula mr-1 border-sky-300 bg-sky-50 text-sky-700">Visita</span><span className="text-slate-600" title={o.descricaoVisita ?? ""}>{resumoVisita(o.descricaoVisita)}</span></>
                 : o.equipamentos.map((e) => e.equipamento).join(", ")}</td>}
               {tem("situacao") && <td><div className="flex flex-wrap gap-1">{pilula(o)}{comFalta.has(o.id) && <span className="pilula border-red-300 bg-red-50 text-red-700">Peça em falta</span>}</div></td>}
+              {tem("financeiro") && <td><CelulaFinanceiro s={financeiro.get(o.id)} href={verFinanceiro ? `/financeiro?tipo=RECEBER&periodo=todos&doc=${o.id}` : undefined} /></td>}
               {tem("valor") && <td className="text-right">{num2(o.total)}</td>}
               {tem("loja") && <td className="text-[12px] uppercase">{loja()}</td>}
               <td><div className="flex justify-end gap-1">
@@ -169,9 +176,9 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
               </div></td>
             </tr>
           ))}
-          {!lista.length && <tr><td colSpan={10} className="py-10 text-center text-slate-500">Nenhuma ordem de serviço no período.</td></tr>}
+          {!lista.length && <tr><td colSpan={12} className="py-10 text-center text-slate-500">Nenhuma ordem de serviço no período.</td></tr>}
         </tbody>
-        {lista.length > 0 && <tfoot><tr><td colSpan={10} className="text-right text-[12px] text-slate-600">Total das {total} OS: <b>R$ {num2(soma._sum.total)}</b></td></tr></tfoot>}
+        {lista.length > 0 && <tfoot><tr><td colSpan={12} className="text-right text-[12px] text-slate-600">Total das {total} OS: <b>R$ {num2(soma._sum.total)}</b></td></tr></tfoot>}
       </table>
       <Paginacao base={base} params={sp} total={total} pagina={pagina} porPagina={porPagina} />
     </div>

@@ -4,7 +4,8 @@ import { usuarioAtual } from "@/lib/auth/atual";
 import { podeAcessar } from "@/lib/auth/permissoes";
 import { pode } from "@/lib/auth/permissoesAcao";
 import { cor } from "@/lib/orcamentos/tipos";
-import { conteudo } from "@/components/orcamentos/ListaOrcamentos";
+import { situacoesFinanceiras } from "@/lib/financeiro/situacaoDocumento";
+import CelulaFinanceiro from "@/components/financeiro/CelulaFinanceiro";
 import { ordemVendas, whereVendas, type ParamsVendas } from "@/lib/vendas/pedidos";
 import { clonarVendaAcao, emitirNotaVendaAcao, excluirVendaAcao, excluirVendasAcao, alterarSituacaoVendaAcao, juntarVendasAcao, situacaoVendasEmMassaAcao } from "@/lib/vendas/acoes";
 import { colunasVisiveis } from "@/lib/ui/colunas";
@@ -30,7 +31,7 @@ import AvisoCaixa from "@/components/vendas/AvisoCaixa";
 export type TipoLista = "PEDIDO" | "SERVICO" | "BALCAO";
 const COLUNAS = [
   { chave: "numero", rotulo: "Nº" }, { chave: "nfe", rotulo: "Nota fiscal" }, { chave: "cliente", rotulo: "Cliente" }, { chave: "data", rotulo: "Data" },
-  { chave: "entrega", rotulo: "Entrega" }, { chave: "situacao", rotulo: "Situação" }, { chave: "conteudo", rotulo: "Conteúdo" }, { chave: "valor", rotulo: "Valor" }, { chave: "loja", rotulo: "Loja" },
+  { chave: "entrega", rotulo: "Entrega" }, { chave: "situacao", rotulo: "Situação" }, { chave: "financeiro", rotulo: "Financeiro" }, { chave: "valor", rotulo: "Valor" }, { chave: "loja", rotulo: "Loja" },
 ];
 const dataBr = (d: Date | null) => (d ? d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" }) : "");
 const dataUtc = (d: Date | null) => (d ? d.toLocaleDateString("pt-BR", { timeZone: "UTC" }) : "");
@@ -54,7 +55,7 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
   const where = await whereVendas(tipo, sp);
   const { pagina, porPagina, skip, take } = lerPagina(sp);
   const [lista, total, soma, situacoes, empresas, cliente, produto, servico] = await Promise.all([
-    prisma.venda.findMany({ where, orderBy: ordemVendas(sp.o), skip, take, include: { cliente: { select: { id: true, nome: true, fantasia: true } }, situacaoCfg: true, _count: { select: { itens: true, servicos: true } } } }),
+    prisma.venda.findMany({ where, orderBy: ordemVendas(sp.o), skip, take, include: { cliente: { select: { id: true, nome: true, fantasia: true } }, situacaoCfg: true } }),
     prisma.venda.count({ where }),
     prisma.venda.aggregate({ where, _sum: { total: true } }),
     prisma.situacaoVendaConfig.findMany({ orderBy: { ordem: "asc" } }),
@@ -75,9 +76,14 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
   const pctV = (x: number) => (tudo.v > 0 ? (x / tudo.v) * 100 : 0);
   const qtdV = (n: number) => `${n} venda${n === 1 ? "" : "s"}`;
   const centros = (await prisma.venda.findMany({ where: { centroCusto: { not: null } }, distinct: ["centroCusto"], select: { centroCusto: true } })).map((x) => x.centroCusto!);
-  const cols = balcao ? COLUNAS.filter((c) => !["nfe", "entrega", "conteudo"].includes(c.chave)) : COLUNAS;
-  const vis = colunasVisiveis(u?.preferencias, base, cols, balcao ? ["numero", "cliente", "data", "situacao", "valor"] : ["numero", "nfe", "cliente", "data", "situacao", "conteudo", "valor"]);
+  const cols = balcao ? COLUNAS.filter((c) => !["nfe", "entrega"].includes(c.chave)) : COLUNAS;
+  // a coluna "Conteúdo" (produtos/serviços) virou "Financeiro": quem tinha a antiga salva passa a ver a nova no lugar
+  const prefs = u?.preferencias as { colunas?: Record<string, string[]> } | null | undefined;
+  const salvas = prefs?.colunas?.[base];
+  const prefsVis = salvas?.includes("conteudo") ? { ...prefs, colunas: { ...prefs!.colunas, [base]: salvas.map((c) => (c === "conteudo" ? "financeiro" : c)) } } : u?.preferencias;
+  const vis = colunasVisiveis(prefsVis, base, cols, balcao ? ["numero", "cliente", "data", "situacao", "valor"] : ["numero", "nfe", "cliente", "data", "situacao", "financeiro", "valor"]);
   const tem = (c: string) => vis.includes(c);
+  const financeiro = tem("financeiro") ? await situacoesFinanceiras("VENDA", lista.map((v) => v.id)) : new Map();
   const loja = () => { const e = empresas[0]; return e ? e.nomeFantasia || e.razaoSocial : ""; };
   const modo = sp.acao;
   const selecao = modo === "situacoes" || modo === "excluir" || modo === "imprimir" || (modo === "juntar" && podeJuntar);
@@ -97,7 +103,7 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
           {tem("data") && <Ordenar base={base} params={sp} campo="data" className="w-28">Data</Ordenar>}
           {tem("entrega") && <th className="w-28">Entrega</th>}
           {tem("situacao") && <Ordenar base={base} params={sp} campo="situacao" className="w-40">Situação</Ordenar>}
-          {tem("conteudo") && <th className="w-28">Conteúdo</th>}
+          {tem("financeiro") && <th className="w-40">Financeiro</th>}
           {tem("valor") && <Ordenar base={base} params={sp} campo="valor" className="w-32 text-right">Valor</Ordenar>}
           {tem("loja") && <th className="w-32">Loja</th>}
           <th className="w-28 text-right">Ações</th>
@@ -118,7 +124,7 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
                 {tem("data") && <td>{dataBr(v.data)}</td>}
                 {tem("entrega") && <td>{dataUtc(v.prazoEntrega)}</td>}
                 {tem("situacao") && <td><span className={`pilula ${c.pilula}`}>{v.situacaoCfg?.nome ?? v.situacao}</span></td>}
-                {tem("conteudo") && <td className="text-[12px]">{conteudo(v._count.itens, v._count.servicos)}</td>}
+                {tem("financeiro") && <td><CelulaFinanceiro s={financeiro.get(v.id)} href={verFinanceiro ? `/financeiro?tipo=RECEBER&periodo=todos&doc=${v.id}` : undefined} /></td>}
                 {tem("valor") && <td className="text-right">{num2(v.total)}</td>}
                 {tem("loja") && <td className="text-[12px] uppercase">{loja()}</td>}
                 <td>
