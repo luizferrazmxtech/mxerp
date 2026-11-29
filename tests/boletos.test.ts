@@ -56,6 +56,7 @@ function interFalso() {
     if (metodo === "GET" && acao === "pdf") return { status: 200, corpo: JSON.stringify({ pdf: Buffer.from("%PDF-1.4 boleto").toString("base64") }) };
     if (metodo === "POST" && acao === "cancelar") {
       if (c.cobranca.situacao === "RECEBIDO") return { status: 409, corpo: '{"title":"Cobrança já paga"}' };
+      if (c.cobranca.situacao === "EM_PROCESSAMENTO") return { status: 400, corpo: '{"title":"Requisição inválida","detail":"A cobrança não pode ser cancelada, pois se encontra na situação EM_PROCESSAMENTO."}' };
       c.cobranca.situacao = "CANCELADO";
       return { status: 202, corpo: "" };
     }
@@ -194,6 +195,28 @@ describe("boletos do Inter", () => {
 
     expect(await bol.cancelarBoletosDoLancamento(l2.id, "Recebido em dinheiro", { cliente: f.cliente() })).toBe(1);
     expect((await prisma.boleto.findUniqueOrThrow({ where: { id: b2.id } })).situacao).toBe("CANCELADO");
+  });
+
+  it("cancelar boleto em processamento: solta da parcela (que pode ter outro) e cancela no Inter quando ele terminar", async () => {
+    const f = interFalso();
+    const l = await parcela();
+    const b = await bol.emitirBoleto(l.id, { cliente: f.cliente() });
+    const c = f.cobrancas.get(b.codigoSolicitacao!)!;
+    c.cobranca.situacao = "EM_PROCESSAMENTO";
+    const ctx = await bol.contextoBoletos(f.cliente());
+
+    const r = await bol.cancelarBoleto(b.id, "Cancelado pelo usuário no ERP", ctx);
+    expect(r!.situacao).toBe("EM_PROCESSAMENTO");
+    expect(r!.lancamentoId).toBeNull();
+    const novo = await bol.emitirBoleto(l.id, { cliente: f.cliente() });
+    expect(novo.id).not.toBe(b.id);
+
+    await bol.boletosDoDocumento({ lancamentoIds: [] }, { cliente: f.cliente() }); // ainda processando: fica pendente
+    expect((await prisma.boleto.findUniqueOrThrow({ where: { id: b.id } })).erro).toMatch(/Cancelamento pendente/);
+    c.cobranca.situacao = "A_RECEBER"; // o Inter terminou
+    await bol.boletosDoDocumento({ lancamentoIds: [] }, { cliente: f.cliente() });
+    expect(c.cobranca.situacao).toBe("CANCELADO");
+    expect((await prisma.boleto.findUniqueOrThrow({ where: { id: b.id } })).situacao).toBe("CANCELADO");
   });
 
   it("webhook não confia no aviso: consulta o Inter antes de baixar", async () => {
