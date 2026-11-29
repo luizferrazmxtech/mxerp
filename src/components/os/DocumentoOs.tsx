@@ -6,7 +6,7 @@ import { brl, dataSP, docFmt, horaSP, qtd } from "@/lib/ui/format";
 import { duracao, resumoTrabalho } from "@/lib/os/trabalho";
 import { fotosDoHistorico } from "@/lib/os/historicoFotos";
 import { rotuloPrioridade } from "@/lib/os/tipos";
-import { numeroDaNota } from "@/lib/fiscal/numeroNota";
+import { rotuloNota } from "@/lib/fiscal/numeroNota";
 
 /**
  * simples = a OS do cliente (link de cobrança, Área do Cliente, impressão comum): dados da OS, observações,
@@ -259,7 +259,7 @@ export default async function DocumentoOs({ id, token, cobranca, modo: modoPedid
             const e = n.empresaId ? emissoras.get(n.empresaId) : null;
             return (
               <div key={n.id} className="mb-1" style={{ breakInside: "avoid" }}>
-                <b>{n.modelo === "NFSE" ? "NFS-e" : n.modelo === "NFCE" ? "NFC-e" : "NF-e"} nº {numeroDaNota(n)}</b>{n.modelo !== "NFSE" ? ` série ${n.serie}` : ""}
+                <b>{rotuloNota(n)}</b>{n.modelo !== "NFSE" ? ` série ${n.serie}` : ""}
                 {completa ? ` · ${n.status.toLowerCase()}` : ""} · {brl(n.valorTotal)}{n.emitidaEm ? ` · emitida em ${quando(n.emitidaEm)}` : ""}
                 {e && <span> · {e.razaoSocial} (CNPJ {docFmt(e.cnpj)})</span>}
                 {n.chave && n.status === "AUTORIZADA" && <div className="break-all text-[10px] text-slate-600">Chave de acesso: {n.chave}</div>}

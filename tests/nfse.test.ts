@@ -136,3 +136,17 @@ describe("eventos da nota na tela", async () => {
     expect(motivoDoXml("<procEventoNFe><evento><xJust>Venda cancelada pelo cliente</xJust></evento><retEvento><xMotivo>Evento registrado</xMotivo></retEvento></procEventoNFe>")).toBe("Venda cancelada pelo cliente");
   });
 });
+
+describe("dhEmi e rótulo da NFS-e", async () => {
+  const { dhEmiDps } = await import("@/lib/fiscal/nfse");
+  const { rotuloNota } = await import("@/lib/fiscal/numeroNota");
+  it("dhEmi sai 1 minuto antes, sem voltar para o dia anterior (E0008)", () => {
+    expect(dhEmiDps(new Date("2026-11-29T12:00:30-03:00"))).toBe("2026-11-29T11:59:30-03:00");
+    expect(dhEmiDps(new Date("2026-11-29T00:00:20-03:00"))).toBe("2026-11-29T00:00:00-03:00");
+  });
+  it("NFS-e sem número da Sefin aparece pela DPS", () => {
+    expect(rotuloNota({ modelo: "NFSE", numero: 281, numeroNfse: null })).toBe("NFS-e (DPS nº 281)");
+    expect(rotuloNota({ modelo: "NFSE", numero: 280, numeroNfse: 279 })).toBe("NFS-e nº 279");
+    expect(rotuloNota({ modelo: "NFE", numero: 6918 })).toBe("NF-e nº 6918");
+  });
+});
