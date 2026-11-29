@@ -8,7 +8,7 @@ import BotaoAcao from "@/components/BotaoAcao";
 import { buscarXmlNfseAcao, cancelar, cancelarServico, cartaCorrecaoAcao, consultarNotaAcao } from "../actions";
 import { Pagina } from "@/components/ui/Pagina";
 import Icone from "@/components/Icone";
-import { numeroDaNota } from "@/lib/fiscal/numeroNota";
+import { numeroDaNota, rotuloNota } from "@/lib/fiscal/numeroNota";
 import { origensDasNotas } from "@/lib/fiscal/origemNota";
 import { completarNfse, deveBuscarXml } from "@/lib/fiscal/xmlNfse";
 import { motivoDoXml, nomeEvento } from "@/lib/fiscal/eventosNota";
@@ -52,7 +52,7 @@ export default async function Nota({ params }: { params: Promise<{ id: string }>
   const emissora = n.empresaId ? await prisma.empresa.findUnique({ where: { id: n.empresaId }, select: { razaoSocial: true, cnpj: true } }) : null;
   const curto = n.modelo === "NFE" ? "NF-e" : n.modelo === "NFCE" ? "NFC-e" : "NFS-e";
   return (
-    <Pagina voltar={`/fiscal?modelo=${n.modelo}`} titulo={<>{curto} nº {numeroDaNota(n)} <span className={`rounded-full border px-2.5 py-0.5 text-[13px] font-semibold ${COR_SIT[n.status] ?? "border-amber-300 bg-amber-50 text-amber-800"}`}>{SIT[n.status] ?? n.status}</span></>} icone="notas" trilha={[{ rotulo: "Fiscal", href: "/fiscal" }, { rotulo: curto, href: `/fiscal?modelo=${n.modelo}` }, { rotulo: "Visualizar" }]}>
+    <Pagina voltar={`/fiscal?modelo=${n.modelo}`} titulo={<>{rotuloNota(n)} <span className={`rounded-full border px-2.5 py-0.5 text-[13px] font-semibold ${COR_SIT[n.status] ?? "border-amber-300 bg-amber-50 text-amber-800"}`}>{SIT[n.status] ?? n.status}</span></>} icone="notas" trilha={[{ rotulo: "Fiscal", href: "/fiscal" }, { rotulo: curto, href: `/fiscal?modelo=${n.modelo}` }, { rotulo: "Visualizar" }]}>
     <div className="space-y-4">
       <div className="no-print flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-3">

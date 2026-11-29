@@ -90,7 +90,7 @@ export function montarDps(d: DadosDps): { id: string; xml: string } {
   const docTag = (doc: string) => (so(doc).length === 11 ? t("CPF", so(doc)) : t("CNPJ", so(doc)));
   const infDPS = g("infDPS", [
     t("tpAmb", d.tpAmb),
-    t("dhEmi", dataHoraTz(d.emissao)),
+    t("dhEmi", dhEmiDps(d.emissao)),
     t("verAplic", VER_APLIC),
     t("serie", so(d.serie)),
     t("nDPS", d.numero),
@@ -141,6 +141,20 @@ export function montarDps(d: DadosDps): { id: string; xml: string } {
     ]),
   ], { Id: id });
   return { id, xml: `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_DPS}">${infDPS}</DPS>` };
+}
+
+/**
+ * Recuo do dhEmi da DPS. A Sefin recusa com E0008 ("data de emissão da DPS não pode ser posterior à data do seu
+ * processamento") quando o dhEmi fica à frente do relógio dela: o nosso segundo truncado empata com o dhProc e
+ * os servidores dela andam até ~1 s atrás (e o relógio da VPS pode estar uns segundos adiantado).
+ */
+export const RECUO_DHEMI_MS = 60_000;
+
+/** dhEmi recuado RECUO_DHEMI_MS, sem voltar para o dia anterior (dCompet não pode passar do dia do dhEmi, E0015). */
+export function dhEmiDps(d: Date = new Date()) {
+  const atual = dataHoraTz(d);
+  const recuado = dataHoraTz(new Date(d.getTime() - RECUO_DHEMI_MS));
+  return recuado.slice(0, 10) === atual.slice(0, 10) ? recuado : `${atual.slice(0, 10)}T00:00:00-03:00`;
 }
 
 export function assinarDps(xml: string, cert: Certificado) {
