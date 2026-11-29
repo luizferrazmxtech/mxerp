@@ -228,6 +228,8 @@ export async function diagnosticoBoleto(boletoId: string) {
           seuNumero: d.cobranca?.seuNumero, valor: d.cobranca?.valorNominal, emissao: d.cobranca?.dataEmissao, vencimento: d.cobranca?.dataVencimento,
           situacao: d.cobranca?.situacao, dataSituacao: d.cobranca?.dataSituacao, pagador: d.cobranca?.pagador?.nome,
           codigoBarras: !!d.boleto?.linhaDigitavel, pix: !!d.pix?.pixCopiaECola,
+          // a cobrança como o Inter guardou (de qualquer sistema), para comparar campo a campo com a nossa
+          cobranca: { ...d.cobranca, pagador: d.cobranca?.pagador ? { ...d.cobranca.pagador, cpfCnpj: "***" } : undefined },
         }));
       }).catch((e) => ({ erro: mensagemErro(e) }))
     : null;
