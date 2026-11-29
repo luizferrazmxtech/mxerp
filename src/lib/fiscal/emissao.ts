@@ -181,12 +181,14 @@ async function emitir(args: {
   conferirTls(cert); // certificado que não abre a conexão: avisa antes de gastar um número
   let enviou = false;
   const chave = chaveSeq(e.cnpj, args.modelo, serie, amb);
-  // reserva o número numa transação própria (número consumido mesmo se rejeitar → inutilizar depois)
+  // reserva o número numa transação própria. Número de nota rejeitada (não registrada na SEFAZ) é reaproveitado
+  // antes de pegar um novo, para a série não ficar com buraco que teria de ser inutilizado.
   const nota = await prisma.$transaction(async (tx) => {
+    const dados = { empresaId: e.id, cnae: e.cnae, modelo: modeloEnum, serie, ambiente: amb === 1 ? "PRODUCAO" as const : "HOMOLOGACAO" as const, origemTipo: args.origemTipo, origemId: args.origemId, valorTotal: 0 };
+    const reaproveitada = await reaproveitarRejeitada(tx, dados);
+    if (reaproveitada) return reaproveitada;
     const numero = await proximoNumero(tx, chave);
-    return tx.notaFiscal.create({
-      data: { empresaId: e.id, cnae: e.cnae, modelo: modeloEnum, serie, numero, ambiente: amb === 1 ? "PRODUCAO" : "HOMOLOGACAO", origemTipo: args.origemTipo, origemId: args.origemId, valorTotal: 0 },
-    });
+    return tx.notaFiscal.create({ data: { ...dados, numero } });
   });
 
   try {
@@ -225,6 +227,42 @@ async function emitir(args: {
     else await prisma.notaFiscal.update({ where: { id: nota.id }, data: { status: "ENVIADA", motivo: `Sem resposta da SEFAZ: ${m}. Consulte a nota antes de emitir de novo.` } });
     throw err;
   }
+}
+
+/**
+ * Rejeições em que o número ficou registrado na SEFAZ e não pode ir em outra nota: duplicidade (204, 539),
+ * número inutilizado (206, 563) e denegada (205, 301, 302, 303, 110 — essas já ficam DENEGADA).
+ */
+export const NUMERO_USADO_NA_SEFAZ = /^\s*(110|204|205|206|301|302|303|539|563)\b/;
+
+type DadosNovaNota = { empresaId: string; cnae: string | null; modelo: ModeloNota; serie: number; ambiente: "PRODUCAO" | "HOMOLOGACAO"; origemTipo: OrigemDocumento; origemId: string; valorTotal: number };
+
+/**
+ * Nota rejeitada não é registrada na SEFAZ: o número continua livre. Antes de pegar um número novo, a emissão usa o
+ * de uma rejeitada da mesma série (primeiro a do próprio documento, depois a de menor número), que volta a rascunho
+ * já ligada ao documento atual. Assim a série não fica com buraco que teria de ser inutilizado.
+ */
+async function reaproveitarRejeitada(tx: Prisma.TransactionClient, d: DadosNovaNota) {
+  const candidatas = await tx.notaFiscal.findMany({
+    // notas trazidas do Gestão Click ficam de fora: o número pode ter sido inutilizado lá
+    where: { empresaId: d.empresaId, modelo: d.modelo, serie: d.serie, ambiente: d.ambiente, status: "REJEITADA", idLegado: null },
+    select: { id: true, numero: true, motivo: true, origemTipo: true, origemId: true },
+    orderBy: { numero: "asc" },
+  });
+  const livres = candidatas.filter((c) => !NUMERO_USADO_NA_SEFAZ.test(c.motivo ?? ""));
+  const ordem = [...livres.filter((c) => c.origemTipo === d.origemTipo && c.origemId === d.origemId), ...livres.filter((c) => !(c.origemTipo === d.origemTipo && c.origemId === d.origemId))];
+  for (const c of ordem) {
+    // número que já entrou numa inutilização homologada não volta
+    const inut = await tx.inutilizacaoNumeracao.findFirst({ where: { empresaId: d.empresaId, modelo: d.modelo, serie: d.serie, ambiente: d.ambiente, status: "HOMOLOGADA", numeroInicial: { lte: c.numero }, numeroFinal: { gte: c.numero } } });
+    if (inut) continue;
+    // só pega se ainda estiver rejeitada (outra emissão ao mesmo tempo pode ter pegado o número)
+    const r = await tx.notaFiscal.updateMany({
+      where: { id: c.id, status: "REJEITADA" },
+      data: { ...d, status: "RASCUNHO", chave: null, xml: null, protocolo: null, motivo: null, emitidaEm: null, consultadaEm: null, destinatarioNome: null },
+    });
+    if (r.count) return tx.notaFiscal.findUniqueOrThrow({ where: { id: c.id } });
+  }
+  return null;
 }
 
 /**
@@ -319,7 +357,7 @@ export async function cancelarNota(notaId: string, justificativa: string, deps: 
   });
   if (!r.ok) throw new FiscalError(`SEFAZ recusou o cancelamento: ${r.cStat} - ${r.xMotivo}`);
   return prisma.$transaction(async (tx) => {
-    await tx.notaEvento.create({ data: { notaId, tipo: "110111", xml: r.eventoXml + (r.retornoXml ?? ""), protocolo: r.protocolo } });
+    await tx.notaEvento.create({ data: { notaId, tipo: "110111", texto: justificativa.trim(), xml: r.eventoXml + (r.retornoXml ?? ""), protocolo: r.protocolo } });
     return tx.notaFiscal.update({ where: { id: notaId }, data: { status: "CANCELADA", motivo: `${r.cStat} - ${r.xMotivo}` } });
   });
 }
@@ -445,7 +483,7 @@ export async function cancelarNfse(notaId: string, cMotivo: 1 | 2 | 9, motivo: s
     .cancelar({ cnpj: e.cnpj, chave: n.chave, cMotivo, motivo, data: deps.agora });
   if (!r.ok) throw new FiscalError(`Cancelamento recusado: ${r.mensagem}`);
   return prisma.$transaction(async (tx) => {
-    await tx.notaEvento.create({ data: { notaId, tipo: "101101", xml: r.eventoXml ?? r.pedidoXml } });
+    await tx.notaEvento.create({ data: { notaId, tipo: "101101", texto: `${({ 1: "Erro na emissão", 2: "Serviço não prestado", 9: "Outros" } as const)[cMotivo]}: ${motivo.trim()}`, xml: r.eventoXml ?? r.pedidoXml } });
     return tx.notaFiscal.update({ where: { id: notaId }, data: { status: "CANCELADA", motivo: r.mensagem } });
   });
 }

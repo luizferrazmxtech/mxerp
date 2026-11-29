@@ -123,3 +123,16 @@ describe("NFS-e nacional", () => {
     expect(r).toMatchObject({ ok: false, mensagem: "E0001 Município não conveniado" });
   });
 });
+
+describe("eventos da nota na tela", async () => {
+  const { motivoDoXml, nomeEvento } = await import("@/lib/fiscal/eventosNota");
+  it("mostra o nome do evento e o motivo gravado no XML", () => {
+    expect(nomeEvento("101101")).toBe("Cancelamento de NFS-e");
+    expect(nomeEvento("110110", 2)).toBe("Carta de correção 2");
+    expect(nomeEvento("999999")).toBe("Evento 999999");
+    const chave = "3".repeat(50);
+    const xml = montarPedidoCancelamento({ tpAmb: 1, cnpj: "36130603000155", chave, cMotivo: 1, motivo: "VALOR INCORRETO NA EMISSÃO" });
+    expect(motivoDoXml(xml)).toBe("Erro na emissão: VALOR INCORRETO NA EMISSAO");
+    expect(motivoDoXml("<procEventoNFe><evento><xJust>Venda cancelada pelo cliente</xJust></evento><retEvento><xMotivo>Evento registrado</xMotivo></retEvento></procEventoNFe>")).toBe("Venda cancelada pelo cliente");
+  });
+});

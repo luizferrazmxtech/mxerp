@@ -88,6 +88,29 @@ describe("emissão a partir da venda", () => {
     expect(n).toMatchObject({ status: "REJEITADA", motivo: "778 - Rejeicao: NCM inexistente" });
   });
 
+  it("número de nota rejeitada é reaproveitado: a série não fica com buraco para inutilizar", async () => {
+    const rejeita = (cStat: string, x: string): Transporte => async () => `<E><retEnviNFe><cStat>104</cStat><protNFe><infProt><cStat>${cStat}</cStat><xMotivo>${x}</xMotivo></infProt></protNFe></retEnviNFe></E>`;
+    const venda = () => vendas.vendaBalcao({ itens: [{ produtoId: prod, quantidade: 1 }], pagamentos: [{ formaPagamentoId: dinheiro, valor: 39 }] });
+    const v1 = await venda();
+    const r1 = await fiscal.emitirNotaVenda(v1.id, 65, { cert, transporte: rejeita("938", "Rejeicao: Nao informada vBCSTRet") });
+    expect(r1).toMatchObject({ status: "REJEITADA", numero: 1 });
+    // a mesma venda corrigida sai com o mesmo número, na mesma linha
+    const a1 = await fiscal.emitirNotaVenda(v1.id, 65, { cert, transporte: autoriza });
+    expect(a1).toMatchObject({ status: "AUTORIZADA", numero: 1, id: r1.id });
+    // rejeitada de outra venda: a próxima nota de qualquer venda usa o número dela
+    const v2 = await venda();
+    const r2 = await fiscal.emitirNotaVenda(v2.id, 65, { cert, transporte: rejeita("778", "Rejeicao: NCM inexistente") });
+    expect(r2.numero).toBe(2);
+    const v3 = await venda();
+    const a3 = await fiscal.emitirNotaVenda(v3.id, 65, { cert, transporte: autoriza });
+    expect(a3).toMatchObject({ status: "AUTORIZADA", numero: 2, origemId: v3.id });
+    expect(await prisma.notaFiscal.count({ where: { origemId: v2.id } })).toBe(0);
+    // duplicidade: o número já está na SEFAZ e não volta
+    const v4 = await venda();
+    expect((await fiscal.emitirNotaVenda(v4.id, 65, { cert, transporte: rejeita("539", "Rejeicao: Duplicidade de NF-e com diferenca na Chave de Acesso") })).numero).toBe(3);
+    expect((await fiscal.emitirNotaVenda(v4.id, 65, { cert, transporte: autoriza })).numero).toBe(4);
+  });
+
   it("SEFAZ sem resposta deixa a nota como enviada, bloqueia outra emissão e a consulta resolve", async () => {
     const v = await vendas.vendaBalcao({ itens: [{ produtoId: prod, quantidade: 1 }], pagamentos: [{ formaPagamentoId: dinheiro, valor: 39 }] });
     const caiu: Transporte = async () => { throw new Error("Tempo esgotado na comunicação com a SEFAZ"); };
