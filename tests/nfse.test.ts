@@ -98,7 +98,9 @@ describe("NFS-e nacional", () => {
   it("pedido de cancelamento é válido no schema", () => {
     const chave = "3548906212345678000195000000000004227011234567890".padEnd(50, "0");
     const xml = montarPedidoCancelamento({ tpAmb: 2, cnpj: "12345678000195", chave, cMotivo: 1, motivo: "Erro no valor do serviço informado" });
-    expect(xsd(assinarXml(xml, cert, { tag: "infPedReg", pai: "pedRegEvento" }), "pedRegEvento_v1.00.xsd")).toBe("ok");
+    expect(xml).toContain(`Id="PRE${chave}101101"`);
+    expect(xml).not.toContain("nPedRegEvento");
+    expect(xsd(assinarXml(xml, cert, { tag: "infPedReg", pai: "pedRegEvento" }), "pedRegEvento_v1.01.xsd")).toBe("ok");
   });
 
   it("envia DPS compactada e lê a chave da NFS-e", async () => {

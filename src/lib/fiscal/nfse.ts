@@ -155,16 +155,22 @@ export const comDeclaracao = (xml: string) => `<?xml version="1.0" encoding="UTF
 export const gzipB64 = (xml: string) => gzipSync(Buffer.from(comDeclaracao(xml), "utf8")).toString("base64");
 export const gunzipB64 = (b64: string) => gunzipSync(Buffer.from(b64, "base64")).toString("utf8");
 
-/** Pedido de cancelamento (evento 101101). cMotivo: 1 erro na emissão, 2 serviço não prestado, 9 outros. */
+/**
+ * Pedido de cancelamento (evento 101101). cMotivo: 1 erro na emissão, 2 serviço não prestado, 9 outros.
+ * Leiaute do evento na versão 1.01 (a que a Sefin valida hoje): Id = "PRE" + chave (50) + tipo do evento (6),
+ * pattern TSIdPedRegEvt PRE[0-9]{56}, e sem o elemento nPedRegEvento (que existia na 1.00).
+ * Com o leiaute antigo a Sefin recusava com E1235 "The 'Id' attribute is invalid ... TSIdPedRegEvt".
+ */
 export function montarPedidoCancelamento(p: { tpAmb: 1 | 2; cnpj: string; chave: string; cMotivo: 1 | 2 | 9; motivo: string; data?: Date }) {
   const tp = "101101";
-  const n = "001";
+  const chave = so(p.chave);
+  if (chave.length !== 50) throw new Error("Chave da NFS-e precisa ter 50 dígitos");
   const inf = g("infPedReg", [
     t("tpAmb", p.tpAmb), t("verAplic", VER_APLIC), t("dhEvento", dataHoraTz(p.data)), t("CNPJAutor", so(p.cnpj)),
-    t("chNFSe", p.chave), t("nPedRegEvento", n),
-    g("e101101", [t("xDesc", "Cancelamento de NFS-e"), t("cMotivo", p.cMotivo), t("xMotivo", p.motivo.slice(0, 255))]),
-  ], { Id: `PRE${p.chave}${tp}${n}` });
-  return `<pedRegEvento xmlns="${NS_NFSE}" versao="1.00">${inf}</pedRegEvento>`;
+    t("chNFSe", chave),
+    g("e101101", [t("xDesc", "Cancelamento de NFS-e"), t("cMotivo", p.cMotivo), t("xMotivo", p.motivo.trim().slice(0, 255))]),
+  ], { Id: `PRE${chave}${tp}` });
+  return `<pedRegEvento xmlns="${NS_NFSE}" versao="1.01">${inf}</pedRegEvento>`;
 }
 
 export type RespostaHttp = { status: number; corpo: string };
