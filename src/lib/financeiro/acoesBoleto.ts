@@ -40,6 +40,7 @@ export async function cancelarBoletoAcao(boletoId: string) {
   try {
     const b = await cancelarBoleto(boletoId, "Cancelado pelo usuário no ERP");
     revalidar();
+    if (b!.situacao === "EM_PROCESSAMENTO") return { ok: true, mensagem: "O Inter ainda está processando este boleto e não deixa cancelar agora: ele saiu da parcela e será cancelado no banco sozinho assim que o Inter terminar. A parcela já pode ter outro boleto." };
     return { ok: true, mensagem: ROTULO_BOLETO[b!.situacao] ?? b!.situacao };
   } catch (e) { return msg(e); }
 }

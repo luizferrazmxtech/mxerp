@@ -217,10 +217,24 @@ export async function diagnosticoBoleto(boletoId: string) {
   const inter = ctx && b.codigoSolicitacao
     ? await chamar(ctx, "GET", `${API}/${b.codigoSolicitacao}`).then((r) => ({ status: r.status, corpo: (() => { try { return JSON.parse(r.corpo); } catch { return r.corpo; } })() })).catch((e) => ({ erro: mensagemErro(e) }))
     : null;
+  // todas as cobranças emitidas nesta conta do Inter nos últimos dias (por qualquer sistema): mostra se a conta
+  // inteira está travada ou só este boleto
+  const contaNoInter = ctx
+    ? await chamar(ctx, "GET", API, { params: { dataInicial: iso(somarDias(diaSP(), -4)), dataFinal: iso(somarDias(diaSP(), 1)), filtrarDataPor: "EMISSAO", "paginacao.itensPorPagina": 100 } })
+      .then((r) => {
+        if (r.status !== 200) return { status: r.status, corpo: r.corpo.slice(0, 500) };
+        const j = JSON.parse(r.corpo) as { cobrancas?: DetalheInter[] };
+        return (j.cobrancas ?? []).map((d) => ({
+          seuNumero: d.cobranca?.seuNumero, valor: d.cobranca?.valorNominal, emissao: d.cobranca?.dataEmissao, vencimento: d.cobranca?.dataVencimento,
+          situacao: d.cobranca?.situacao, dataSituacao: d.cobranca?.dataSituacao, pagador: d.cobranca?.pagador?.nome,
+          codigoBarras: !!d.boleto?.linhaDigitavel, pix: !!d.pix?.pixCopiaECola,
+        }));
+      }).catch((e) => ({ erro: mensagemErro(e) }))
+    : null;
   return {
     gravado, integracao: ctx ? { id: ctx.interId, base: ctx.cfg.base, conta: ctx.cfg.conta ?? null, ajustes: ctx.ajustes } : null,
     lancamento: l ? { id: l.id, empresaId: l.empresaId, descricao: l.descricao, createdAt: l.createdAt, forma: l.formaPagamento?.nome } : null,
-    corpoEnviado: corpo, inter,
+    corpoEnviado: corpo, inter, contaNoInter,
   };
 }
 
@@ -265,7 +279,7 @@ export function avisoBoletos(r: { emitidos: number; erros: string[] }) {
 type DetalheInter = {
   cobranca?: {
     codigoSolicitacao?: string; seuNumero?: string; situacao?: string; dataSituacao?: string; valorNominal?: string | number; valorTotalRecebido?: string | number;
-    origemRecebimento?: string; dataVencimento?: string; pagador?: { nome?: string; cpfCnpj?: string };
+    origemRecebimento?: string; dataEmissao?: string; dataVencimento?: string; pagador?: { nome?: string; cpfCnpj?: string };
   };
   boleto?: { nossoNumero?: string; codigoBarras?: string; linhaDigitavel?: string };
   pix?: { txid?: string; pixCopiaECola?: string };
@@ -380,6 +394,11 @@ export async function cancelarBoleto(boletoId: string, motivo: string, ctx?: Con
   // pode já ter sido pago ou cancelado no banco: consulta e grava o que for
   const atual = await atualizarBoleto(b.id, ctx).catch(() => null);
   if (atual && !ATIVOS.includes(atual.situacao)) return atual;
+  // o Inter não cancela enquanto processa: o boleto sai da parcela e a rotina de hora em hora cancela no banco
+  // assim que ele terminar (cancelarOrfaos). A parcela fica livre para emitir outro.
+  if ((atual?.situacao ?? b.situacao) === "EM_PROCESSAMENTO" || /EM_PROCESSAMENTO/.test(r.corpo)) {
+    return prisma.boleto.update({ where: { id: b.id }, data: { lancamentoId: null, erro: `Cancelamento pendente: o Inter só deixa cancelar quando terminar o processamento (${motivo})`.slice(0, 500) } });
+  }
   falha("não cancelou o boleto", r);
 }
 
