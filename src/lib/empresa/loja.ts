@@ -282,7 +282,8 @@ const daLoja = (loja: string) => ({ OR: [{ empresaId: loja }, { empresaId: null 
 export const MODELOS_DERIVADOS: Record<string, FiltroDerivado> = {
   TransacaoBancaria: (_l, emp) => ({ contaBancaria: { empresaId: emp } }),
   Boleto: (l) => ({ OR: [{ lancamento: daLoja(l) }, { lancamentoId: null }] }),
-  AvisoBoleto: (l) => ({ OR: [{ lancamento: daLoja(l) }, { lancamentoId: null }] }),
+  // o aviso é da empresa da conta do Inter onde o boleto foi pago (os antigos sem empresa: pela conta envolvida)
+  AvisoBoleto: (l) => ({ OR: [{ empresaId: l }, { empresaId: null, OR: [{ lancamento: daLoja(l) }, { lancamentoId: null }] }] }),
   ValeCompra: (l) => ({ OR: [{ devolucao: daLoja(l) }, { devolucaoId: null }] }),
   Saldo: (l) => ({ local: { deposito: daLoja(l) } }),
   MovimentoEstoque: (l) => ({ local: { deposito: daLoja(l) } }),

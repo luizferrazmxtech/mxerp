@@ -1,8 +1,9 @@
 import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { baixarLancamento, criarLancamentos } from "./lancamentos";
-import { contaDoInter } from "./boletos";
-import { lerConfigInter } from "./inter";
+import { cancelarBoletosDoLancamento, contaDoInter } from "./boletos";
+import { amarrarLinhaDoAviso } from "./boletoDeFora";
+import { lerConfigInter, type ClienteInter } from "./inter";
 import { ordenarCandidatas, resolverAvisosJaLancados } from "./avisoJaLancado";
 
 /**
@@ -25,7 +26,14 @@ async function pendente(id: string) {
   return a;
 }
 
-const contaInter = async () => (await contaDoInter(await lerConfigInter().catch(() => null))).id;
+/** Conta do ERP do Inter onde o boleto foi pago: a da integração do aviso (empresa certa); sem ela, a da loja atual. */
+async function contaInter(a: { interId: string | null }) {
+  if (a.interId) {
+    const r = await prisma.integracaoInter.findUnique({ where: { id: a.interId }, select: { contaBancariaId: true } });
+    if (r?.contaBancariaId) return r.contaBancariaId;
+  }
+  return (await contaDoInter(await lerConfigInter(a.interId ?? undefined).catch(() => null))).id;
+}
 const recebido = (a: { valorRecebido: Prisma.Decimal | null; valor: Prisma.Decimal | null }) => Number(a.valorRecebido ?? a.valor ?? 0);
 
 /** Lança o valor recebido como conta a receber já paga, na conta do Inter, na data do pagamento. */
@@ -33,9 +41,9 @@ export async function lancarRecebimentoDoAviso(id: string, d: { categoriaId: str
   const a = await pendente(id);
   if (!d.categoriaId) throw new Error("Escolha a categoria do recebimento");
   const valor = recebido(a);
-  const conta = await contaInter();
+  const conta = await contaInter(a);
   const pessoaId = d.pessoaId || (a.pagadorDocumento ? (await prisma.pessoa.findFirst({ where: { documento: a.pagadorDocumento }, select: { id: true } }))?.id : null) || null;
-  return prisma.$transaction(async (tx) => {
+  const r = await prisma.$transaction(async (tx) => {
     const [l] = await criarLancamentos(tx, {
       tipo: "RECEBER", descricao: d.descricao?.trim() || `Boleto pago${a.pagadorNome ? ` por ${a.pagadorNome}` : ""}${a.seuNumero ? ` (nº ${a.seuNumero})` : ""}`,
       categoriaId: d.categoriaId, pessoaId, valorTotal: valor, primeiroVencimento: a.pagoEm!, competencia: a.pagoEm!, contaBancariaId: conta,
@@ -44,21 +52,30 @@ export async function lancarRecebimentoDoAviso(id: string, d: { categoriaId: str
     await baixarLancamento(tx, l.id, { data: a.pagoEm!, contaBancariaId: conta, valorPago: valor });
     return tx.avisoBoleto.update({ where: { id }, data: { lancamentoId: l.id, resolvidoEm: new Date(), resolvidoPor: usuario, resolucao: "Recebimento lançado" } });
   });
+  await amarrarLinhaDoAviso(id).catch(() => false);
+  return r;
 }
 
-/** Baixa uma conta a receber em aberto com o pagamento do boleto (diferença vira juros/desconto). */
-export async function baixarContaDoAviso(id: string, lancamentoId: string, usuario: string) {
+/**
+ * Baixa uma conta a receber em aberto com o pagamento do boleto (diferença vira juros/desconto), na conta do Inter
+ * onde foi pago; amarra a linha do extrato e cancela o boleto do MXERP que ainda estiver aberto para essa parcela
+ * (o cliente já pagou pelo outro boleto).
+ */
+export async function baixarContaDoAviso(id: string, lancamentoId: string, usuario: string, resolucao?: string, opts: { cliente?: ClienteInter } = {}) {
   const a = await pendente(id);
-  const conta = await contaInter();
-  return prisma.$transaction(async (tx) => {
+  const conta = await contaInter(a);
+  const r = await prisma.$transaction(async (tx) => {
     const l = await tx.lancamento.findUniqueOrThrow({ where: { id: lancamentoId } });
     if (l.tipo !== "RECEBER") throw new Error("Escolha uma conta a receber");
     if (l.pagoEm) throw new Error("Essa conta já está baixada");
     const valor = recebido(a);
     const dif = Math.round((valor - Number(l.valor)) * 100) / 100;
     await baixarLancamento(tx, l.id, { data: a.pagoEm!, contaBancariaId: conta, juros: Math.max(0, dif), desconto: Math.max(0, -dif), valorPago: valor });
-    return tx.avisoBoleto.update({ where: { id }, data: { lancamentoId: l.id, resolvidoEm: new Date(), resolvidoPor: usuario, resolucao: `Baixou a conta "${l.descricao}"` } });
+    return tx.avisoBoleto.update({ where: { id }, data: { lancamentoId: l.id, resolvidoEm: new Date(), resolvidoPor: usuario, resolucao: (resolucao ?? `Baixou a conta "${l.descricao}"`).slice(0, 500) } });
   });
+  await amarrarLinhaDoAviso(id).catch(() => false);
+  await cancelarBoletosDoLancamento(lancamentoId, "Pago por outro boleto", opts).catch(() => 0);
+  return r;
 }
 
 /** Encerra o aviso só com uma explicação (pagamento devolvido, já tratado à mão etc.). */

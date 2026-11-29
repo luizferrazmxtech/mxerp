@@ -371,6 +371,8 @@ export async function importarExtrato(contaBancariaId: string, ts: TransacaoExtr
   let baixadas = await conciliarPorBoleto(contaBancariaId);
   baixadas += await (await import("./pixInter")).conciliarPixDoPdv(contaBancariaId);
   const boletos = await tirarBoletosRecebidos(contaBancariaId);
+  // boleto de fora (Gestão Click) cuja conta já foi baixada pelo aviso do Inter: a linha mostra a conta
+  await (await import("./boletoDeFora")).amarrarAvisosNoExtrato(contaBancariaId).catch(() => 0);
   const jaBaixadas = await amarrarJaBaixadas(contaBancariaId);
   if (opts.baixarAutomatico !== false) {
     for (const s of (await sugestoes(contaBancariaId)).filter((x) => x.confianca === "alta")) {

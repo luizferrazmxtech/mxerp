@@ -11,12 +11,13 @@ import { desfazer } from "./actions";
 import { EnviarExtrato, PuxarInter } from "./Formularios";
 import TabelaConciliacao from "./TabelaConciliacao";
 import Navegando from "./Navegando";
-import { Suspense } from "react";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Conciliação bancária" };
 
-type Sp = { ver?: string; f?: string; conta?: string; ordem?: string; aba?: string; q?: string };
+type Sp = { ver?: string; f?: string; conta?: string; ordem?: string; aba?: string; q?: string; n?: string };
+/** Linhas que o servidor manda por vez nas abas A revisar, Sugestões e Geral (o resto por "Carregar mais"). */
+const POR_VEZ = 300;
 type Aba = "revisar" | "sugestoes" | "conciliados" | "geral";
 
 const ABAS: { chave: Aba; rotulo: string }[] = [
@@ -87,7 +88,9 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
   const sugestoes = achadas.filter(ehSugestao);
   const conciliadosBusca = bate ? recentes.filter((t) => bate([t.descricao, ...t.lancamentos.flatMap((l) => [l.descricao, l.pessoa?.nome, l.pessoa?.fantasia])], [Number(t.valor)], [t.contraparteDocumento, ...t.lancamentos.map((l) => l.pessoa?.documento)])) : recentes;
   const daAba = aba === "revisar" ? revisar : aba === "sugestoes" ? sugestoes : [];
-  const linhas = ordenar(daAba.filter(filtro ? FILTROS[filtro] : () => true));
+  const todasDaAba = ordenar(daAba.filter(filtro ? FILTROS[filtro] : () => true));
+  const quantas = Math.min(20000, Math.max(POR_VEZ, Number(sp.n) || POR_VEZ));
+  const linhas = todasDaAba.slice(0, quantas);
 
   const n = analise.length;
   const pct = (x: number) => (n ? (x / n) * 100 : 0);
@@ -97,7 +100,7 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
     ? { revisar: revisar.length, sugestoes: sugestoes.length, conciliados: conciliadosBusca.length, geral: achadas.length + conciliadosBusca.length }
     : { revisar: revisar.length, sugestoes: sugestoes.length, conciliados: totalConc, geral: n + totalConc };
   const link = (mudar: Partial<Sp>) => {
-    const q = new URLSearchParams(Object.entries({ aba: sp.aba, conta: sp.conta, ordem: sp.ordem, f: sp.f, q: sp.q, ...mudar }).filter((x): x is [string, string] => !!x[1]));
+    const q = new URLSearchParams(Object.entries({ aba: sp.aba, conta: sp.conta, ordem: sp.ordem, f: sp.f, q: sp.q, ...mudar } as Record<string, string | undefined>).filter((x): x is [string, string] => !!x[1]));
     return `/financeiro/conciliacao${q.size ? `?${q}` : ""}`;
   };
 
@@ -118,12 +121,13 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
       acao: <form action={desfazer}><input type="hidden" name="transacaoId" value={t.id} /><button className="text-sm text-slate-600 underline">desfazer</button></form>,
     })),
   ].sort((a, b) => b.ordem.localeCompare(a.ordem));
+  const geralVisivel = geral.slice(0, quantas);
   const dataBr = (s: string) => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4)}`;
 
   return (
     <Pagina titulo="Conciliação bancária" icone="conciliacao" trilha={[{ rotulo: "Financeiro", href: "/financeiro" }, { rotulo: "Conciliação bancária" }]}>
+      <Navegando>
       <div className="space-y-4">
-        <Suspense fallback={null}><Navegando /></Suspense>
         <div className="grid gap-3 md:grid-cols-2">
           <EnviarExtrato contas={contas.map((c) => ({ id: c.id, nome: c.nome }))} />
           <PuxarInter
@@ -143,7 +147,7 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
         {/* abas */}
         <div className="flex flex-wrap items-center gap-2 border-b border-[#dee2e6] pb-2">
           {ABAS.map((a) => (
-            <Link key={a.chave} href={link({ aba: a.chave, f: undefined, ver: undefined })} className={`aba ${aba === a.chave ? "aba-ativa" : ""}`}>
+            <Link key={a.chave} data-rotulo={a.rotulo} href={link({ aba: a.chave, f: undefined, ver: undefined })} className={`aba ${aba === a.chave ? "aba-ativa" : ""}`}>
               {a.rotulo}
               <span className={`rounded px-1.5 text-[11px] ${aba === a.chave ? "bg-white/20" : "bg-slate-200 text-slate-700"}`}>{contagem[a.chave]}</span>
             </Link>
@@ -192,6 +196,8 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
           <TabelaConciliacao
             key={`${aba}-${filtro}-${ordem}-${sp.q ?? ""}`}
             linhas={linhas}
+            total={todasDaAba.length}
+            maisHref={link({ n: String(quantas + POR_VEZ) })}
             categorias={categorias.map((c) => ({ id: c.id, nome: c.codigo ? `${c.codigo} ${c.nome}` : c.nome, tipo: c.tipo }))}
             centros={centros}
             altas={linhas.filter(ehAlta).length}
@@ -246,7 +252,7 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
               <thead><tr><th>Data</th><th>Extrato</th><th className="text-right">Valor</th><th>Situação</th><th>O que foi / será feito</th><th className="w-20"></th></tr></thead>
               <tbody>
                 {geral.length === 0 && <tr><td colSpan={6} className="text-slate-500">Nenhum lançamento do extrato.</td></tr>}
-                {geral.map((g) => (
+                {geralVisivel.map((g) => (
                   <tr key={g.id}>
                     <td className="whitespace-nowrap">{dataBr(g.data)}{g.hora && <span className="ml-1 text-[12px] text-slate-500">{g.hora}</span>}<div className="text-[11px] text-slate-500">{g.conta}</div></td>
                     <td className="min-w-56">{g.descricao}</td>
@@ -258,6 +264,12 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
                 ))}
               </tbody>
             </table>
+            {geral.length > geralVisivel.length && (
+              <div className="border-t p-3 text-center">
+                <span className="mr-2 text-[13px] text-slate-600">Mostrando {geralVisivel.length} de {geral.length}</span>
+                <Link href={link({ n: String(quantas + POR_VEZ) })} data-rotulo="mais linhas" className="btn-sec">Carregar mais</Link>
+              </div>
+            )}
           </div>
         )}
 
@@ -273,6 +285,7 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
           </ul>
         </details>
       </div>
+      </Navegando>
     </Pagina>
   );
 }
