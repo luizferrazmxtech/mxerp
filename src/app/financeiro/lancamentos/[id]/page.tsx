@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { diaSP } from "@/lib/datas";
 import { brl } from "@/lib/ui/format";
-import { baseLinks, boletosDisponiveis } from "@/lib/financeiro/boletos";
+import { atualizarEmProcessamento, baseLinks, boletosDisponiveis } from "@/lib/financeiro/boletos";
 import { boletoAbrivel, contaAvulsa, iconeForma, origemConta, situacaoConta } from "@/lib/financeiro/lista";
 import { ATIVOS } from "@/lib/financeiro/boletos";
 import { origemPelaDescricao } from "@/lib/financeiro/origem";
@@ -34,6 +34,7 @@ function Linha({ rotulo, children }: { rotulo: string; children: React.ReactNode
 /** Visualizar conta a pagar/receber: dados, baixa (pagar/receber), estorno, boleto e excluir. */
 export default async function VerConta({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
+  await atualizarEmProcessamento([id]);
   const l = await prisma.lancamento.findUnique({
     where: { id },
     include: {

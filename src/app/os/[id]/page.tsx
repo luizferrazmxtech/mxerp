@@ -33,7 +33,7 @@ import { fotosDoHistorico } from "@/lib/os/historicoFotos";
 import CopiarLink from "@/components/orcamentos/CopiarLink";
 import FormAnotacaoOrc from "@/components/orcamentos/FormAnotacaoOrc";
 import BoletoParcela from "@/components/BoletoParcela";
-import { baseLinks, boletosDisponiveis } from "@/lib/financeiro/boletos";
+import { atualizarEmProcessamento, baseLinks, boletosDisponiveis } from "@/lib/financeiro/boletos";
 import { divisaoOs, empresaDosServicos, servicosPorParcela } from "@/lib/os/faturamento";
 import { foneBonito, whatsappAtivo } from "@/lib/whatsapp/mxchat";
 import { mensagemOs } from "@/lib/whatsapp/os";
@@ -72,6 +72,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
     },
   });
   if (!o) notFound();
+  await atualizarEmProcessamento((await prisma.lancamento.findMany({ where: { origemTipo: "OS", origemId: id }, select: { id: true } })).map((l) => l.id));
   const [situacoes, criador, empresa, anexos, anotacoes, campos, modelo, lancamentos, reservas, orcamento, tecnicos, carros, trabalho] = await Promise.all([
     prisma.situacaoOsConfig.findMany({ orderBy: { ordem: "asc" } }),
     o.criadoPorId ? prisma.usuario.findUnique({ where: { id: o.criadoPorId }, select: { nome: true } }) : null,

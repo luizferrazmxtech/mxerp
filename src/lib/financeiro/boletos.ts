@@ -439,8 +439,23 @@ export async function pdfBoleto(boletoId: string, ctx?: Contexto | null) {
   const { pdf } = JSON.parse(r.corpo) as { pdf?: string };
   if (!pdf) throw new BoletoError("Inter: PDF ainda não disponível, tente de novo em instantes");
   const bytes = Buffer.from(pdf, "base64");
+  // o PDF saiu: o registro terminou, então a situação gravada (ainda "em processamento") é atualizada também
+  if (b.situacao === "EMITINDO" || b.situacao === "EM_PROCESSAMENTO") b = (await atualizarBoleto(b.id, ctx).catch(() => null)) ?? b;
   if (ATIVOS.includes(b.situacao) && b.situacao !== "EMITINDO" && b.situacao !== "EM_PROCESSAMENTO") await prisma.boleto.update({ where: { id: b.id }, data: { pdf: bytes } });
   return bytes;
+}
+
+/**
+ * Antes de mostrar as parcelas (venda, OS, conta): consulta no Inter os boletos delas que ainda estão em
+ * processamento, para a tela não ficar mostrando "em processamento" de um boleto que o banco já liberou.
+ * Espera no máximo alguns segundos; o que não der tempo fica para a consulta de hora em hora.
+ */
+export async function atualizarEmProcessamento(lancamentoIds: string[], esperaMs = 4000) {
+  if (!lancamentoIds.length) return;
+  const bs = await prisma.boleto.findMany({ where: { lancamentoId: { in: lancamentoIds }, situacao: "EM_PROCESSAMENTO", codigoSolicitacao: { not: null } }, select: { id: true }, take: 10 });
+  if (!bs.length) return;
+  const todos = Promise.all(bs.map((b) => atualizarBoleto(b.id).catch(() => null)));
+  await Promise.race([todos, esperar(esperaMs)]);
 }
 
 // ---------- rotina de hora em hora e webhook
