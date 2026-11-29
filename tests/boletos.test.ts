@@ -335,6 +335,76 @@ describe("boletos do Inter", () => {
     expect((await prisma.avisoBoleto.findUniqueOrThrow({ where: { codigoSolicitacao: "gc-2" } })).lancamentoId).toBe(nova.id);
   });
 
+  it("boleto do Gestão Click pago antes do vencimento baixa a parcela do mesmo cliente, valor e vencimento e amarra o extrato", async () => {
+    const f = interFalso();
+    const pago = somarDias(hoje, -1);
+    const vence = somarDias(hoje, 3);
+    // duas parcelas de R$ 2.500 do mesmo cliente: só a do vencimento do boleto é a certa
+    const certa = await parcela({ valor: 2500, vencimento: vence, origemId: "venda-7291" });
+    const outra = await parcela({ valor: 2500, vencimento: somarDias(vence, 30), origemId: "venda-7300" });
+    // a parcela também tinha boleto do MXERP em aberto: tem de ser cancelado (o cliente já pagou o do GC)
+    const bMx = await bol.emitirBoleto(certa.id, { cliente: f.cliente() });
+    const conta = await bol.contaDoInter(null);
+    // a linha do extrato já chegou e saiu como "Boleto (cobrança Inter)", sem conta
+    const t = await prisma.transacaoBancaria.create({ data: { contaBancariaId: conta.id, data: pago, valor: 2500, descricao: "Boleto de cobrança recebido - FOLK COMERCIO LTDA", chave: "t-gc-1", situacao: "IGNORADA", motivo: "BOLETO_INTER" } });
+    f.cobrancas.set("gc-9", {
+      cobranca: { codigoSolicitacao: "gc-9", seuNumero: "GC1", situacao: "RECEBIDO", valorNominal: 2500, valorTotalRecebido: 2500, dataVencimento: iso(vence), dataSituacao: iso(pago), origemRecebimento: "BOLETO", pagador: { nome: "FOLK COMERCIO LTDA", cpfCnpj: "12.345.678/0001-95" } },
+      boleto: { nossoNumero: "77700" }, pix: {},
+    });
+    const r = await bol.sincronizarBoletos({ cliente: f.cliente() });
+    expect(r).toMatchObject({ avisos: 0, erros: [] });
+    const l = await prisma.lancamento.findUniqueOrThrow({ where: { id: certa.id } });
+    expect([iso(l.pagoEm!), Number(l.valorPago), l.contaBancariaId, l.transacaoId]).toEqual([iso(pago), 2500, conta.id, t.id]);
+    expect((await prisma.lancamento.findUniqueOrThrow({ where: { id: outra.id } })).pagoEm).toBeNull();
+    expect((await prisma.transacaoBancaria.findUniqueOrThrow({ where: { id: t.id } })).situacao).toBe("CONCILIADA");
+    const a = await prisma.avisoBoleto.findUniqueOrThrow({ where: { codigoSolicitacao: "gc-9" } });
+    expect(a).toMatchObject({ lancamentoId: certa.id, resolvidoPor: "MXERP (automático)", interId: "inter" });
+    expect(iso(a.vencimento!)).toBe(iso(vence));
+    expect(f.cobrancas.get(bMx.codigoSolicitacao!)!.cobranca.situacao).toBe("CANCELADO");
+  });
+
+  it("boleto de fora com o vencimento diferente não baixa sozinho; a busca retroativa mostra a prévia e só baixa o confirmado", async () => {
+    const f = interFalso();
+    const pago = somarDias(hoje, -20);
+    const conta = await parcela({ valor: 300, vencimento: somarDias(pago, 3), origemId: "venda-7286" });
+    f.cobrancas.set("gc-10", {
+      cobranca: { codigoSolicitacao: "gc-10", situacao: "RECEBIDO", valorNominal: 300, valorTotalRecebido: 300, dataVencimento: iso(somarDias(pago, 5)), dataSituacao: iso(pago), pagador: { nome: "FOLK COMERCIO LTDA", cpfCnpj: "12345678000195" } },
+      boleto: { nossoNumero: "77701" }, pix: {},
+    });
+    // aviso antigo (de antes desta versão): sem vencimento e sem empresa
+    await prisma.avisoBoleto.create({ data: { codigoSolicitacao: "gc-10", motivo: "NAO_EMITIDO", pagadorNome: "FOLK COMERCIO LTDA", pagadorDocumento: "12345678000195", valor: 300, valorRecebido: 300, pagoEm: pago } });
+    const extrato = await prisma.transacaoBancaria.create({ data: { contaBancariaId: (await bol.contaDoInter(null)).id, data: somarDias(pago, 1), valor: 300, descricao: "Boleto de cobrança recebido - FOLK COMERCIO LTDA", chave: "t-gc-2", situacao: "IGNORADA", motivo: "BOLETO_INTER" } });
+
+    const busca = await bol.buscarBoletosPagosDeFora(somarDias(hoje, -40), { cliente: f.cliente() });
+    expect(busca).toEqual({ lidos: 1, novos: 0 });
+    const a = await prisma.avisoBoleto.findUniqueOrThrow({ where: { codigoSolicitacao: "gc-10" } });
+    expect(iso(a.vencimento!)).toBe(iso(somarDias(pago, 5)));
+    expect((await prisma.lancamento.findUniqueOrThrow({ where: { id: conta.id } })).pagoEm).toBeNull(); // a busca não baixa
+
+    const fora = await import("@/lib/financeiro/boletoDeFora");
+    const previa = await fora.previaBoletosDeFora();
+    expect(previa).toEqual([expect.objectContaining({ avisoId: a.id, tipo: "provavel", conta: expect.objectContaining({ id: conta.id }) })]);
+    expect(await fora.baixarBoletosDeFora(null, { soCertas: true })).toBe(0);
+    // par que não é o da prévia: ignorado
+    expect(await fora.baixarBoletosDeFora(null, { pares: [{ avisoId: a.id, lancamentoId: "outra" }] })).toBe(0);
+    expect(await fora.baixarBoletosDeFora(null, { pares: [{ avisoId: a.id, lancamentoId: conta.id }], usuario: "Luiz" })).toBe(1);
+    const l = await prisma.lancamento.findUniqueOrThrow({ where: { id: conta.id } });
+    expect([iso(l.pagoEm!), l.transacaoId]).toEqual([iso(pago), extrato.id]);
+    expect(await prisma.avisoBoleto.findUniqueOrThrow({ where: { id: a.id } })).toMatchObject({ resolvidoPor: "Luiz", lancamentoId: conta.id });
+  });
+
+  it("boleto de fora com duas parcelas iguais no mesmo vencimento não escolhe nenhuma", async () => {
+    const f = interFalso();
+    await parcela({ valor: 179, vencimento: venc, origemId: "venda-a" });
+    await parcela({ valor: 179, vencimento: venc, origemId: "venda-b" });
+    f.cobrancas.set("gc-11", {
+      cobranca: { codigoSolicitacao: "gc-11", situacao: "RECEBIDO", valorNominal: 179, valorTotalRecebido: 179, dataVencimento: iso(venc), dataSituacao: iso(hoje), pagador: { nome: "FOLK", cpfCnpj: "12345678000195" } },
+      boleto: {}, pix: {},
+    });
+    expect(await bol.sincronizarBoletos({ cliente: f.cliente() })).toMatchObject({ avisos: 1 });
+    expect(await prisma.lancamento.count({ where: { pagoEm: { not: null } } })).toBe(0);
+  });
+
   it("contas em aberto do aviso: a do mesmo pagador e valor vem primeiro", async () => {
     const outro = await prisma.pessoa.create({ data: { nome: "OUTRO", documento: "99999999000191" } });
     const longe = await parcela({ valor: 50, pessoaId: outro.id, vencimento: somarDias(hoje, -1) });

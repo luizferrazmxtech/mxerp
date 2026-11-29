@@ -2402,9 +2402,15 @@ model AvisoBoleto {
   resolvidoEm       DateTime?
   resolvidoPor      String?
   resolucao         String?
+  /// integração do Inter (conta) onde o boleto foi pago e a empresa dona dela: o aviso só aparece nessa empresa
+  interId           String?
+  empresaId         String?
+  /// vencimento do boleto no Inter: com CPF/CNPJ e valor, identifica a parcela do sistema anterior (Gestão Click)
+  vencimento        DateTime?   @db.Date
   createdAt         DateTime    @default(now())
 
   @@index([resolvidoEm])
+  @@index([empresaId])
 }
 
 /// Permissão por ação configurada na tela (sobrepõe o padrão do catálogo em src/lib/auth/permissoesAcao.ts). ADMIN sempre pode tudo.

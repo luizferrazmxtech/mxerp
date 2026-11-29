@@ -67,7 +67,7 @@ export default function Resumo({ cartoes, compacto }: { cartoes: Cartao[]; compa
         );
         const cls = `block rounded-lg border bg-white ${compacto ? "p-3 sm:p-4" : "p-4"} ${k.ativo ? "border-[#0c1b25] ring-1 ring-[#0c1b25]" : "border-[#dee2e6]"}`;
         return k.href
-          ? <Link key={k.rotulo} href={k.href} className={`${cls} transition hover:shadow-sm`} title={k.ativo ? "Clique para mostrar todos" : `Mostrar só: ${k.rotulo.toLowerCase()}`}>{corpo}</Link>
+          ? <Link key={k.rotulo} data-rotulo={k.rotulo} href={k.href} className={`${cls} transition hover:shadow-sm`} title={k.ativo ? "Clique para mostrar todos" : `Mostrar só: ${k.rotulo.toLowerCase()}`}>{corpo}</Link>
           : <div key={k.rotulo} className={cls}>{corpo}</div>;
       })}
     </div>

@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { Fragment, useMemo, useState, useTransition } from "react";
 import Icone from "@/components/Icone";
 import type { LinhaAnalise, Nivel, Urgencia } from "@/lib/financeiro/conciliacao";
@@ -29,7 +30,11 @@ const URG: Record<Urgencia, [string, string]> = {
 const nivelDe = (c: number): Nivel => (c >= 80 ? "alta" : c >= 60 ? "media" : "baixa");
 const POR_PAGINA = 100;
 
-export default function TabelaConciliacao({ linhas, categorias, centros, altas }: { linhas: LinhaAnalise[]; categorias: Cat[]; centros: { id: string; nome: string }[]; altas: number }) {
+/**
+ * `total`/`maisHref`: o servidor manda só as primeiras linhas (com milhares de linhas pendentes a tela pesava vários MB
+ * e o navegador travava ao trocar de aba); o resto vem pelo link "Carregar mais".
+ */
+export default function TabelaConciliacao({ linhas, categorias, centros, altas, total, maisHref }: { linhas: LinhaAnalise[]; categorias: Cat[]; centros: { id: string; nome: string }[]; altas: number; total?: number; maisHref?: string }) {
   const inicial = useMemo(() => Object.fromEntries(linhas.map((l) => [l.transacaoId, { acao: l.acao, lancamentoId: l.lancamentoId, categoriaId: l.categoriaId, centroCustoId: l.centroCustoId } as Escolha])), [linhas]);
   const [escolhas, setEscolhas] = useState<Record<string, Escolha>>(inicial);
   const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
@@ -91,7 +96,7 @@ export default function TabelaConciliacao({ linhas, categorias, centros, altas }
     <section className="space-y-2">
       {/* barra de ações em lote */}
       <div className="sticky top-0 z-10 flex flex-wrap items-center gap-2 rounded-md border border-[#dee2e6] bg-white px-3 py-2 shadow-sm">
-        <span className="text-[14px] font-semibold">{linhas.length} linha{linhas.length === 1 ? "" : "s"}</span>
+        <span className="text-[14px] font-semibold">{total && total > linhas.length ? `${linhas.length} de ${total} linhas` : `${linhas.length} linha${linhas.length === 1 ? "" : "s"}`}</span>
         <button type="button" className="btn-sec" disabled={!altas}
           onClick={() => setMarcadas(new Set(linhas.filter((l) => l.acao !== "REVISAR" && nivelDe(l.confianca) === "alta").map((l) => l.transacaoId)))}>
           <Icone nome="ok" size={14} /> Marcar as {altas} de confiança alta
@@ -316,6 +321,11 @@ export default function TabelaConciliacao({ linhas, categorias, centros, altas }
       {linhas.length > limite && (
         <div className="text-center">
           <button type="button" className="btn-sec" onClick={() => setLimite((x) => x + POR_PAGINA)}>Mostrar mais {Math.min(POR_PAGINA, linhas.length - limite)} de {linhas.length - limite}</button>
+        </div>
+      )}
+      {linhas.length <= limite && maisHref && total && total > linhas.length && (
+        <div className="text-center">
+          <Link href={maisHref} data-rotulo="mais linhas" className="btn-sec">Carregar mais linhas ({total - linhas.length} restantes)</Link>
         </div>
       )}
     </section>
