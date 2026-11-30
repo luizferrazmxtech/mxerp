@@ -1710,10 +1710,14 @@ model Boleto {
   valorRecebido     Decimal?    @db.Decimal(14, 2)
   origemRecebimento String? // BOLETO ou PIX
   ambiente          String      @default("producao")
+  // parcela de onde o boleto foi solto (trocado/cancelado enquanto o Inter processava): se o Inter terminar de
+  // registrar e a parcela ainda não tiver boleto bom, ele volta para ela em vez de ser cancelado
+  lancamentoPendenteId String?
   createdAt         DateTime    @default(now())
   updatedAt         DateTime    @updatedAt
 
   @@index([lancamentoId])
+  @@index([lancamentoPendenteId])
   @@index([interId])
   @@index([situacao])
   @@index([nossoNumero])

@@ -176,7 +176,9 @@ export async function emitirBoleto(lancamentoId: string, opts: { cliente?: Clien
     await prisma.boleto.update({ where: { id: b.id }, data: { codigoSolicitacao, situacao: "EM_PROCESSAMENTO", erro: null } });
     // os dados do boleto (linha digitável, Pix) costumam sair na hora; se não, a consulta seguinte completa
     try { await atualizarBoleto(b.id, ctx); } catch { /* fica EM_PROCESSAMENTO */ }
-    return prisma.boleto.findUniqueOrThrow({ where: { id: b.id } });
+    const final = await prisma.boleto.findUniqueOrThrow({ where: { id: b.id } });
+    if (final.situacao === "EM_PROCESSAMENTO") conferirDepois(lancamentoId, opts.cliente);
+    return final;
   } catch (e) {
     const m = e instanceof BoletoError ? e.message : mensagemErro(e);
     await prisma.boleto.update({ where: { id: b.id }, data: { situacao: "ERRO", erro: m.slice(0, 500) } });
@@ -228,13 +230,22 @@ export async function diagnosticoBoleto(boletoId: string) {
           seuNumero: d.cobranca?.seuNumero, valor: d.cobranca?.valorNominal, emissao: d.cobranca?.dataEmissao, vencimento: d.cobranca?.dataVencimento,
           situacao: d.cobranca?.situacao, dataSituacao: d.cobranca?.dataSituacao, pagador: d.cobranca?.pagador?.nome,
           codigoBarras: !!d.boleto?.linhaDigitavel, pix: !!d.pix?.pixCopiaECola,
+          // a cobrança como o Inter guardou (de qualquer sistema), para comparar campo a campo com a nossa
+          cobranca: { ...d.cobranca, pagador: d.cobranca?.pagador ? { ...d.cobranca.pagador, cpfCnpj: "***" } : undefined },
         }));
       }).catch((e) => ({ erro: mensagemErro(e) }))
+    : null;
+  // webhook cadastrado no Inter e os avisos (callbacks) que o Inter mandou para esta cobrança: o Inter avisa a
+  // emissão e as mudanças de situação por ali
+  const json = (r: RespostaInter) => ({ status: r.status, corpo: (() => { try { return JSON.parse(r.corpo); } catch { return r.corpo.slice(0, 500); } })() });
+  const webhook = ctx ? await chamar(ctx, "GET", `${API}/webhook`).then(json).catch((e) => ({ erro: mensagemErro(e) })) : null;
+  const callbacks = ctx && b.codigoSolicitacao
+    ? await chamar(ctx, "GET", `${API}/webhook/callbacks`, { params: { dataHoraInicio: new Date(b.createdAt.getTime() - 60000).toISOString(), dataHoraFim: new Date().toISOString(), codigoSolicitacao: b.codigoSolicitacao, tamanhoPagina: 50 } }).then(json).catch((e) => ({ erro: mensagemErro(e) }))
     : null;
   return {
     gravado, integracao: ctx ? { id: ctx.interId, base: ctx.cfg.base, conta: ctx.cfg.conta ?? null, ajustes: ctx.ajustes } : null,
     lancamento: l ? { id: l.id, empresaId: l.empresaId, descricao: l.descricao, createdAt: l.createdAt, forma: l.formaPagamento?.nome } : null,
-    corpoEnviado: corpo, inter, contaNoInter,
+    corpoEnviado: corpo, inter, webhook, callbacks, contaNoInter,
   };
 }
 
@@ -345,7 +356,7 @@ export async function aplicarDetalhe(boletoId: string, d: DetalheInter, ctx: Pic
   const atualizado = await prisma.boleto.update({
     where: { id: b.id },
     data: {
-      situacao, erro: null,
+      situacao, erro: b.lancamentoId ? null : b.erro, // o solto guarda o motivo (troca, cancelamento pendente)
       nossoNumero: d.boleto?.nossoNumero || b.nossoNumero, linhaDigitavel: d.boleto?.linhaDigitavel || b.linhaDigitavel, codigoBarras: d.boleto?.codigoBarras || b.codigoBarras,
       txid: d.pix?.txid || b.txid, pixCopiaECola: d.pix?.pixCopiaECola || b.pixCopiaECola,
       ...(recebido ? { pagoEm, valorRecebido: valorRecebido != null ? D(valorRecebido) : b.valorRecebido, origemRecebimento: c.origemRecebimento ?? b.origemRecebimento } : {}),
@@ -415,20 +426,115 @@ export async function cancelarBoleto(boletoId: string, motivo: string, ctx?: Con
   // o Inter não cancela enquanto processa: o boleto sai da parcela e a rotina de hora em hora cancela no banco
   // assim que ele terminar (cancelarOrfaos). A parcela fica livre para emitir outro.
   if ((atual?.situacao ?? b.situacao) === "EM_PROCESSAMENTO" || /EM_PROCESSAMENTO/.test(r.corpo)) {
-    return prisma.boleto.update({ where: { id: b.id }, data: { lancamentoId: null, erro: `Cancelamento pendente: o Inter só deixa cancelar quando terminar o processamento (${motivo})`.slice(0, 500) } });
+    return prisma.boleto.update({ where: { id: b.id }, data: { lancamentoId: null, lancamentoPendenteId: b.lancamentoId ?? b.lancamentoPendenteId, erro: `Cancelamento pendente: o Inter só deixa cancelar quando terminar o processamento (${motivo})`.slice(0, 500) } });
   }
   falha("não cancelou o boleto", r);
 }
 
-/** Boletos cuja parcela foi apagada (venda editada/excluída): cancela no Inter. */
+/**
+ * Boletos soltos da parcela (parcela apagada, venda editada/excluída, ou trocados/cancelados enquanto o Inter
+ * processava): cancela no Inter. Exceção: o que foi trocado por estar travado e que o Inter acabou registrando
+ * volta para a parcela, se ela ainda não tiver boleto bom; os travados dela é que saem e são cancelados.
+ */
 async function cancelarOrfaos(ctx: Contexto | null, soDesteInter = false) {
-  const orfaos = await prisma.boleto.findMany({ where: { lancamentoId: null, situacao: { in: ATIVOS }, ...(soDesteInter && ctx ? boletosDoInter(ctx) : {}) } });
+  const orfaos = await prisma.boleto.findMany({ where: { lancamentoId: null, situacao: { in: ATIVOS }, ...(soDesteInter && ctx ? boletosDoInter(ctx) : {}) }, orderBy: { createdAt: "asc" } });
   let n = 0;
   for (const b of orfaos) {
-    try { await cancelarBoleto(b.id, "Parcela alterada ou cancelada no ERP", ctx); n++; }
+    try { if (await resolverSolto(b.id, ctx)) n++; }
     catch (e) { await prisma.boleto.update({ where: { id: b.id }, data: { erro: `Cancelamento pendente: ${e instanceof Error ? e.message : String(e)}`.slice(0, 500) } }); }
   }
   return n;
+}
+
+/** Situações de boleto que já resolvem a parcela (o cliente tem um boleto para pagar, ou já pagou). */
+const BOM = ["A_RECEBER", "ATRASADO", "PROTESTO", "RECEBIDO", "MARCADO_RECEBIDO"];
+
+/**
+ * Um boleto solto: se o Inter registrou e a parcela de onde ele saiu continua sem boleto bom (e com o mesmo valor e
+ * vencimento), ele volta para ela; senão é cancelado no Inter. Devolve true se cancelou.
+ */
+async function resolverSolto(boletoId: string, ctx: Contexto | null) {
+  let b = await prisma.boleto.findUniqueOrThrow({ where: { id: boletoId } });
+  if (b.lancamentoId || !ATIVOS.includes(b.situacao)) return false;
+  if (b.lancamentoPendenteId && b.codigoSolicitacao) {
+    b = await atualizarBoleto(b.id, ctx);
+    if (!ATIVOS.includes(b.situacao)) return false; // falhou ou foi cancelado/pago no próprio Inter
+    if (b.situacao === "EM_PROCESSAMENTO") return false; // o Inter não deixa cancelar ainda; a próxima consulta decide
+    if (await devolverParaParcela(b.id, b.lancamentoPendenteId!)) return false;
+  }
+  const r = await cancelarBoleto(b.id, "Parcela alterada ou cancelada no ERP", ctx);
+  return r?.situacao === "CANCELADO";
+}
+
+/** Devolve à parcela um boleto que o Inter registrou depois de ter sido trocado; solta os travados dela. */
+async function devolverParaParcela(boletoId: string, lancamentoId: string) {
+  return prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Lancamento" WHERE id = ${lancamentoId} FOR NO KEY UPDATE`;
+    const b = await tx.boleto.findUniqueOrThrow({ where: { id: boletoId } });
+    const l = await tx.lancamento.findUnique({ where: { id: lancamentoId }, include: { boletos: true } });
+    if (!l || l.pagoEm || l.tipo !== "RECEBER" || !l.valor.equals(b.valor) || l.vencimento.getTime() !== b.vencimento.getTime()) return false;
+    // só volta se a parcela recebeu outro boleto depois deste (troca) e nenhum deles saiu bom
+    if (!l.boletos.some((x) => x.createdAt > b.createdAt) || l.boletos.some((x) => BOM.includes(x.situacao))) return false;
+    for (const x of l.boletos.filter((x) => ATIVOS.includes(x.situacao))) {
+      await tx.boleto.update({ where: { id: x.id }, data: { lancamentoId: null, lancamentoPendenteId: lancamentoId, erro: `Substituído pelo boleto nº ${b.seuNumero}, que o Inter registrou: será cancelado no Inter quando sair do processamento` } });
+    }
+    await tx.boleto.update({ where: { id: b.id }, data: { lancamentoId, lancamentoPendenteId: null, erro: null } });
+    return true;
+  });
+}
+
+/** Minutos em processamento no Inter até o sistema trocar o boleto sozinho, e quantos boletos tenta por parcela. */
+export const TROCA_APOS_MIN = 10;
+export const MAX_TENTATIVAS = 4;
+/** Troca manual ("Emitir outro") liberada a partir de: */
+export const TROCA_MANUAL_MIN = 5;
+
+/** Quantos boletos já foram mandados ao Inter para a parcela (os dela e os que saíram dela). */
+export async function tentativasDaParcela(lancamentoId: string) {
+  return prisma.boleto.count({ where: { codigoSolicitacao: { not: null }, OR: [{ lancamentoId }, { lancamentoPendenteId: lancamentoId }] } });
+}
+
+/** Solta da parcela o boleto travado em processamento e emite outro (o antigo é cancelado ou volta, ver resolverSolto). */
+export async function trocarBoletoTravado(boletoId: string, opts: { cliente?: ClienteInter; motivo?: string } = {}) {
+  const b = await prisma.boleto.findUniqueOrThrow({ where: { id: boletoId } });
+  if (!b.lancamentoId || b.situacao !== "EM_PROCESSAMENTO") return null;
+  const solto = await prisma.boleto.updateMany({ where: { id: b.id, lancamentoId: b.lancamentoId, situacao: "EM_PROCESSAMENTO" }, data: { lancamentoId: null, lancamentoPendenteId: b.lancamentoId, erro: opts.motivo ?? "Substituído por outro boleto: será cancelado no Inter quando sair do processamento (ou volta para a parcela, se o Inter registrar antes do novo)" } });
+  if (!solto.count) return null;
+  return emitirBoleto(b.lancamentoId, { cliente: opts.cliente });
+}
+
+/**
+ * Parcelas com boleto parado em processamento: consulta o Inter; o que foi trocado e acabou registrando volta;
+ * o que passou de TROCA_APOS_MIN minutos ainda em processamento é trocado sozinho (até MAX_TENTATIVAS por parcela).
+ */
+export async function cuidarDosTravados(lancamentoIds: string[], ctx?: Contexto | null) {
+  if (!lancamentoIds.length) return;
+  const soltos = await prisma.boleto.findMany({ where: { lancamentoId: null, lancamentoPendenteId: { in: lancamentoIds }, situacao: { in: ATIVOS } }, select: { id: true }, orderBy: { createdAt: "asc" }, take: 20 });
+  for (const s of soltos) await resolverSolto(s.id, ctx ?? null).catch(() => null);
+  const presos = await prisma.boleto.findMany({ where: { lancamentoId: { in: lancamentoIds }, situacao: "EM_PROCESSAMENTO", codigoSolicitacao: { not: null } }, take: 20 });
+  for (const p of presos) {
+    const b = await atualizarBoleto(p.id, ctx).catch(() => p);
+    if (b.situacao !== "EM_PROCESSAMENTO" || !b.lancamentoId || Date.now() - b.createdAt.getTime() < TROCA_APOS_MIN * 60000) continue;
+    if ((await tentativasDaParcela(b.lancamentoId)) >= MAX_TENTATIVAS) continue;
+    const lanc = await prisma.lancamento.findUnique({ where: { id: b.lancamentoId }, select: { pagoEm: true, vencimento: true } });
+    if (!lanc || lanc.pagoEm || lanc.vencimento < diaSP()) continue;
+    await trocarBoletoTravado(b.id, { cliente: ctx?.cliente, motivo: `Trocado sozinho: ${TROCA_APOS_MIN} minutos em processamento no Inter. Será cancelado no Inter quando sair do processamento (ou volta para a parcela, se o Inter registrar antes do novo)` }).catch(() => null);
+  }
+}
+
+/** Depois de emitir um boleto que ficou em processamento: confere de novo daqui a alguns minutos (sem esperar a rotina de hora em hora). */
+function conferirDepois(lancamentoId: string, cliente?: ClienteInter) {
+  if (process.env.VITEST) return;
+  for (const min of [3, TROCA_APOS_MIN + 0.5, 2 * TROCA_APOS_MIN + 1, 3 * TROCA_APOS_MIN + 1.5]) {
+    setTimeout(() => {
+      contextoDoLancamento(lancamentoId, cliente).then((ctx) => cuidarDosTravados([lancamentoId], ctx)).catch(() => null);
+    }, min * 60000).unref?.();
+  }
+}
+
+async function contextoDoLancamento(lancamentoId: string, cliente?: ClienteInter) {
+  const l = await prisma.lancamento.findUnique({ where: { id: lancamentoId }, select: { empresaId: true } });
+  return l ? contextoBoletos(cliente, cliente ? undefined : await idInterDaEmpresa(l.empresaId)) : null;
 }
 
 /** Recebimento à mão de uma conta com boleto em aberto: cancela o boleto para o cliente não pagar duas vezes. */
@@ -445,7 +551,8 @@ export async function cancelarBoletosDoLancamento(lancamentoId: string, motivo =
 }
 
 /** O Inter recusa o PDF (HTTP 400) enquanto a cobrança ainda está sendo processada do lado dele. */
-const emProcessamentoNoInter = (r: RespostaInter) => r.status === 400 && /processamento/i.test(r.corpo);
+const emProcessamentoNoInter = (r: RespostaInter, situacao?: string) =>
+  (r.status === 400 && /processamento/i.test(r.corpo)) || (r.status >= 500 && (situacao === "EM_PROCESSAMENTO" || situacao === "EMITINDO"));
 const esperar = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
 
 /**
@@ -459,18 +566,18 @@ export async function pdfBoleto(boletoId: string, ctx?: Contexto | null) {
   ctx = await contextoDoBoleto(b, ctx);
   if (!ctx) throw new BoletoError("Integração com o Banco Inter sem a permissão de boletos");
   let r = await chamar(ctx, "GET", `${API}/${b.codigoSolicitacao}/pdf`);
-  for (let tentativa = 0; emProcessamentoNoInter(r) && tentativa < 2; tentativa++) {
+  for (let tentativa = 0; (emProcessamentoNoInter(r, b.situacao) || r.status >= 500) && tentativa < 2; tentativa++) {
     b = (await atualizarBoleto(b.id, ctx).catch(() => null)) ?? b;
     if (!ATIVOS.includes(b.situacao)) break; // cancelado, expirado, pago ou falhou: não adianta insistir
     await esperar(2500);
     r = await chamar(ctx, "GET", `${API}/${b.codigoSolicitacao}/pdf`);
   }
-  if (emProcessamentoNoInter(r)) {
+  if (emProcessamentoNoInter(r, b.situacao)) {
     const sit = ROTULO_BOLETO[b.situacao] ?? b.situacao;
     if (!ATIVOS.includes(b.situacao)) throw new BoletoError(`O Banco Inter não gera o PDF deste boleto: situação no Inter "${sit}".`);
     // o registro do boleto na rede bancária é assíncrono e pode ficar para o próximo dia útil (fim de semana,
     // feriado, fora do horário); o Pix do BolePix costuma sair antes
-    throw new BoletoEmProcessamento(`O Banco Inter ainda está registrando este boleto (situação no Inter: ${sit}) e só libera o PDF e a linha digitável quando termina, o que pode ficar para o próximo dia útil.${b.pixCopiaECola ? " O Pix já pode ser usado." : " Tente de novo mais tarde."}`);
+    throw new BoletoEmProcessamento(`O Banco Inter ainda está registrando este boleto (situação no Inter: ${sit}) e só libera o PDF e a linha digitável quando termina. Se passar de ${TROCA_APOS_MIN} minutos, o sistema emite outro boleto sozinho.`);
   }
   if (r.status !== 200) falha("não gerou o PDF do boleto", r);
   const { pdf } = JSON.parse(r.corpo) as { pdf?: string };
@@ -489,9 +596,13 @@ export async function pdfBoleto(boletoId: string, ctx?: Contexto | null) {
  */
 export async function atualizarEmProcessamento(lancamentoIds: string[], esperaMs = 4000) {
   if (!lancamentoIds.length) return;
-  const bs = await prisma.boleto.findMany({ where: { lancamentoId: { in: lancamentoIds }, situacao: "EM_PROCESSAMENTO", codigoSolicitacao: { not: null } }, select: { id: true }, take: 10 });
-  if (!bs.length) return;
-  const todos = Promise.all(bs.map((b) => atualizarBoleto(b.id).catch(() => null)));
+  const [presos, soltos] = await Promise.all([
+    prisma.boleto.count({ where: { lancamentoId: { in: lancamentoIds }, situacao: "EM_PROCESSAMENTO" } }),
+    prisma.boleto.count({ where: { lancamentoId: null, lancamentoPendenteId: { in: lancamentoIds }, situacao: { in: ATIVOS } } }),
+  ]);
+  if (!presos && !soltos) return;
+  // por parcela, cada uma pelo Inter da empresa dela; o que não terminar no tempo continua em segundo plano
+  const todos = Promise.all(lancamentoIds.map((id) => contextoDoLancamento(id).then((ctx) => cuidarDosTravados([id], ctx)).catch(() => null)));
   await Promise.race([todos, esperar(esperaMs)]);
 }
 
@@ -540,6 +651,9 @@ export async function sincronizarBoletos(opts: { dias?: number; cliente?: Client
     for (const b of incompletos) { try { await atualizarBoleto(b.id, ctx); } catch (e) { res.erros.push(e instanceof Error ? e.message : String(e)); } }
     const travados = await prisma.boleto.findMany({ where: { situacao: "EMITINDO", codigoSolicitacao: null, createdAt: { lt: new Date(Date.now() - 10 * 60000) }, ...boletosDoInter(ctx) }, take: 20 });
     for (const b of travados) await recuperarTravado(b.id, b.seuNumero, b.createdAt, ctx).catch((e) => res.erros.push(e instanceof Error ? e.message : String(e)));
+    // parados em processamento há mais de TROCA_APOS_MIN minutos: troca (até MAX_TENTATIVAS por parcela)
+    const presos = await prisma.boleto.findMany({ where: { situacao: "EM_PROCESSAMENTO", lancamentoId: { not: null }, createdAt: { lt: new Date(Date.now() - TROCA_APOS_MIN * 60000) }, ...boletosDoInter(ctx) }, select: { lancamentoId: true }, take: 50 });
+    await cuidarDosTravados([...new Set(presos.map((p) => p.lancamentoId!))], ctx).catch((e) => res.erros.push(e instanceof Error ? e.message : String(e)));
 
     // 3) parcelas novas que ficaram sem boleto (lançadas por outro caminho, ou o Inter estava fora do ar)
     if (ctx.ajustes.emitirBoletos) {
@@ -637,7 +751,9 @@ export async function receberWebhook(itens: unknown, opts: { cliente?: ClienteIn
       }
       continue;
     }
-    await atualizarBoleto(b.id, ctx);
+    const atual = await atualizarBoleto(b.id, ctx);
+    // aviso de um boleto que tinha sido trocado por estar travado: decide na hora se volta para a parcela
+    if (!atual.lancamentoId && atual.lancamentoPendenteId) await cuidarDosTravados([atual.lancamentoPendenteId], ctx).catch(() => null);
     n++;
   }
   return n;
