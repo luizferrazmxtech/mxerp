@@ -27,6 +27,7 @@ function interFalso() {
   const chamadas: { metodo: string; caminho: string; corpo: unknown; escopo?: string }[] = [];
   const escopos: string[] = [];
   let n = 0;
+  const estado = { nova: "A_RECEBER" }; // situação em que o Inter deixa a cobrança logo depois de emitir
   const fake = async (metodo: string, url: string, headers: Record<string, string>, corpo: string | null) => {
     const u = new globalThis.URL(url);
     if (u.pathname === "/oauth/v2/token") {
@@ -39,7 +40,7 @@ function interFalso() {
       const c = JSON.parse(corpo!);
       const cs = `cs-${++n}`;
       cobrancas.set(cs, {
-        cobranca: { codigoSolicitacao: cs, seuNumero: c.seuNumero, situacao: "A_RECEBER", valorNominal: c.valorNominal, dataVencimento: c.dataVencimento, dataSituacao: iso(hoje) },
+        cobranca: { codigoSolicitacao: cs, seuNumero: c.seuNumero, situacao: estado.nova, valorNominal: c.valorNominal, dataVencimento: c.dataVencimento, dataSituacao: iso(hoje) },
         boleto: { nossoNumero: `0000${n}`, linhaDigitavel: `07790.00116 ${n}`, codigoBarras: `0779${n}` },
         pix: { txid: `TX${n}`, pixCopiaECola: `00020101PIX${n}` },
       });
@@ -64,7 +65,7 @@ function interFalso() {
   };
   const pagar = (cs: string, valor: number, data: string, origem = "BOLETO") => Object.assign(cobrancas.get(cs)!.cobranca, { situacao: "RECEBIDO", dataSituacao: data, valorTotalRecebido: valor, origemRecebimento: origem });
   const cliente = () => new ClienteInter({ clientId: "id", clientSecret: "s", cert: "", key: "", conta: null, base: "https://inter.teste", contaErp: "INTER MXTECH", escopos: ESCOPOS_PADRAO }, fake);
-  return { fake, chamadas, escopos, cobrancas, pagar, cliente };
+  return { fake, chamadas, escopos, cobrancas, pagar, cliente, estado };
 }
 
 let boleto: string, pix: string, cat: string, cliente: string;
@@ -217,6 +218,57 @@ describe("boletos do Inter", () => {
     await bol.boletosDoDocumento({ lancamentoIds: [] }, { cliente: f.cliente() });
     expect(c.cobranca.situacao).toBe("CANCELADO");
     expect((await prisma.boleto.findUniqueOrThrow({ where: { id: b.id } })).situacao).toBe("CANCELADO");
+  });
+
+  it("boleto travado é trocado sozinho; o que o Inter registrar primeiro fica na parcela e o outro é cancelado", async () => {
+    const f = interFalso();
+    f.estado.nova = "EM_PROCESSAMENTO";
+    const l = await parcela();
+    const ctx = await bol.contextoBoletos(f.cliente());
+    const b1 = await bol.emitirBoleto(l.id, { cliente: f.cliente() });
+    expect(b1.situacao).toBe("EM_PROCESSAMENTO");
+
+    // antes dos 10 minutos não troca
+    await bol.cuidarDosTravados([l.id], ctx);
+    expect((await prisma.boleto.findUniqueOrThrow({ where: { id: b1.id } })).lancamentoId).toBe(l.id);
+
+    await prisma.boleto.update({ where: { id: b1.id }, data: { createdAt: new Date(Date.now() - 11 * 60000) } });
+    await bol.cuidarDosTravados([l.id], ctx);
+    const solto = await prisma.boleto.findUniqueOrThrow({ where: { id: b1.id } });
+    expect(solto.lancamentoId).toBeNull();
+    expect(solto.lancamentoPendenteId).toBe(l.id);
+    const b2 = await prisma.boleto.findFirstOrThrow({ where: { lancamentoId: l.id } });
+    expect(b2.id).not.toBe(b1.id);
+    expect(b2.situacao).toBe("EM_PROCESSAMENTO");
+
+    // o Inter termina o primeiro: ele volta para a parcela e o segundo sai
+    f.cobrancas.get(b1.codigoSolicitacao!)!.cobranca.situacao = "A_RECEBER";
+    await bol.cuidarDosTravados([l.id], ctx);
+    expect((await prisma.boleto.findUniqueOrThrow({ where: { id: b1.id } })).lancamentoId).toBe(l.id);
+    expect((await prisma.boleto.findUniqueOrThrow({ where: { id: b1.id } })).situacao).toBe("A_RECEBER");
+    const s2 = await prisma.boleto.findUniqueOrThrow({ where: { id: b2.id } });
+    expect(s2.lancamentoId).toBeNull();
+    expect(s2.lancamentoPendenteId).toBe(l.id);
+
+    // o segundo termina depois: a parcela já tem boleto bom, então ele é cancelado no Inter
+    f.cobrancas.get(b2.codigoSolicitacao!)!.cobranca.situacao = "A_RECEBER";
+    await bol.boletosDoDocumento({ lancamentoIds: [] }, { cliente: f.cliente() });
+    expect(f.cobrancas.get(b2.codigoSolicitacao!)!.cobranca.situacao).toBe("CANCELADO");
+    expect(f.cobrancas.get(b1.codigoSolicitacao!)!.cobranca.situacao).toBe("A_RECEBER");
+    expect((await prisma.boleto.findUniqueOrThrow({ where: { id: b1.id } })).lancamentoId).toBe(l.id);
+  });
+
+  it("troca automática para em MAX_TENTATIVAS boletos por parcela", async () => {
+    const f = interFalso();
+    f.estado.nova = "EM_PROCESSAMENTO";
+    const l = await parcela();
+    const ctx = await bol.contextoBoletos(f.cliente());
+    await bol.emitirBoleto(l.id, { cliente: f.cliente() });
+    for (let i = 0; i < 6; i++) {
+      await prisma.boleto.updateMany({ where: { lancamentoId: l.id }, data: { createdAt: new Date(Date.now() - 11 * 60000) } });
+      await bol.cuidarDosTravados([l.id], ctx);
+    }
+    expect(await bol.tentativasDaParcela(l.id)).toBe(bol.MAX_TENTATIVAS);
   });
 
   it("webhook não confia no aviso: consulta o Inter antes de baixar", async () => {

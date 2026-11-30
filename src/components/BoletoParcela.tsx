@@ -1,13 +1,13 @@
 import Icone from "@/components/Icone";
 import BotaoAcao from "@/components/ui/BotaoAcao";
 import CopiarTexto from "@/components/CopiarTexto";
-import { ATIVOS, ROTULO_BOLETO } from "@/lib/financeiro/boletos";
+import { ATIVOS, ROTULO_BOLETO, TROCA_APOS_MIN, TROCA_MANUAL_MIN } from "@/lib/financeiro/boletos";
 import { atualizarBoletoAcao, cancelarBoletoAcao, emitirBoletoAcao, substituirBoletoTravadoAcao } from "@/lib/financeiro/acoesBoleto";
 import { brl } from "@/lib/ui/format";
 
 type Boleto = {
   id: string; token: string; seuNumero: string; situacao: string; nossoNumero: string | null; linhaDigitavel: string | null; pixCopiaECola: string | null;
-  erro: string | null; pagoEm: Date | null; valorRecebido: unknown; origemRecebimento: string | null; vencimento: Date;
+  erro: string | null; pagoEm: Date | null; valorRecebido: unknown; origemRecebimento: string | null; vencimento: Date; createdAt?: Date;
 };
 type Parcela = { id: string; descricao: string; pagoEm: Date | null; formaPagamento: { boletoInter: boolean } | null; boletos: Boleto[] };
 type Cliente = { nome: string; email: string | null; celular: string | null; telefone: string | null } | null;
@@ -31,6 +31,8 @@ export default function BoletoParcela({ parcela, cliente, base, interAtivo, comp
   const ativo = !!b && ATIVOS.includes(b.situacao);
   const fone = (cliente?.celular || cliente?.telefone || "").replace(/\D/g, "").replace(/^55(?=\d{10,11}$)/, "");
   const texto = b ? `Olá ${cliente?.nome ?? ""}, segue o boleto de ${parcela.descricao}, vencimento ${dia(b.vencimento)}${link ? `:\n${link}` : "."}${b.linhaDigitavel ? `\n\nLinha digitável: ${b.linhaDigitavel}` : ""}${b.pixCopiaECola ? `\n\nOu pague com Pix copia e cola:\n${b.pixCopiaECola}` : ""}` : "";
+  const processando = b?.situacao === "EM_PROCESSAMENTO" || b?.situacao === "EMITINDO";
+  const minutos = b?.createdAt ? Math.floor((Date.now() - new Date(b.createdAt).getTime()) / 60000) : null;
   const item = "flex items-center gap-1 rounded border border-slate-200 px-2 py-[3px] text-[12px] hover:bg-slate-100";
 
   return (
@@ -43,10 +45,16 @@ export default function BoletoParcela({ parcela, cliente, base, interAtivo, comp
           {b.situacao === "RECEBIDO" && b.pagoEm && <span className="text-slate-600">em {dia(b.pagoEm)}{b.valorRecebido != null ? ` · ${brl(Number(b.valorRecebido))}` : ""}{b.origemRecebimento ? ` · ${b.origemRecebimento === "PIX" ? "Pix" : "boleto"}` : ""}</span>}
         </div>
       )}
+      {processando && (
+        <p className="text-amber-700">
+          O Inter ainda está registrando o boleto{minutos != null ? ` (há ${minutos} min)` : ""}. Imprimir e enviar ficam liberados quando sair o código de barras.
+          {` Se passar de ${TROCA_APOS_MIN} minutos, o sistema emite outro sozinho; o que o Inter registrar primeiro fica e o outro é cancelado.`}
+        </p>
+      )}
       {b?.erro && <p className="text-red-700">{b.erro}</p>}
       {ativo && b.linhaDigitavel && !compacto && <p className="break-all font-mono text-[11px] text-slate-700">{b.linhaDigitavel}</p>}
       <div className="flex flex-wrap gap-1">
-        {ativo && b.situacao !== "EMITINDO" && (
+        {ativo && !processando && (
           <>
             <a href={`/api/boletos/${b.id}/pdf`} target="_blank" className={item}><Icone nome="imprimir" size={13} /> Imprimir</a>
             {b.linhaDigitavel && <CopiarTexto texto={b.linhaDigitavel} rotulo="Linha digitável" className={item} />}
@@ -57,7 +65,7 @@ export default function BoletoParcela({ parcela, cliente, base, interAtivo, comp
         )}
         {b && b.situacao !== "ERRO" && b.situacao !== "CANCELADO" && !compacto && <BotaoAcao acao={atualizarBoletoAcao.bind(null, b.id)} icone="atualizar" className={item}>Consultar</BotaoAcao>}
         {podeEmitir && <BotaoAcao acao={emitirBoletoAcao.bind(null, parcela.id)} icone="dinheiro" className={item}>{b ? "Emitir de novo" : "Emitir boleto"}</BotaoAcao>}
-        {b?.situacao === "EM_PROCESSAMENTO" && !compacto && <BotaoAcao acao={substituirBoletoTravadoAcao.bind(null, b.id)} icone="dinheiro" className={item} confirmar="Emitir outro boleto para esta parcela? O que está parado em processamento no Inter será cancelado lá assim que o banco liberar.">Emitir outro (travado)</BotaoAcao>}
+        {b?.situacao === "EM_PROCESSAMENTO" && !compacto && (minutos == null || minutos >= TROCA_MANUAL_MIN) && <BotaoAcao acao={substituirBoletoTravadoAcao.bind(null, b.id)} icone="dinheiro" className={item} confirmar="Emitir outro boleto para esta parcela agora? O que o Inter registrar primeiro fica na parcela e o outro é cancelado no Inter.">Emitir outro (travado)</BotaoAcao>}
         {ativo && !compacto && <BotaoAcao acao={cancelarBoletoAcao.bind(null, b.id)} icone="fechar" className={`${item} text-red-700`} confirmar="Cancelar este boleto no Banco Inter? O cliente não conseguirá mais pagá-lo.">Cancelar</BotaoAcao>}
       </div>
     </div>
