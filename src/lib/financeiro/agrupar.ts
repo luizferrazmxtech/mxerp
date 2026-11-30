@@ -1,6 +1,7 @@
 import { Prisma, type OrigemDocumento } from "@prisma/client";
 import { prisma, type Tx } from "@/lib/db";
-import { ATIVOS as BOLETOS_ATIVOS } from "@/lib/financeiro/boletos";
+import { ATIVOS as BOLETOS_ATIVOS, contaDoInter } from "@/lib/financeiro/boletos";
+import { lerConfigInter } from "@/lib/financeiro/inter";
 
 /**
  * Agrupar contas a receber do mesmo cliente num único título (como o "Agrupar" do Gestão Click).
@@ -125,6 +126,11 @@ export async function agruparContas(ids: string[], u: Usuario, opts: { venciment
     const vencimento = opts.vencimento ?? new Date(Math.max(...contas.map((c) => c.vencimento.getTime())));
     const competencia = new Date(Math.min(...contas.map((c) => c.competencia.getTime())));
     const formaPagamentoId = opts.formaPagamentoId || comum((c) => c.formaPagamentoId) || contas.find((c) => c.formaPagamentoId)?.formaPagamentoId || null;
+    // cobrado por boleto do Inter (ex.: o que estava "em carteira" fechado no fim do mês): o título passa a ser previsto
+    // na conta do Inter, onde o boleto pago vai cair; nas demais formas, fica a conta comum às contas agrupadas
+    const forma = formaPagamentoId ? await tx.formaPagamento.findUnique({ where: { id: formaPagamentoId }, select: { boletoInter: true } }) : null;
+    const contaInter = forma?.boletoInter ? await contaDoInter(await lerConfigInter().catch(() => null)).catch(() => null) : null;
+    const contaBancariaId = contaInter?.id ?? comum((c) => c.contaBancariaId);
     let descricao = rotulos.join(" + ");
     if (descricao.length > 180) descricao = `${rotulos.slice(0, 4).join(" + ")} e mais ${rotulos.length - 4}`;
     const detalhe = contas.map((c) => `${c.descricao} (venc. ${diaBr(c.vencimento)}, ${brl(Number(c.valor))})`).join("; ");
@@ -132,7 +138,7 @@ export async function agruparContas(ids: string[], u: Usuario, opts: { venciment
     const titulo = await tx.lancamento.create({
       data: {
         tipo: "RECEBER", descricao, pessoaId: contas[0].pessoaId, empresaId: contas[0].empresaId, categoriaId, valor: D(total), vencimento, competencia,
-        formaPagamentoId, contaBancariaId: comum((c) => c.contaBancariaId), centroCustoId: comum((c) => c.centroCustoId) ?? contas.find((c) => c.centroCustoId)?.centroCustoId ?? null,
+        formaPagamentoId, contaBancariaId, centroCustoId: comum((c) => c.centroCustoId) ?? contas.find((c) => c.centroCustoId)?.centroCustoId ?? null,
         origemTipo: "AGRUPAMENTO", parcela: 1, totalParcelas: 1,
         observacao: `Agrupamento de ${contas.length} contas feito por ${u.nome}: ${detalhe}`.slice(0, 2000),
         rateio: { create: rateio },
