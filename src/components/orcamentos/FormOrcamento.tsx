@@ -99,7 +99,7 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
   const [d, setD] = useState(inicial);
   const [editNumero, setEditNumero] = useState(false);
   const [enderecos, setEnderecos] = useState<{ id: string; texto: string }[]>([]);
-  const [estado, , pendente, formAcao] = useFormAcao<Resultado>(os ? salvarOsForm : venda ? salvarPedidoForm : salvarOrcamentoForm, null);
+  const [estado, , pendente, formAcao, demorando] = useFormAcao<Resultado>(os ? salvarOsForm : venda ? salvarPedidoForm : salvarOrcamentoForm, null);
   const set = <K extends keyof InicialOrcamento>(k: K, v: InicialOrcamento[K]) => setD((x) => ({ ...x, [k]: v }));
   const tot = os ? totaisOs({ ...d, outros: d.outros ?? "" }) : { ...totais(d), outros: 0 };
   const ve = (c: string) => vis.dados.includes(c);
@@ -446,7 +446,8 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
       </Bloco>
 
       <div className="sticky bottom-0 z-10 -mx-4 mt-4 border-t border-slate-200 bg-white px-4 py-3 shadow-[0_-2px_6px_rgba(0,0,0,0.04)] md:-mx-5 md:px-5">
-        {estado && !estado.ok && <div className="mb-2 rounded bg-red-50 px-3 py-2 text-[13px] text-red-700">{estado.mensagem}</div>}
+        {estado && !estado.ok && !pendente && <div className="mb-2 rounded bg-red-50 px-3 py-2 text-[13px] text-red-700">{estado.mensagem}</div>}
+        {demorando && <div className="mb-2 rounded bg-amber-50 px-3 py-2 text-[13px] text-amber-800">O servidor está demorando para responder. Não feche esta tela. Se continuar assim, abra a <a href={base} target="_blank" rel="noreferrer" className="underline">lista</a> em outra aba e confira se já foi salvo antes de tentar de novo.</div>}
         <div className="flex items-center gap-3">
           <span className="text-[13px]">Valor total <b className="text-[16px]">{brl(tot.total)}</b></span>
           <Link href={d.id ? `${raiz}/${d.id}` : base} className="btn-sec ml-auto">Cancelar</Link>
