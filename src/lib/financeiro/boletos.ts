@@ -7,6 +7,7 @@ import { baixarLancamento } from "./lancamentos";
 import { ClienteInter, ESCOPOS_COBRANCA, explicar, idInterAtual, idInterDaEmpresa, lerConfigInter, mensagemErro, temCobranca, type ConfigInter, type RespostaInter } from "./inter";
 import { LOJA_ATUAL } from "@/lib/empresa/loja";
 import { resolverAvisosJaLancados } from "./avisoJaLancado";
+import { dadosBoletoPdf, montarPdfBoleto } from "./boletoPdf";
 
 /**
  * Boletos (BolePix) do Banco Inter pela API de Cobrança v3.
@@ -606,7 +607,18 @@ export async function pdfBoleto(boletoId: string, ctx?: Contexto | null) {
     // feriado, fora do horário); o Pix do BolePix costuma sair antes
     throw new BoletoEmProcessamento(`O Banco Inter ainda está registrando este boleto (situação no Inter: ${sit}) e só libera o PDF e a linha digitável quando termina. Se passar de ${TROCA_APOS_MIN} minutos, o sistema emite outro boleto sozinho.`);
   }
-  if (r.status !== 200) falha("não gerou o PDF do boleto", r);
+  if (r.status !== 200) {
+    // o Inter registrou (tem código de barras) mas o PDF dele falhou: monta o boleto aqui, com o mesmo código de
+    // barras; não fica guardado, para a próxima vez tentar de novo o do Inter
+    if (r.status >= 500 && ATIVOS.includes(b.situacao) && b.situacao !== "EMITINDO" && b.situacao !== "EM_PROCESSAMENTO") {
+      const dados = await dadosBoletoPdf(b.id, ctx.ajustes).catch(() => null);
+      if (dados) {
+        console.warn(`[boleto ${b.id}] PDF do Inter falhou (HTTP ${r.status} ${r.corpo.slice(0, 200)}): PDF montado pelo MXERP`);
+        return montarPdfBoleto(dados);
+      }
+    }
+    falha("não gerou o PDF do boleto", r);
+  }
   const { pdf } = JSON.parse(r.corpo) as { pdf?: string };
   if (!pdf) throw new BoletoError("Inter: PDF ainda não disponível, tente de novo em instantes");
   const bytes = Buffer.from(pdf, "base64");
