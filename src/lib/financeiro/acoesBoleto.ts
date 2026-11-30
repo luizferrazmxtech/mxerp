@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import type { PapelUsuario } from "@prisma/client";
 import { exigirUsuario } from "@/lib/auth/atual";
 import { prisma } from "@/lib/db";
-import { atualizarBoleto, cancelarBoleto, emitirBoleto, ROTULO_BOLETO, TROCA_MANUAL_MIN, trocarBoletoTravado } from "./boletos";
+import { atualizarBoleto, cancelarBoleto, cuidarDosTravados, emitirBoleto, ROTULO_BOLETO, TROCA_MANUAL_MIN, trocarBoletoTravado } from "./boletos";
 
 const VENDE: PapelUsuario[] = ["ADMIN", "GERENTE", "OPERADOR", "CAIXA"];
 const msg = (e: unknown) => ({ ok: false, mensagem: e instanceof Error ? e.message : String(e) });
@@ -18,6 +18,8 @@ function revalidar() {
 export async function emitirBoletoAcao(lancamentoId: string) {
   await exigirUsuario(VENDE);
   try {
+    // o "não emitido" pode ter sido registrado no Inter mesmo assim (tempo esgotado): confere antes
+    await cuidarDosTravados([lancamentoId]).catch(() => null);
     // um boleto com erro é encerrado antes de tentar de novo
     await prisma.boleto.updateMany({ where: { lancamentoId, situacao: "ERRO" }, data: { situacao: "CANCELADO" } });
     const b = await emitirBoleto(lancamentoId);
