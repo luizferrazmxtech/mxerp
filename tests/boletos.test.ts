@@ -27,7 +27,7 @@ function interFalso() {
   const chamadas: { metodo: string; caminho: string; corpo: unknown; escopo?: string }[] = [];
   const escopos: string[] = [];
   let n = 0;
-  const estado = { nova: "A_RECEBER" }; // situação em que o Inter deixa a cobrança logo depois de emitir
+  const estado = { nova: "A_RECEBER", tempoEsgotado: false, pdf500: false }; // situação em que o Inter deixa a cobrança logo depois de emitir
   const fake = async (metodo: string, url: string, headers: Record<string, string>, corpo: string | null) => {
     const u = new globalThis.URL(url);
     if (u.pathname === "/oauth/v2/token") {
@@ -44,6 +44,7 @@ function interFalso() {
         boleto: { nossoNumero: `0000${n}`, linhaDigitavel: `07790.00116 ${n}`, codigoBarras: `0779${n}` },
         pix: { txid: `TX${n}`, pixCopiaECola: `00020101PIX${n}` },
       });
+      if (estado.tempoEsgotado) throw new Error("Tempo esgotado na comunicação com o Banco Inter");
       return { status: 200, corpo: JSON.stringify({ codigoSolicitacao: cs }) };
     }
     if (metodo === "GET" && p === "") {
@@ -54,6 +55,7 @@ function interFalso() {
     const c = cobrancas.get(cs);
     if (!c) return { status: 404, corpo: "{}" };
     if (metodo === "GET" && !acao) return { status: 200, corpo: JSON.stringify(c) };
+    if (metodo === "GET" && acao === "pdf" && estado.pdf500) return { status: 500, corpo: '{"title":"Erro desconhecido"}' };
     if (metodo === "GET" && acao === "pdf") return { status: 200, corpo: JSON.stringify({ pdf: Buffer.from("%PDF-1.4 boleto").toString("base64") }) };
     if (metodo === "POST" && acao === "cancelar") {
       if (c.cobranca.situacao === "RECEBIDO") return { status: 409, corpo: '{"title":"Cobrança já paga"}' };
@@ -256,6 +258,48 @@ describe("boletos do Inter", () => {
     expect(f.cobrancas.get(b2.codigoSolicitacao!)!.cobranca.situacao).toBe("CANCELADO");
     expect(f.cobrancas.get(b1.codigoSolicitacao!)!.cobranca.situacao).toBe("A_RECEBER");
     expect((await prisma.boleto.findUniqueOrThrow({ where: { id: b1.id } })).lancamentoId).toBe(l.id);
+  });
+
+  it("tempo esgotado na emissão mas o Inter registrou: o boleto é achado pelo seu número", async () => {
+    const f = interFalso();
+    f.estado.tempoEsgotado = true;
+    const l = await parcela();
+    const b = await bol.emitirBoleto(l.id, { cliente: f.cliente() });
+    expect(b.situacao).toBe("A_RECEBER");
+    expect(b.codigoSolicitacao).toBeTruthy();
+    expect(b.linhaDigitavel).toBeTruthy();
+  });
+
+  it("boleto dado como não emitido e trocado depois, mas registrado no Inter: volta para a parcela", async () => {
+    const f = interFalso();
+    f.estado.nova = "EM_PROCESSAMENTO";
+    const l = await parcela();
+    const ctx = await bol.contextoBoletos(f.cliente());
+    const b1 = await bol.emitirBoleto(l.id, { cliente: f.cliente() });
+    // como ficou o nº 53: o sistema perdeu o código e marcou como não emitido/encerrado
+    await prisma.boleto.update({ where: { id: b1.id }, data: { codigoSolicitacao: null, situacao: "CANCELADO", erro: "Tempo esgotado" } });
+    const b2 = await bol.emitirBoleto(l.id, { cliente: f.cliente() });
+    expect(b2.situacao).toBe("EM_PROCESSAMENTO");
+    const cs1 = [...f.cobrancas.values()].find((c) => c.cobranca.seuNumero === b1.seuNumero)!;
+    cs1.cobranca.situacao = "A_RECEBER";
+    await bol.cuidarDosTravados([l.id], ctx);
+    const v1 = await prisma.boleto.findUniqueOrThrow({ where: { id: b1.id } });
+    expect(v1.lancamentoId).toBe(l.id);
+    expect(v1.situacao).toBe("A_RECEBER");
+    expect((await prisma.boleto.findUniqueOrThrow({ where: { id: b2.id } })).lancamentoId).toBeNull();
+  });
+
+  it("PDF do Inter com erro 500 num boleto registrado: o MXERP monta o boleto com o mesmo código de barras", async () => {
+    const f = interFalso();
+    f.estado.pdf500 = true;
+    const l = await parcela();
+    const b = await bol.emitirBoleto(l.id, { cliente: f.cliente() });
+    const cod = "07791123400000079800001112345678901234567890";
+    f.cobrancas.get(b.codigoSolicitacao!)!.boleto.codigoBarras = cod;
+    await prisma.boleto.update({ where: { id: b.id }, data: { codigoBarras: cod } });
+    const pdf = await bol.pdfBoleto(b.id, await bol.contextoBoletos(f.cliente()));
+    expect(pdf.subarray(0, 5).toString()).toBe("%PDF-");
+    expect((await prisma.boleto.findUniqueOrThrow({ where: { id: b.id } })).pdf).toBeNull(); // não guarda: na próxima tenta o do Inter
   });
 
   it("troca automática para em MAX_TENTATIVAS boletos por parcela", async () => {

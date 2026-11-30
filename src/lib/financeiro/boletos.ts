@@ -7,6 +7,7 @@ import { baixarLancamento } from "./lancamentos";
 import { ClienteInter, ESCOPOS_COBRANCA, explicar, idInterAtual, idInterDaEmpresa, lerConfigInter, mensagemErro, temCobranca, type ConfigInter, type RespostaInter } from "./inter";
 import { LOJA_ATUAL } from "@/lib/empresa/loja";
 import { resolverAvisosJaLancados } from "./avisoJaLancado";
+import { dadosBoletoPdf, montarPdfBoleto } from "./boletoPdf";
 
 /**
  * Boletos (BolePix) do Banco Inter pela API de Cobrança v3.
@@ -182,6 +183,8 @@ export async function emitirBoleto(lancamentoId: string, opts: { cliente?: Clien
   } catch (e) {
     const m = e instanceof BoletoError ? e.message : mensagemErro(e);
     await prisma.boleto.update({ where: { id: b.id }, data: { situacao: "ERRO", erro: m.slice(0, 500) } });
+    // falha de comunicação (tempo esgotado): o Inter pode ter registrado mesmo assim
+    if (!(e instanceof BoletoError) && (await achouNoInter(b.id, ctx).catch(() => false))) return prisma.boleto.findUniqueOrThrow({ where: { id: b.id } });
     throw new BoletoError(m);
   }
 }
@@ -509,6 +512,9 @@ export async function trocarBoletoTravado(boletoId: string, opts: { cliente?: Cl
  */
 export async function cuidarDosTravados(lancamentoIds: string[], ctx?: Contexto | null) {
   if (!lancamentoIds.length) return;
+  // o pedido ao Inter deu erro (tempo esgotado) mas o Inter registrou mesmo assim: acha pelo "seu número"
+  const semCodigo = await prisma.boleto.findMany({ where: { lancamentoId: { in: lancamentoIds }, codigoSolicitacao: null, situacao: { in: ["ERRO", "CANCELADO"] }, createdAt: { gte: new Date(Date.now() - 4 * 86400000) } }, select: { id: true }, take: 10 });
+  for (const x of semCodigo) await achouNoInter(x.id, ctx ?? null).catch(() => null);
   const soltos = await prisma.boleto.findMany({ where: { lancamentoId: null, lancamentoPendenteId: { in: lancamentoIds }, situacao: { in: ATIVOS } }, select: { id: true }, orderBy: { createdAt: "asc" }, take: 20 });
   for (const s of soltos) await resolverSolto(s.id, ctx ?? null).catch(() => null);
   const presos = await prisma.boleto.findMany({ where: { lancamentoId: { in: lancamentoIds }, situacao: "EM_PROCESSAMENTO", codigoSolicitacao: { not: null } }, take: 20 });
@@ -520,6 +526,28 @@ export async function cuidarDosTravados(lancamentoIds: string[], ctx?: Contexto 
     if (!lanc || lanc.pagoEm || lanc.vencimento < diaSP()) continue;
     await trocarBoletoTravado(b.id, { cliente: ctx?.cliente, motivo: `Trocado sozinho: ${TROCA_APOS_MIN} minutos em processamento no Inter. Será cancelado no Inter quando sair do processamento (ou volta para a parcela, se o Inter registrar antes do novo)` }).catch(() => null);
   }
+}
+
+/**
+ * Boleto que ficou sem o código do Inter (o pedido deu erro, ex.: tempo esgotado) e foi dado como não emitido:
+ * procura no Inter pelo "seu número". Se o Inter registrou, o boleto passa a ser acompanhado como solto da parcela
+ * (volta para ela se a parcela não tiver boleto bom; senão é cancelado no Inter, para o cliente não receber dois).
+ */
+async function achouNoInter(boletoId: string, ctx: Contexto | null) {
+  const b = await prisma.boleto.findUniqueOrThrow({ where: { id: boletoId } });
+  if (b.codigoSolicitacao || !b.lancamentoId) return false;
+  ctx = await contextoDoBoleto(b, ctx);
+  if (!ctx) return false;
+  const r = await chamar(ctx, "GET", API, { params: { dataInicial: iso(somarDias(diaSP(b.createdAt), -1)), dataFinal: iso(somarDias(diaSP(), 1)), filtrarDataPor: "EMISSAO", seuNumero: b.seuNumero, "paginacao.itensPorPagina": 10 } });
+  if (r.status !== 200) return false;
+  const achou = ((JSON.parse(r.corpo) as { cobrancas?: DetalheInter[] }).cobrancas ?? []).find((d) => d.cobranca?.seuNumero === b.seuNumero && d.cobranca?.codigoSolicitacao);
+  if (!achou) return false;
+  const lancamentoId = b.lancamentoId;
+  const outros = await prisma.boleto.count({ where: { lancamentoId, id: { not: b.id }, situacao: { in: ATIVOS } } });
+  await prisma.boleto.update({ where: { id: b.id }, data: { codigoSolicitacao: achou.cobranca!.codigoSolicitacao, ...(outros ? { lancamentoId: null, lancamentoPendenteId: lancamentoId } : {}), erro: outros ? "O Inter registrou este boleto apesar do erro na emissão" : null } });
+  await aplicarDetalhe(b.id, achou, ctx);
+  if (outros) await resolverSolto(b.id, ctx);
+  return true;
 }
 
 /** Depois de emitir um boleto que ficou em processamento: confere de novo daqui a alguns minutos (sem esperar a rotina de hora em hora). */
@@ -579,7 +607,18 @@ export async function pdfBoleto(boletoId: string, ctx?: Contexto | null) {
     // feriado, fora do horário); o Pix do BolePix costuma sair antes
     throw new BoletoEmProcessamento(`O Banco Inter ainda está registrando este boleto (situação no Inter: ${sit}) e só libera o PDF e a linha digitável quando termina. Se passar de ${TROCA_APOS_MIN} minutos, o sistema emite outro boleto sozinho.`);
   }
-  if (r.status !== 200) falha("não gerou o PDF do boleto", r);
+  if (r.status !== 200) {
+    // o Inter registrou (tem código de barras) mas o PDF dele falhou: monta o boleto aqui, com o mesmo código de
+    // barras; não fica guardado, para a próxima vez tentar de novo o do Inter
+    if (r.status >= 500 && ATIVOS.includes(b.situacao) && b.situacao !== "EMITINDO" && b.situacao !== "EM_PROCESSAMENTO") {
+      const dados = await dadosBoletoPdf(b.id, ctx.ajustes).catch(() => null);
+      if (dados) {
+        console.warn(`[boleto ${b.id}] PDF do Inter falhou (HTTP ${r.status} ${r.corpo.slice(0, 200)}): PDF montado pelo MXERP`);
+        return montarPdfBoleto(dados);
+      }
+    }
+    falha("não gerou o PDF do boleto", r);
+  }
   const { pdf } = JSON.parse(r.corpo) as { pdf?: string };
   if (!pdf) throw new BoletoError("Inter: PDF ainda não disponível, tente de novo em instantes");
   const bytes = Buffer.from(pdf, "base64");
@@ -597,7 +636,7 @@ export async function pdfBoleto(boletoId: string, ctx?: Contexto | null) {
 export async function atualizarEmProcessamento(lancamentoIds: string[], esperaMs = 4000) {
   if (!lancamentoIds.length) return;
   const [presos, soltos] = await Promise.all([
-    prisma.boleto.count({ where: { lancamentoId: { in: lancamentoIds }, situacao: "EM_PROCESSAMENTO" } }),
+    prisma.boleto.count({ where: { lancamentoId: { in: lancamentoIds }, OR: [{ situacao: "EM_PROCESSAMENTO" }, { situacao: { in: ["ERRO", "CANCELADO"] }, codigoSolicitacao: null, createdAt: { gte: new Date(Date.now() - 4 * 86400000) } }] } }),
     prisma.boleto.count({ where: { lancamentoId: null, lancamentoPendenteId: { in: lancamentoIds }, situacao: { in: ATIVOS } } }),
   ]);
   if (!presos && !soltos) return;
@@ -652,7 +691,10 @@ export async function sincronizarBoletos(opts: { dias?: number; cliente?: Client
     const travados = await prisma.boleto.findMany({ where: { situacao: "EMITINDO", codigoSolicitacao: null, createdAt: { lt: new Date(Date.now() - 10 * 60000) }, ...boletosDoInter(ctx) }, take: 20 });
     for (const b of travados) await recuperarTravado(b.id, b.seuNumero, b.createdAt, ctx).catch((e) => res.erros.push(e instanceof Error ? e.message : String(e)));
     // parados em processamento há mais de TROCA_APOS_MIN minutos: troca (até MAX_TENTATIVAS por parcela)
-    const presos = await prisma.boleto.findMany({ where: { situacao: "EM_PROCESSAMENTO", lancamentoId: { not: null }, createdAt: { lt: new Date(Date.now() - TROCA_APOS_MIN * 60000) }, ...boletosDoInter(ctx) }, select: { lancamentoId: true }, take: 50 });
+    const presos = await prisma.boleto.findMany({ where: { lancamentoId: { not: null }, ...boletosDoInter(ctx), OR: [
+      { situacao: "EM_PROCESSAMENTO", createdAt: { lt: new Date(Date.now() - TROCA_APOS_MIN * 60000) } },
+      { situacao: { in: ["ERRO", "CANCELADO"] }, codigoSolicitacao: null, createdAt: { gte: new Date(Date.now() - 4 * 86400000) } },
+    ] }, select: { lancamentoId: true }, take: 50 });
     await cuidarDosTravados([...new Set(presos.map((p) => p.lancamentoId!))], ctx).catch((e) => res.erros.push(e instanceof Error ? e.message : String(e)));
 
     // 3) parcelas novas que ficaram sem boleto (lançadas por outro caminho, ou o Inter estava fora do ar)
