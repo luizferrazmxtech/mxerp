@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/db";
-import { empresaDosServicos } from "@/lib/os/faturamento";
+import { divisaoOs, empresaDosServicos } from "@/lib/os/faturamento";
 import { ATIVOS } from "@/lib/financeiro/boletos";
 import { empresaDoDocumento } from "@/lib/empresa/atual";
 import { brl, dataSP, docFmt, horaSP, qtd } from "@/lib/ui/format";
@@ -72,6 +72,10 @@ export default async function DocumentoOs({ id, token, cobranca, modo: modoPedid
   const statusItem = (i: { instalado: boolean; instaladoEm: Date | null; instaladoPorId: string | null }, servico?: boolean) =>
     i.instalado ? `${servico ? "Feito" : "Instalado"}${i.instaladoEm ? ` ${quando(i.instaladoEm)}` : ""}${i.instaladoPorId && nomeUsu.get(i.instaladoPorId) ? ` · ${nomeUsu.get(i.instaladoPorId)}` : ""}` : "Pendente";
   const c = os.cliente;
+  // desconto por item (o subtotal já vem com ele): a coluna Desc. só aparece quando algum item tem desconto
+  const descProd = os.produtos.reduce((t, p) => t + Number(p.desconto), 0);
+  const descServ = os.servicos.reduce((t, s) => t + Number(s.desconto), 0);
+  const colDescProd = descProd > 0, colDescServ = descServ > 0;
   // serviços faturados por outra empresa (ex.: VFX): cada parcela diz quem cobra (peças e serviços em boletos separados)
   const fora = empresaDosServicos(os);
   const empresasCobranca = fora ? new Map((await prisma.empresa.findMany({ where: { id: { in: [...new Set(lanc.map((l) => l.empresaId).filter((x): x is string => !!x))] } }, select: { id: true, nomeFantasia: true, razaoSocial: true } })).map((e) => [e.id, e.id === fora ? e.razaoSocial : e.nomeFantasia || e.razaoSocial])) : new Map<string, string>();
@@ -109,6 +113,7 @@ export default async function DocumentoOs({ id, token, cobranca, modo: modoPedid
         <div className="mt-3 rounded border-2 border-amber-500 bg-amber-50 px-3 py-2 text-[11.5px] [print-color-adjust:exact]" style={{ breakInside: "avoid" }}>
           <div className="text-[12.5px] font-bold uppercase text-amber-900">Atenção: nota de peças e serviços emitida pelo grupo {grupo}</div>
           <div className="mt-0.5">Peças: <b>{emp?.razaoSocial}</b>{emp && ` (CNPJ ${docFmt(emp.cnpj)})`} · Serviços: <b>{empServ.razaoSocial}</b> (CNPJ {docFmt(empServ.cnpj)})</div>
+          {os.exibirTotal && <div className="mt-0.5">Valor das peças: <b>{brl(divisaoOs(os).pecas)}</b> · Valor dos serviços: <b>{brl(divisaoOs(os).servicos)}</b>{Number(os.desconto) > 0 && <span className="text-[10.5px] text-slate-700"> (desconto geral dividido na proporção de cada um)</span>}</div>}
           <div className="text-[10.5px] text-slate-700">As notas fiscais e as cobranças (boletos) saem separadas, uma de cada empresa.</div>
         </div>
       )}
@@ -152,11 +157,11 @@ export default async function DocumentoOs({ id, token, cobranca, modo: modoPedid
         <>
           <div className={titulo}>Produtos / peças</div>
           <table className="w-full border-collapse">
-            <thead><tr className="border-b border-slate-300 text-left text-[11px]"><th className="py-1">Item</th><th className="w-12 text-right">Qtd</th><th className="w-20 text-right">Valor</th><th className="w-20 text-right">Subtotal</th><th className="w-44 pl-2">Situação</th></tr></thead>
+            <thead><tr className="border-b border-slate-300 text-left text-[11px]"><th className="py-1">Item</th><th className="w-12 text-right">Qtd</th><th className="w-20 text-right">Valor</th>{colDescProd && <th className="w-16 text-right">Desc.</th>}<th className="w-20 text-right">Subtotal</th><th className="w-44 pl-2">Situação</th></tr></thead>
             <tbody>{os.produtos.map((p) => (
               <tr key={p.id} className="border-b border-slate-200 align-top">
                 <td className="py-1">{p.descricao || `${p.produto.codigo} · ${p.produto.nome}`}{p.detalhes && <div className="text-[10px] text-slate-500">{p.detalhes}</div>}{p.localOrigem && <div className="text-[10px] text-slate-500">Sai de: {p.localOrigem.codigo}</div>}</td>
-                <td className="text-right">{qtd(p.quantidade)}</td><td className="text-right">{brl(p.valorUnit)}</td><td className="text-right">{brl(p.subtotal)}</td>
+                <td className="text-right">{qtd(p.quantidade)}</td><td className="text-right">{brl(p.valorUnit)}</td>{colDescProd && <td className="text-right">{Number(p.desconto) > 0 ? `− ${brl(p.desconto)}` : ""}</td>}<td className="text-right">{brl(p.subtotal)}</td>
                 <td className={`pl-2 text-[11px] ${p.instalado ? "text-emerald-700" : "text-slate-500"}`}>{statusItem(p)}{fotosItem(p.id).length > 0 && <div className="text-slate-500">{fotosItem(p.id).length} foto(s)</div>}</td>
               </tr>))}</tbody>
           </table>
@@ -166,11 +171,11 @@ export default async function DocumentoOs({ id, token, cobranca, modo: modoPedid
         <>
           <div className={titulo}>Serviços</div>
           <table className="w-full border-collapse">
-            <thead><tr className="border-b border-slate-300 text-left text-[11px]"><th className="py-1">Serviço</th><th className="w-12 text-right">Qtd</th><th className="w-20 text-right">Valor</th><th className="w-20 text-right">Subtotal</th><th className="w-44 pl-2">Situação</th></tr></thead>
+            <thead><tr className="border-b border-slate-300 text-left text-[11px]"><th className="py-1">Serviço</th><th className="w-12 text-right">Qtd</th><th className="w-20 text-right">Valor</th>{colDescServ && <th className="w-16 text-right">Desc.</th>}<th className="w-20 text-right">Subtotal</th><th className="w-44 pl-2">Situação</th></tr></thead>
             <tbody>{os.servicos.map((s) => (
               <tr key={s.id} className="border-b border-slate-200 align-top">
                 <td className="py-1">{s.servico.nome}{s.detalhes && <div className="text-[10px] text-slate-500">{s.detalhes}</div>}</td>
-                <td className="text-right">{qtd(s.quantidade)}</td><td className="text-right">{brl(s.valorUnit)}</td><td className="text-right">{brl(s.subtotal)}</td>
+                <td className="text-right">{qtd(s.quantidade)}</td><td className="text-right">{brl(s.valorUnit)}</td>{colDescServ && <td className="text-right">{Number(s.desconto) > 0 ? `− ${brl(s.desconto)}` : ""}</td>}<td className="text-right">{brl(s.subtotal)}</td>
                 <td className={`pl-2 text-[11px] ${s.instalado ? "text-emerald-700" : "text-slate-500"}`}>{statusItem(s, true)}</td>
               </tr>))}</tbody>
           </table>
@@ -179,23 +184,26 @@ export default async function DocumentoOs({ id, token, cobranca, modo: modoPedid
 
       {!completa && os.produtos.length > 0 && (
         <table className="mt-3 w-full border-collapse">
-          <thead><tr className="border-b border-slate-400 text-left"><th className="py-1">Produtos / peças</th><th className="w-16 text-right">Qtd</th><th className="w-24 text-right">Valor</th><th className="w-24 text-right">Subtotal</th></tr></thead>
-          <tbody>{os.produtos.map((p) => <tr key={p.id} className="border-b border-slate-200"><td className="py-1">{p.descricao || `${p.produto.codigo} · ${p.produto.nome}`}{p.detalhes && <div className="text-[10px] text-slate-500">{p.detalhes}</div>}</td><td className="text-right">{qtd(p.quantidade)}</td><td className="text-right">{brl(p.valorUnit)}</td><td className="text-right">{brl(p.subtotal)}</td></tr>)}</tbody>
+          <thead><tr className="border-b border-slate-400 text-left"><th className="py-1">Produtos / peças</th><th className="w-16 text-right">Qtd</th><th className="w-24 text-right">Valor</th>{colDescProd && <th className="w-20 text-right">Desc.</th>}<th className="w-24 text-right">Subtotal</th></tr></thead>
+          <tbody>{os.produtos.map((p) => <tr key={p.id} className="border-b border-slate-200"><td className="py-1">{p.descricao || `${p.produto.codigo} · ${p.produto.nome}`}{p.detalhes && <div className="text-[10px] text-slate-500">{p.detalhes}</div>}</td><td className="text-right">{qtd(p.quantidade)}</td><td className="text-right">{brl(p.valorUnit)}</td>{colDescProd && <td className="text-right">{Number(p.desconto) > 0 ? `− ${brl(p.desconto)}` : ""}</td>}<td className="text-right">{brl(p.subtotal)}</td></tr>)}</tbody>
         </table>
       )}
       {!completa && os.servicos.length > 0 && (
         <table className="mt-3 w-full border-collapse">
-          <thead><tr className="border-b border-slate-400 text-left"><th className="py-1">Serviços</th><th className="w-16 text-right">Qtd</th><th className="w-24 text-right">Valor</th><th className="w-24 text-right">Subtotal</th></tr></thead>
-          <tbody>{os.servicos.map((s) => <tr key={s.id} className="border-b border-slate-200"><td className="py-1">{s.servico.nome}</td><td className="text-right">{qtd(s.quantidade)}</td><td className="text-right">{brl(s.valorUnit)}</td><td className="text-right">{brl(s.subtotal)}</td></tr>)}</tbody>
+          <thead><tr className="border-b border-slate-400 text-left"><th className="py-1">Serviços</th><th className="w-16 text-right">Qtd</th><th className="w-24 text-right">Valor</th>{colDescServ && <th className="w-20 text-right">Desc.</th>}<th className="w-24 text-right">Subtotal</th></tr></thead>
+          <tbody>{os.servicos.map((s) => <tr key={s.id} className="border-b border-slate-200"><td className="py-1">{s.servico.nome}</td><td className="text-right">{qtd(s.quantidade)}</td><td className="text-right">{brl(s.valorUnit)}</td>{colDescServ && <td className="text-right">{Number(s.desconto) > 0 ? `− ${brl(s.desconto)}` : ""}</td>}<td className="text-right">{brl(s.subtotal)}</td></tr>)}</tbody>
         </table>
       )}
 
       <div className="mt-3 ml-auto w-64 space-y-0.5">
-        <div className="flex justify-between"><span>Peças</span><span>{brl(os.totalProdutos)}</span></div>
-        <div className="flex justify-between"><span>Mão de obra</span><span>{brl(os.totalServicos)}</span></div>
+        {/* com desconto nos itens: peças e mão de obra pelo valor cheio e os descontos separados (itens e geral) */}
+        <div className="flex justify-between"><span>Peças</span><span>{brl(Number(os.totalProdutos) + descProd)}</span></div>
+        <div className="flex justify-between"><span>Mão de obra</span><span>{brl(Number(os.totalServicos) + descServ)}</span></div>
         {Number(os.frete) > 0 && <div className="flex justify-between"><span>Frete</span><span>{brl(os.frete)}</span></div>}
         {Number(os.outros) > 0 && <div className="flex justify-between"><span>Outros</span><span>{brl(os.outros)}</span></div>}
-        {Number(os.desconto) > 0 && <div className="flex justify-between"><span>Desconto</span><span>− {brl(os.desconto)}</span></div>}
+        {descProd > 0 && <div className="flex justify-between"><span>Desconto nas peças</span><span>− {brl(descProd)}</span></div>}
+        {descServ > 0 && <div className="flex justify-between"><span>Desconto na mão de obra</span><span>− {brl(descServ)}</span></div>}
+        {Number(os.desconto) > 0 && <div className="flex justify-between"><span>{descProd + descServ > 0 ? "Desconto geral" : "Desconto"}</span><span>− {brl(os.desconto)}</span></div>}
         {os.exibirTotal && <div className="flex justify-between border-t border-slate-400 pt-1 text-[14px] font-semibold"><span>Total</span><span>{brl(os.total)}</span></div>}
       </div>
 
