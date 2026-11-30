@@ -2,6 +2,7 @@ import { Pagina } from "@/components/ui/Pagina";
 import Importador from "./Importador";
 import ImportadorBackup from "./ImportadorBackup";
 import LigarNotas from "./LigarNotas";
+import CompletarOrcamentos from "./CompletarOrcamentos";
 import { prisma } from "@/lib/db";
 
 export const metadata = { title: "Migração de dados" };
@@ -23,6 +24,17 @@ export default async function Migracao() {
           vendas continua de onde parou. O estoque entra no local <b>IMPLANTACAO</b> até cada produto ser guardado numa prateleira.
         </p>
         <ImportadorBackup empresas={empresas.map((e) => ({ id: e.id, nome: e.nomeFantasia || e.razaoSocial, cnpj: e.cnpj }))} />
+      </section>
+
+      <section className="space-y-3">
+        <h2 className="font-semibold">Produtos dos orçamentos que o backup não trouxe</h2>
+        <p className="max-w-3xl text-sm text-slate-600">
+          O backup do Gestão Click deixa de fora os produtos de parte dos orçamentos (vêm só os serviços e o total). Aqui o
+          MXERP busca esses produtos pela API do Gestão Click (no Gestão Click: Configurações gerais &rsaquo; API, token de acesso
+          e token secreto) e completa <b>só os orçamentos migrados que estão sem nenhum produto</b>. Serviços, parcelas,
+          situação, total e todo o resto ficam como estão, e pode rodar de novo sem duplicar. Rode <b>Simular</b> primeiro.
+        </p>
+        <CompletarOrcamentos empresas={empresas.map((e) => ({ id: e.id, nome: e.nomeFantasia || e.razaoSocial, cnpj: e.cnpj }))} />
       </section>
 
       <section className="space-y-3">
