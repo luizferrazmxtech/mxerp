@@ -5,6 +5,7 @@ import { garantirPadroes } from "@/lib/financeiro/padroes";
 import { planoDeContas } from "@/lib/financeiro/plano";
 import { salvarFormaPagamentoAcao } from "@/lib/financeiro/acoes";
 import { MAX_VEZES, calcularTaxa, lerTabela, pct, taxaCredito, tipoCartao } from "@/lib/financeiro/taxasCartao";
+import { usaTabela } from "@/lib/financeiro/taxas";
 import { Bloco, Pagina } from "@/components/ui/Pagina";
 import FormAcao from "@/components/financeiro/FormAcao";
 import EditorTaxas from "@/components/financeiro/EditorTaxas";
@@ -51,7 +52,7 @@ export default async function FormasPagamento({ searchParams }: { searchParams: 
               <label className="md:col-span-2"><span className="rotulo obrig">Nome</span><input name="nome" required autoFocus defaultValue={editando?.nome} className="campo" placeholder="ex.: Cartão de crédito" /></label>
               <label className="md:col-span-2"><span className="rotulo">Conta de destino</span>
                 <select name="contaBancariaId" defaultValue={editando?.contaBancariaId ?? ""} className="campo"><option value="">Caixa (padrão)</option>{contas.filter((c) => c.nome !== "Caixa").map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select>
-                <span className="text-[11px] text-slate-500">Onde o dinheiro cai (ex.: PagSeguro).</span></label>
+                <span className="text-[11px] text-slate-500">Onde o dinheiro cai quando o prazo é 0 (ex.: PagSeguro). Com prazo (crediário, carteira), a conta a receber fica em aberto e esta conta não é usada.</span></label>
               <label className="md:col-span-2"><span className="rotulo">Plano de contas da taxa</span>
                 <select name="categoriaTaxaId" defaultValue={editando?.categoriaTaxaId ?? ""} className="campo"><option value="">Automático: &quot;conta de destino taxas&quot;</option>{categorias.map((c) => <option key={c.id} value={c.id}>{" ".repeat(c.nivel * 2)}{c.codigo ? `${c.codigo} ` : ""}{c.nome}</option>)}</select>
                 <span className="text-[11px] text-slate-500">Automático cria &quot;PagSeguro taxas&quot; para a conta PagSeguro.</span></label>
@@ -75,7 +76,7 @@ export default async function FormasPagamento({ searchParams }: { searchParams: 
             <tr key={f.id} className={f.ativa ? "" : "opacity-50"}>
               <td className="font-medium"><Link href={`/financeiro/formas-pagamento?editar=${f.id}`} className="hover:underline">{f.nome}</Link>{!f.ativa && <span className="ml-2 text-[11px] text-slate-500">(inativa)</span>}</td>
               <td>{TIPO[f.tPag] ?? f.tPag}</td>
-              <td>{f.contaBancariaId ? contaNome.get(f.contaBancariaId) ?? "—" : "Caixa"}</td>
+              <td>{f.diasPrazo > 0 && !usaTabela(f) ? <span className="text-slate-500">fica em aberto ({f.diasPrazo} dias)</span> : f.contaBancariaId ? contaNome.get(f.contaBancariaId) ?? "—" : "Caixa"}</td>
               <td>{resumoTaxa({ tPag: f.tPag, taxa: Number(f.taxa), taxas: f.taxas })}</td>
               <td className="text-[12px]">{f.categoriaTaxaId ? catNome.get(f.categoriaTaxaId) ?? "—" : <span className="text-slate-400">automático</span>}</td>
               <td className="text-right">{f._count.lancamentos}</td>
