@@ -27,7 +27,7 @@ function interFalso() {
   const chamadas: { metodo: string; caminho: string; corpo: unknown; escopo?: string }[] = [];
   const escopos: string[] = [];
   let n = 0;
-  const estado = { nova: "A_RECEBER", tempoEsgotado: false, pdf500: false }; // situação em que o Inter deixa a cobrança logo depois de emitir
+  const estado = { nova: "A_RECEBER", tempoEsgotado: false, pdf500: false, demoraMs: 0 }; // situação em que o Inter deixa a cobrança logo depois de emitir
   const fake = async (metodo: string, url: string, headers: Record<string, string>, corpo: string | null) => {
     const u = new globalThis.URL(url);
     if (u.pathname === "/oauth/v2/token") {
@@ -35,6 +35,7 @@ function interFalso() {
       return { status: 200, corpo: JSON.stringify({ access_token: `tok-${escopos.length}`, expires_in: 3600 }) };
     }
     chamadas.push({ metodo, caminho: u.pathname, corpo: corpo ? JSON.parse(corpo) : null });
+    if (estado.demoraMs) await new Promise((ok) => setTimeout(ok, estado.demoraMs));
     const p = u.pathname.replace("/cobranca/v3/cobrancas", "");
     if (metodo === "POST" && p === "") {
       const c = JSON.parse(corpo!);
@@ -122,6 +123,18 @@ describe("boletos do Inter", () => {
     expect(await bol.boletosDoDocumento({ origemTipo: "VENDA", origemId: "venda-77" }, { cliente: f.cliente() })).toEqual({ emitidos: 0, erros: [] });
     expect(f.cobrancas.size).toBe(2);
     expect((await bol.pdfBoleto(b1.id, await bol.contextoBoletos(f.cliente()))).toString()).toContain("%PDF");
+  });
+
+  it("Inter lento não prende o salvar: devolve aviso no limite e o boleto termina em segundo plano", async () => {
+    const f = interFalso();
+    f.estado.demoraMs = 400;
+    const l = await parcela();
+    const t0 = Date.now();
+    const r = await bol.boletosDoDocumento({ lancamentoIds: [l.id] }, { cliente: f.cliente(), esperaMs: 100 });
+    expect(Date.now() - t0).toBeLessThan(350);
+    expect(r).toEqual({ emitidos: 0, erros: [expect.stringMatching(/demorando para responder/)] });
+    await new Promise((ok) => setTimeout(ok, 1500));
+    expect((await prisma.boleto.findFirstOrThrow({ where: { lancamentoId: l.id } })).situacao).toBe("A_RECEBER");
   });
 
   it("cadastro incompleto vira erro claro no boleto e não é repetido sozinho", async () => {

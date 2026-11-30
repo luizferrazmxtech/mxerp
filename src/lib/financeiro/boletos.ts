@@ -261,9 +261,24 @@ export function deveEmitir(l: { tipo: string; pagoEm: Date | null; idLegado: str
  * Depois de salvar uma venda/OS/conta: cancela no Inter os boletos de parcelas que sumiram e emite os das
  * parcelas novas. Nunca derruba o que chamou; devolve um aviso para mostrar.
  */
-export async function boletosDoDocumento(alvo: { origemTipo: OrigemDocumento; origemId: string } | { lancamentoIds: string[] }, opts: { cliente?: ClienteInter } = {}) {
+export async function boletosDoDocumento(alvo: { origemTipo: OrigemDocumento; origemId: string } | { lancamentoIds: string[] }, opts: { cliente?: ClienteInter; esperaMs?: number } = {}) {
+  // os boletos soltos (de qualquer venda/OS) são cancelados pela rotina de hora em hora e aqui em segundo plano:
+  // com vários travados no Inter, cada um custava consultas de até 30 s e o salvar ficava em "Salvando..."
+  if (!process.env.VITEST) void (async () => cancelarOrfaos(opts.cliente ? await contextoBoletos(opts.cliente) : null))().catch(() => null);
+  else await cancelarOrfaos(opts.cliente ? await contextoBoletos(opts.cliente) : null).catch(() => null);
+  // o salvar não espera o Inter além do limite: o que faltar continua registrando em segundo plano
+  const esperaMs = opts.esperaMs ?? (process.env.VITEST ? 0 : 20000);
+  const trabalho = emitirDoDocumento(alvo, opts);
+  if (!esperaMs) return trabalho;
+  let relogio: ReturnType<typeof setTimeout> | undefined;
+  const limite = new Promise<{ emitidos: number; erros: string[] }>((ok) => {
+    relogio = setTimeout(() => ok({ emitidos: 0, erros: ["o Banco Inter está demorando para responder; o boleto continua sendo registrado e aparece na conta em alguns minutos"] }), esperaMs);
+  });
+  try { return await Promise.race([trabalho, limite]); } finally { clearTimeout(relogio); }
+}
+
+async function emitirDoDocumento(alvo: { origemTipo: OrigemDocumento; origemId: string } | { lancamentoIds: string[] }, opts: { cliente?: ClienteInter }) {
   try {
-    await cancelarOrfaos(opts.cliente ? await contextoBoletos(opts.cliente) : null);
     const where = "origemTipo" in alvo ? { origemTipo: alvo.origemTipo, origemId: alvo.origemId } : { id: { in: alvo.lancamentoIds } };
     const ls = await prisma.lancamento.findMany({ where: { ...where, tipo: "RECEBER", pagoEm: null }, include: { formaPagamento: true, boletos: true }, orderBy: [{ vencimento: "asc" }, { parcela: "asc" }] });
     let emitidos = 0; const erros: string[] = [];

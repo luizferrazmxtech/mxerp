@@ -1,6 +1,6 @@
 "use client";
 
-import { startTransition, useActionState, useEffect, useRef, type FormEvent } from "react";
+import { startTransition, useActionState, useEffect, useRef, useState, type FormEvent } from "react";
 
 /**
  * Igual ao useActionState, mas o formulário NÃO é apagado quando a ação devolve erro.
@@ -11,9 +11,18 @@ import { startTransition, useActionState, useEffect, useRef, type FormEvent } fr
  *
  *   const [r, acao, pendente, form] = useFormAcao(salvarAcao, null);
  *   <form {...form}> ... </form>
+ *
+ * O 5º item (`demorando`) fica true quando o servidor passa de `limiteMs` sem responder, para a tela avisar em vez
+ * de ficar só em "Salvando..." (a ação no servidor não tem como ser interrompida daqui).
  */
-export function useFormAcao<S>(acao: (estado: Awaited<S>, dados: FormData) => S | Promise<S>, inicial: Awaited<S>) {
+export function useFormAcao<S>(acao: (estado: Awaited<S>, dados: FormData) => S | Promise<S>, inicial: Awaited<S>, limiteMs = 45000) {
   const [estado, despachar, pendente] = useActionState<S, FormData>(acao, inicial);
+  const [demorando, setDemorando] = useState(false);
+  useEffect(() => {
+    if (!pendente) { setDemorando(false); return; }
+    const t = setTimeout(() => setDemorando(true), limiteMs);
+    return () => clearTimeout(t);
+  }, [pendente, limiteMs]);
   const ref = useRef<HTMLFormElement>(null);
   const enviado = useRef(false);
   useEffect(() => {
@@ -32,5 +41,5 @@ export function useFormAcao<S>(acao: (estado: Awaited<S>, dados: FormData) => S 
       startTransition(() => despachar(dados));
     },
   };
-  return [estado, despachar, pendente, form] as const;
+  return [estado, despachar, pendente, form, demorando] as const;
 }
