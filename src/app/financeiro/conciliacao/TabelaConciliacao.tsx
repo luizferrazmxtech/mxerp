@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useMemo, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useState, useTransition } from "react";
 import Icone from "@/components/Icone";
 import type { LinhaAnalise, Nivel, Urgencia } from "@/lib/financeiro/conciliacao";
 import { buscarRamosAcao, confirmarLote, ignorarLote, informarCnpjFavorecido, juntarLinhas, type ContaAberta, type ItemLote } from "./actions";
@@ -34,12 +34,19 @@ const POR_PAGINA = 100;
  * `total`/`maisHref`: o servidor manda só as primeiras linhas (com milhares de linhas pendentes a tela pesava vários MB
  * e o navegador travava ao trocar de aba); o resto vem pelo link "Carregar mais".
  */
-export default function TabelaConciliacao({ linhas, categorias, centros, altas, total, maisHref }: { linhas: LinhaAnalise[]; categorias: Cat[]; centros: { id: string; nome: string }[]; altas: number; total?: number; maisHref?: string }) {
+/** `foco`: linha vinda do "abrir" da aba Geral; já aparece aberta, destacada e rolada para a vista. */
+export default function TabelaConciliacao({ linhas, categorias, centros, altas, total, maisHref, foco }: { linhas: LinhaAnalise[]; categorias: Cat[]; centros: { id: string; nome: string }[]; altas: number; total?: number; maisHref?: string; foco?: string }) {
   const inicial = useMemo(() => Object.fromEntries(linhas.map((l) => [l.transacaoId, { acao: l.acao, lancamentoId: l.lancamentoId, categoriaId: l.categoriaId, centroCustoId: l.centroCustoId } as Escolha])), [linhas]);
   const [escolhas, setEscolhas] = useState<Record<string, Escolha>>(inicial);
   const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
-  const [aberta, setAberta] = useState<string | null>(null);
-  const [limite, setLimite] = useState(POR_PAGINA);
+  const [aberta, setAberta] = useState<string | null>(foco ?? null);
+  const posFoco = foco ? linhas.findIndex((l) => l.transacaoId === foco) : -1;
+  const [limite, setLimite] = useState(Math.max(POR_PAGINA, Math.ceil((posFoco + 1) / POR_PAGINA) * POR_PAGINA));
+  useEffect(() => {
+    if (!foco) return;
+    const id = requestAnimationFrame(() => document.getElementById(`tx-${foco}`)?.scrollIntoView({ block: "center", behavior: "smooth" }));
+    return () => cancelAnimationFrame(id);
+  }, [foco]);
   const [msg, setMsg] = useState<{ ok: boolean; mensagem: string } | null>(null);
   const [pendente, start] = useTransition();
   const [linhaPendente, setLinhaPendente] = useState<string | null>(null);
@@ -180,7 +187,7 @@ export default function TabelaConciliacao({ linhas, categorias, centros, altas, 
                 : <span className={`pilula ${NIVEL[nivelDe(conf)][0]}`} title="Confiança da sugestão">{conf}% {NIVEL[nivelDe(conf)][1]}</span>;
               return (
                 <Fragment key={l.transacaoId}>
-                  <tr className={l.urgencia === "urgente" ? "[&>td]:!bg-red-50/40" : undefined}>
+                  <tr id={`tx-${l.transacaoId}`} className={foco === l.transacaoId ? "[&>td]:!bg-amber-50 outline outline-2 outline-amber-400" : l.urgencia === "urgente" ? "[&>td]:!bg-red-50/40" : undefined}>
                     <td><input type="checkbox" aria-label="Marcar linha" checked={marcadas.has(l.transacaoId)} onChange={(ev) => marcar(l.transacaoId, ev.target.checked)} /></td>
                     <td className="whitespace-nowrap">{dataBr(l.data)}{l.hora && <span className="ml-1 text-[12px] text-slate-500">{l.hora}</span>}<div className="text-[11px] text-slate-500">{l.conta}</div></td>
                     <td className="min-w-48 max-w-80 break-words">{l.descricao}</td>

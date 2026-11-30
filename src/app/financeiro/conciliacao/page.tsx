@@ -11,11 +11,19 @@ import { desfazer } from "./actions";
 import { EnviarExtrato, PuxarInter } from "./Formularios";
 import TabelaConciliacao from "./TabelaConciliacao";
 import Navegando from "./Navegando";
+import FiltroMes from "./FiltroMes";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Conciliação bancária" };
 
-type Sp = { ver?: string; f?: string; conta?: string; ordem?: string; aba?: string; q?: string; n?: string };
+type Sp = { ver?: string; f?: string; conta?: string; ordem?: string; aba?: string; q?: string; n?: string; mes?: string; linha?: string };
+const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
+const nomeMes = (m: string) => `${MESES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
+/** Primeiro dia do mês e do mês seguinte (UTC, como a coluna data do extrato). */
+const faixaMes = (m: string) => {
+  const [a, mm] = m.split("-").map(Number);
+  return { gte: new Date(Date.UTC(a, mm - 1, 1)), lt: new Date(Date.UTC(a, mm, 1)) };
+};
 /** Linhas que o servidor manda por vez nas abas A revisar, Sugestões e Geral (o resto por "Carregar mais"). */
 const POR_VEZ = 300;
 type Aba = "revisar" | "sugestoes" | "conciliados" | "geral";
@@ -53,26 +61,33 @@ const ordemDe = (d: Date, dh: Date | null, criada: Date) => `${d.toISOString().s
 export default async function Conciliacao({ searchParams }: { searchParams: Promise<Sp> }) {
   const sp = await searchParams;
   const aba: Aba = (ABAS.find((a) => a.chave === sp.aba)?.chave) ?? "revisar";
+  // filtro por mês (validação mês a mês): AAAA-MM, vale para todas as abas e para os números dos cartões
+  const mes = /^\d{4}-(0[1-9]|1[0-2])$/.test(sp.mes ?? "") ? sp.mes! : "";
+  const noMes = mes ? { data: faixaMes(mes) } : {};
   // categorias de pessoal antes das consultas: a tela precisa delas na lista de categorias
   await prisma.$transaction(async (tx) => { await garantirPadroes(tx); await garantirCategoriasPessoal(tx); });
   // ramo de atividade dos favorecidos com CNPJ conhecido: consulta em segundo plano, sem segurar a tela
   void buscarRamos({ limite: 10 }).catch(() => null);
   const verTodas = sp.ver === "todas" || aba === "geral";
-  const [contas, analise, recentes, categorias, centros, inter, totalConc] = await Promise.all([
+  const [contas, analiseToda, recentes, categorias, centros, inter, totalConc, diasConc] = await Promise.all([
     prisma.contaBancaria.findMany({ where: { ativa: true }, orderBy: { nome: "asc" } }),
     analisarExtrato({ contaBancariaId: sp.conta || undefined }),
     aba === "conciliados" || aba === "geral" || sp.q
       ? prisma.transacaoBancaria.findMany({
-        where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}) },
+        where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}), ...noMes },
         include: { contaBancaria: true, lancamentos: { include: { pessoa: true, categoria: true, centroCusto: true } } },
-        orderBy: [{ data: "desc" }, { dataHora: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }], take: verTodas || sp.q ? 1000 : 50,
+        orderBy: [{ data: "desc" }, { dataHora: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }], take: mes ? 5000 : verTodas || sp.q ? 1000 : 50,
       })
       : Promise.resolve([]),
     prisma.categoriaFinanceira.findMany({ where: { ativa: true }, orderBy: [{ codigo: "asc" }, { nome: "asc" }], select: { id: true, nome: true, tipo: true, codigo: true } }),
     prisma.centroCusto.findMany({ where: { ativo: true }, orderBy: { nome: "asc" }, select: { id: true, nome: true } }),
     idInterAtual().then((id) => (id ? prisma.integracaoInter.findUnique({ where: { id }, select: { ultimoTesteOk: true, ultimoTesteMsg: true, ultimaSincEm: true, ultimaSincMsg: true } }) : null)),
-    prisma.transacaoBancaria.count({ where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}) } }),
+    prisma.transacaoBancaria.count({ where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}), ...noMes } }),
+    // meses com extrato já conciliado, para a lista do filtro por mês
+    prisma.transacaoBancaria.findMany({ where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}) }, distinct: ["data"], select: { data: true } }),
   ]);
+  const meses = [...new Set([...analiseToda.map((l) => l.data.slice(0, 7)), ...diasConc.map((d) => d.data.toISOString().slice(0, 7))])].sort().reverse();
+  const analise = mes ? analiseToda.filter((l) => l.data.startsWith(mes)) : analiseToda;
   const configurado = await interConfigurado();
 
   // padrão: do mais novo para o mais antigo (data e hora do banco)
@@ -89,7 +104,9 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
   const conciliadosBusca = bate ? recentes.filter((t) => bate([t.descricao, ...t.lancamentos.flatMap((l) => [l.descricao, l.pessoa?.nome, l.pessoa?.fantasia])], [Number(t.valor)], [t.contraparteDocumento, ...t.lancamentos.map((l) => l.pessoa?.documento)])) : recentes;
   const daAba = aba === "revisar" ? revisar : aba === "sugestoes" ? sugestoes : [];
   const todasDaAba = ordenar(daAba.filter(filtro ? FILTROS[filtro] : () => true));
-  const quantas = Math.min(20000, Math.max(POR_VEZ, Number(sp.n) || POR_VEZ));
+  // "abrir" da aba Geral: a linha pedida tem que vir na página (senão ficaria depois do "Carregar mais")
+  const posFoco = sp.linha ? todasDaAba.findIndex((l) => l.transacaoId === sp.linha) : -1;
+  const quantas = Math.min(20000, Math.max(POR_VEZ, Number(sp.n) || POR_VEZ, posFoco + 1));
   const linhas = todasDaAba.slice(0, quantas);
 
   const n = analise.length;
@@ -100,7 +117,7 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
     ? { revisar: revisar.length, sugestoes: sugestoes.length, conciliados: conciliadosBusca.length, geral: achadas.length + conciliadosBusca.length }
     : { revisar: revisar.length, sugestoes: sugestoes.length, conciliados: totalConc, geral: n + totalConc };
   const link = (mudar: Partial<Sp>) => {
-    const q = new URLSearchParams(Object.entries({ aba: sp.aba, conta: sp.conta, ordem: sp.ordem, f: sp.f, q: sp.q, ...mudar } as Record<string, string | undefined>).filter((x): x is [string, string] => !!x[1]));
+    const q = new URLSearchParams(Object.entries({ aba: sp.aba, conta: sp.conta, ordem: sp.ordem, f: sp.f, q: sp.q, mes: mes || undefined, ...mudar } as Record<string, string | undefined>).filter((x): x is [string, string] => !!x[1]));
     return `/financeiro/conciliacao${q.size ? `?${q}` : ""}`;
   };
 
@@ -112,7 +129,7 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
       situacao: ehSugestao(l) ? <span className="pilula border-emerald-300 bg-emerald-50 text-emerald-700">Sugestão {l.confianca}%</span> : <span className="pilula border-amber-300 bg-amber-50 text-amber-800">A revisar</span>,
       detalhe: l.acao === "BAIXAR" ? `Baixar: ${l.candidatos[0]?.descricao ?? ""}${l.candidatos[0]?.pessoa ? ` (${l.candidatos[0].pessoa})` : ""}`
         : l.acao === "LANCAR" ? `Lançar em ${categorias.find((c) => c.id === l.categoriaId)?.nome ?? "categoria"}` : "—",
-      acao: <Link href={link({ aba: ehSugestao(l) ? "sugestoes" : "revisar", f: undefined })} className="text-sm underline">abrir</Link>,
+      acao: <Link href={link({ aba: ehSugestao(l) ? "sugestoes" : "revisar", f: undefined, ordem: undefined, linha: l.transacaoId })} data-rotulo="a linha" className="text-sm underline">abrir</Link>,
     })),
     ...conciliadosBusca.map((t): LinhaGeral => ({
       id: t.id, ordem: ordemDe(t.data, t.dataHora, t.createdAt), data: t.data.toISOString().slice(0, 10), hora: horaSP(t.dataHora), conta: t.contaBancaria.nome, descricao: t.descricao, valor: Number(t.valor),
@@ -161,12 +178,23 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
         </div>
 
         <form className="flex flex-wrap items-center gap-2" action="/financeiro/conciliacao">
-          {Object.entries({ aba: sp.aba, conta: sp.conta, ordem: sp.ordem }).filter(([, v]) => v).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
+          {Object.entries({ aba: sp.aba, conta: sp.conta, ordem: sp.ordem, mes }).filter(([, v]) => v).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
           <input name="q" defaultValue={sp.q ?? ""} className="campo w-[440px] max-w-full" placeholder="Buscar em todas as abas: nome, descrição, CPF/CNPJ ou valor" />
           <button className="btn-sec">Buscar</button>
           {sp.q && <Link href={link({ q: undefined })} className="text-[13px] underline">limpar busca</Link>}
           {sp.q && <span className="text-[13px] text-slate-600">{contagem.geral} lançamento{contagem.geral === 1 ? "" : "s"} com &quot;{sp.q}&quot; · os números das abas já mostram só o que bate</span>}
         </form>
+
+        <FiltroMes
+          mes={mes}
+          meses={meses.map((m) => ({ valor: m, rotulo: nomeMes(m) }))}
+          ocultos={{ aba: sp.aba, conta: sp.conta, ordem: sp.ordem, f: sp.f, q: sp.q }}
+          anterior={mes ? link({ mes: meses.find((m) => m < mes) ?? undefined }) : null}
+          proximo={mes ? link({ mes: [...meses].reverse().find((m) => m > mes) ?? undefined }) : null}
+          temAnterior={!!mes && meses.some((m) => m < mes)}
+          temProximo={!!mes && meses.some((m) => m > mes)}
+          resumo={mes ? `${nomeMes(mes)}: ${contagem.revisar} a revisar, ${contagem.sugestoes} com sugestão, ${contagem.conciliados} conciliados${contagem.revisar + contagem.sugestoes === 0 ? " · mês todo conciliado" : ""}` : null}
+        />
 
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[13px] text-slate-600">Ordem:</span>
@@ -194,8 +222,9 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
 
         {(aba === "revisar" || aba === "sugestoes") && (
           <TabelaConciliacao
-            key={`${aba}-${filtro}-${ordem}-${sp.q ?? ""}`}
+            key={`${aba}-${filtro}-${ordem}-${sp.q ?? ""}-${mes}-${sp.linha ?? ""}`}
             linhas={linhas}
+            foco={posFoco >= 0 ? sp.linha : undefined}
             total={todasDaAba.length}
             maisHref={link({ n: String(quantas + POR_VEZ) })}
             categorias={categorias.map((c) => ({ id: c.id, nome: c.codigo ? `${c.codigo} ${c.nome}` : c.nome, tipo: c.tipo }))}
@@ -242,7 +271,7 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
                 </tbody>
               </table>
             </div>
-            {!verTodas && !bate && totalConc > recentes.length && <div className="text-center"><Link href={link({ ver: "todas" })} className="btn-sec">Mostrar mais (até 1.000)</Link></div>}
+            {!verTodas && !bate && !mes && totalConc > recentes.length && <div className="text-center"><Link href={link({ ver: "todas" })} className="btn-sec">Mostrar mais (até 1.000)</Link></div>}
           </section>
         )}
 
