@@ -23,7 +23,8 @@ export default async function Inutilizacao() {
     <div className="space-y-4">
       <div>
         <p className="text-xs text-slate-500">
-          Número de NF-e/NFC-e que foi rejeitado ou pulado precisa ser inutilizado na SEFAZ até o dia 10 do mês seguinte.
+          Número de NF-e/NFC-e pulado precisa ser inutilizado na SEFAZ até o dia 10 do mês seguinte. O número de nota rejeitada
+          é usado de novo pela próxima nota emitida na série: só inutilize se não for sair mais nenhuma nota na série até lá.
           Ambiente atual: <b>{ambiente === "PRODUCAO" ? "produção" : "homologação"}</b>.
         </p>
       </div>

@@ -113,6 +113,33 @@ export async function resolverAvisoBoletoAcao(_: Resultado, form: FormData): Pro
   );
 }
 
+/** Avisos de boletos: busca no Inter os boletos de fora (Gestão Click) pagos desde a data, sem baixar nada. */
+export async function buscarBoletosDeForaAcao(_: Resultado, form: FormData): Promise<Resultado> {
+  await exigirUsuario([...GER]);
+  const texto = str(form.get("desde"));
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(texto)) return { ok: false, mensagem: "Informe a data inicial" };
+  let r = { lidos: 0, novos: 0 };
+  const res = await tentar(async () => {
+    const { buscarBoletosPagosDeFora } = await import("./boletos");
+    r = await buscarBoletosPagosDeFora(parseDia(texto));
+  }, "", "/financeiro/avisos-boletos");
+  return res?.ok ? { ok: true, mensagem: `${r.lidos} boleto(s) pago(s) no Inter conferido(s); ${r.novos} aviso(s) novo(s). Confira a prévia abaixo antes de baixar.`, ir: "/financeiro/avisos-boletos" } : res;
+}
+
+/** Avisos de boletos: baixa as contas marcadas na prévia (cada par aviso:conta é conferido de novo antes). */
+export async function baixarBoletosDeForaAcao(_: Resultado, form: FormData): Promise<Resultado> {
+  const u = await exigirUsuario([...GER]);
+  const pares = form.getAll("par").map(String).map((p) => p.split(":")).filter((p) => p.length === 2 && p[0] && p[1]).map(([avisoId, lancamentoId]) => ({ avisoId, lancamentoId }));
+  if (!pares.length) return { ok: false, mensagem: "Marque ao menos uma conta" };
+  let n = 0;
+  const res = await tentar(async () => {
+    const { baixarBoletosDeFora } = await import("./boletoDeFora");
+    n = await baixarBoletosDeFora(null, { pares, usuario: u.nome });
+  }, "", "/financeiro/avisos-boletos");
+  revalidatePath("/financeiro/conciliacao");
+  return res?.ok ? { ok: true, mensagem: `${n} conta(s) baixada(s)${n < pares.length ? `; ${pares.length - n} mudou desde a prévia e ficou para conferir` : ""}`, ir: "/financeiro/avisos-boletos" } : res;
+}
+
 /** Financeiro › Opções auxiliares › Formas de pagamento: cadastro com conta de destino, prazo e taxas. */
 export async function salvarFormaPagamentoAcao(_: Resultado, form: FormData): Promise<Resultado> {
   await exigirUsuario([...GER]);

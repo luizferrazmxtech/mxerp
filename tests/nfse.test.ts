@@ -98,7 +98,9 @@ describe("NFS-e nacional", () => {
   it("pedido de cancelamento é válido no schema", () => {
     const chave = "3548906212345678000195000000000004227011234567890".padEnd(50, "0");
     const xml = montarPedidoCancelamento({ tpAmb: 2, cnpj: "12345678000195", chave, cMotivo: 1, motivo: "Erro no valor do serviço informado" });
-    expect(xsd(assinarXml(xml, cert, { tag: "infPedReg", pai: "pedRegEvento" }), "pedRegEvento_v1.00.xsd")).toBe("ok");
+    expect(xml).toContain(`Id="PRE${chave}101101"`);
+    expect(xml).not.toContain("nPedRegEvento");
+    expect(xsd(assinarXml(xml, cert, { tag: "infPedReg", pai: "pedRegEvento" }), "pedRegEvento_v1.01.xsd")).toBe("ok");
   });
 
   it("envia DPS compactada e lê a chave da NFS-e", async () => {
@@ -119,5 +121,32 @@ describe("NFS-e nacional", () => {
     const fake: TransporteRest = async () => ({ status: 400, corpo: JSON.stringify({ erros: [{ Codigo: "E0001", Descricao: "Município não conveniado" }] }) });
     const r = await new ClienteNfse(cert, 2, fake).emitir("<DPS/>");
     expect(r).toMatchObject({ ok: false, mensagem: "E0001 Município não conveniado" });
+  });
+});
+
+describe("eventos da nota na tela", async () => {
+  const { motivoDoXml, nomeEvento } = await import("@/lib/fiscal/eventosNota");
+  it("mostra o nome do evento e o motivo gravado no XML", () => {
+    expect(nomeEvento("101101")).toBe("Cancelamento de NFS-e");
+    expect(nomeEvento("110110", 2)).toBe("Carta de correção 2");
+    expect(nomeEvento("999999")).toBe("Evento 999999");
+    const chave = "3".repeat(50);
+    const xml = montarPedidoCancelamento({ tpAmb: 1, cnpj: "36130603000155", chave, cMotivo: 1, motivo: "VALOR INCORRETO NA EMISSÃO" });
+    expect(motivoDoXml(xml)).toBe("Erro na emissão: VALOR INCORRETO NA EMISSAO");
+    expect(motivoDoXml("<procEventoNFe><evento><xJust>Venda cancelada pelo cliente</xJust></evento><retEvento><xMotivo>Evento registrado</xMotivo></retEvento></procEventoNFe>")).toBe("Venda cancelada pelo cliente");
+  });
+});
+
+describe("dhEmi e rótulo da NFS-e", async () => {
+  const { dhEmiDps } = await import("@/lib/fiscal/nfse");
+  const { rotuloNota } = await import("@/lib/fiscal/numeroNota");
+  it("dhEmi sai 1 minuto antes, sem voltar para o dia anterior (E0008)", () => {
+    expect(dhEmiDps(new Date("2026-11-29T12:00:30-03:00"))).toBe("2026-11-29T11:59:30-03:00");
+    expect(dhEmiDps(new Date("2026-11-29T00:00:20-03:00"))).toBe("2026-11-29T00:00:00-03:00");
+  });
+  it("NFS-e sem número da Sefin aparece pela DPS", () => {
+    expect(rotuloNota({ modelo: "NFSE", numero: 281, numeroNfse: null })).toBe("NFS-e (DPS nº 281)");
+    expect(rotuloNota({ modelo: "NFSE", numero: 280, numeroNfse: 279 })).toBe("NFS-e nº 279");
+    expect(rotuloNota({ modelo: "NFE", numero: 6918 })).toBe("NF-e nº 6918");
   });
 });

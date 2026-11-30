@@ -90,7 +90,7 @@ export function montarDps(d: DadosDps): { id: string; xml: string } {
   const docTag = (doc: string) => (so(doc).length === 11 ? t("CPF", so(doc)) : t("CNPJ", so(doc)));
   const infDPS = g("infDPS", [
     t("tpAmb", d.tpAmb),
-    t("dhEmi", dataHoraTz(d.emissao)),
+    t("dhEmi", dhEmiDps(d.emissao)),
     t("verAplic", VER_APLIC),
     t("serie", so(d.serie)),
     t("nDPS", d.numero),
@@ -143,6 +143,20 @@ export function montarDps(d: DadosDps): { id: string; xml: string } {
   return { id, xml: `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_DPS}">${infDPS}</DPS>` };
 }
 
+/**
+ * Recuo do dhEmi da DPS. A Sefin recusa com E0008 ("data de emissão da DPS não pode ser posterior à data do seu
+ * processamento") quando o dhEmi fica à frente do relógio dela: o nosso segundo truncado empata com o dhProc e
+ * os servidores dela andam até ~1 s atrás (e o relógio da VPS pode estar uns segundos adiantado).
+ */
+export const RECUO_DHEMI_MS = 60_000;
+
+/** dhEmi recuado RECUO_DHEMI_MS, sem voltar para o dia anterior (dCompet não pode passar do dia do dhEmi, E0015). */
+export function dhEmiDps(d: Date = new Date()) {
+  const atual = dataHoraTz(d);
+  const recuado = dataHoraTz(new Date(d.getTime() - RECUO_DHEMI_MS));
+  return recuado.slice(0, 10) === atual.slice(0, 10) ? recuado : `${atual.slice(0, 10)}T00:00:00-03:00`;
+}
+
 export function assinarDps(xml: string, cert: Certificado) {
   return assinarXml(xml, cert, { tag: "infDPS", pai: "DPS", sha256: process.env.NFSE_ASSINATURA_SHA256 === "1" });
 }
@@ -155,16 +169,22 @@ export const comDeclaracao = (xml: string) => `<?xml version="1.0" encoding="UTF
 export const gzipB64 = (xml: string) => gzipSync(Buffer.from(comDeclaracao(xml), "utf8")).toString("base64");
 export const gunzipB64 = (b64: string) => gunzipSync(Buffer.from(b64, "base64")).toString("utf8");
 
-/** Pedido de cancelamento (evento 101101). cMotivo: 1 erro na emissão, 2 serviço não prestado, 9 outros. */
+/**
+ * Pedido de cancelamento (evento 101101). cMotivo: 1 erro na emissão, 2 serviço não prestado, 9 outros.
+ * Leiaute do evento na versão 1.01 (a que a Sefin valida hoje): Id = "PRE" + chave (50) + tipo do evento (6),
+ * pattern TSIdPedRegEvt PRE[0-9]{56}, e sem o elemento nPedRegEvento (que existia na 1.00).
+ * Com o leiaute antigo a Sefin recusava com E1235 "The 'Id' attribute is invalid ... TSIdPedRegEvt".
+ */
 export function montarPedidoCancelamento(p: { tpAmb: 1 | 2; cnpj: string; chave: string; cMotivo: 1 | 2 | 9; motivo: string; data?: Date }) {
   const tp = "101101";
-  const n = "001";
+  const chave = so(p.chave);
+  if (chave.length !== 50) throw new Error("Chave da NFS-e precisa ter 50 dígitos");
   const inf = g("infPedReg", [
     t("tpAmb", p.tpAmb), t("verAplic", VER_APLIC), t("dhEvento", dataHoraTz(p.data)), t("CNPJAutor", so(p.cnpj)),
-    t("chNFSe", p.chave), t("nPedRegEvento", n),
-    g("e101101", [t("xDesc", "Cancelamento de NFS-e"), t("cMotivo", p.cMotivo), t("xMotivo", p.motivo.slice(0, 255))]),
-  ], { Id: `PRE${p.chave}${tp}${n}` });
-  return `<pedRegEvento xmlns="${NS_NFSE}" versao="1.00">${inf}</pedRegEvento>`;
+    t("chNFSe", chave),
+    g("e101101", [t("xDesc", "Cancelamento de NFS-e"), t("cMotivo", p.cMotivo), t("xMotivo", p.motivo.trim().slice(0, 255))]),
+  ], { Id: `PRE${chave}${tp}` });
+  return `<pedRegEvento xmlns="${NS_NFSE}" versao="1.01">${inf}</pedRegEvento>`;
 }
 
 export type RespostaHttp = { status: number; corpo: string };

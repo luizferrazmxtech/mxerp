@@ -293,27 +293,45 @@ export const MOTIVO_AVISO: Record<string, string> = {
   CONTA_JA_PAGA: "A conta já estava baixada por outro meio (possível pagamento em dobro)",
 };
 
+/** Campos do aviso tirados da cobrança do Inter (pagador, valores, datas). */
+export function dadosDoAviso(d: DetalheInter) {
+  const c = d.cobranca ?? {};
+  const num = (v: string | number | undefined) => (v == null || v === "" || isNaN(Number(v)) ? null : D(Number(v)));
+  const dia = (s: string | undefined) => (s && /^\d{4}-\d{2}-\d{2}/.test(s) ? new Date(`${s.slice(0, 10)}T00:00:00Z`) : null);
+  return {
+    seuNumero: c.seuNumero ?? null, nossoNumero: d.boleto?.nossoNumero ?? null,
+    pagadorNome: c.pagador?.nome?.slice(0, 200) ?? null, pagadorDocumento: so(c.pagador?.cpfCnpj) || null,
+    valor: num(c.valorNominal), valorRecebido: num(c.valorTotalRecebido),
+    pagoEm: dia(c.dataSituacao), vencimento: dia(c.dataVencimento), origemRecebimento: c.origemRecebimento ?? null,
+  };
+}
+
 /**
  * Boleto pago no Inter que não baixou nenhuma conta: vira um aviso para alguém lançar o recebimento, baixar a
  * conta certa ou explicar (ex.: devolvido ao cliente). Um aviso por boleto; repetir a consulta não duplica.
+ * `interId`: a integração (conta do Inter) onde foi pago; o aviso fica na empresa dona dela.
+ * `baixar`: boleto de fora (Gestão Click) que bate com uma conta em aberto (CPF/CNPJ, valor e vencimento) já baixa
+ * a conta; a busca retroativa passa false para mostrar a prévia antes.
  */
-async function registrarAviso(motivo: keyof typeof MOTIVO_AVISO, d: DetalheInter, extra: { boletoId?: string; lancamentoId?: string | null } = {}) {
+async function registrarAviso(motivo: keyof typeof MOTIVO_AVISO, d: DetalheInter, extra: { boletoId?: string; lancamentoId?: string | null; interId?: string | null; baixar?: boolean; cliente?: ClienteInter } = {}) {
   const c = d.cobranca ?? {};
   if (!c.codigoSolicitacao) return null;
-  const num = (v: string | number | undefined) => (v == null || v === "" || isNaN(Number(v)) ? null : D(Number(v)));
+  const { empresaDoInter } = await import("./boletoDeFora");
+  const interId = extra.interId ?? null;
+  const onde = interId ? { interId, empresaId: await empresaDoInter(interId) } : {};
+  const dados = dadosDoAviso(d);
   const aviso = await prisma.avisoBoleto.upsert({
     where: { codigoSolicitacao: c.codigoSolicitacao },
-    update: {},
-    create: {
-      codigoSolicitacao: c.codigoSolicitacao, motivo, boletoId: extra.boletoId ?? null, lancamentoId: extra.lancamentoId ?? null,
-      seuNumero: c.seuNumero ?? null, nossoNumero: d.boleto?.nossoNumero ?? null,
-      pagadorNome: c.pagador?.nome?.slice(0, 200) ?? null, pagadorDocumento: so(c.pagador?.cpfCnpj) || null,
-      valor: num(c.valorNominal), valorRecebido: num(c.valorTotalRecebido),
-      pagoEm: c.dataSituacao ? new Date(`${c.dataSituacao.slice(0, 10)}T00:00:00Z`) : null, origemRecebimento: c.origemRecebimento ?? null,
-    },
+    // já existia: só completa o que os avisos antigos não guardavam
+    update: { ...(dados.vencimento ? { vencimento: dados.vencimento } : {}), ...onde },
+    create: { codigoSolicitacao: c.codigoSolicitacao, motivo, boletoId: extra.boletoId ?? null, lancamentoId: extra.lancamentoId ?? null, ...dados, ...onde },
   });
-  // boleto de fora (ex.: Gestão Click) cujo recebimento já está lançado aqui: o aviso já nasce resolvido
-  if (motivo === "NAO_EMITIDO") await resolverAvisosJaLancados([aviso.id]);
+  if (motivo === "NAO_EMITIDO" && !aviso.resolvidoEm) {
+    // boleto de fora (ex.: Gestão Click) cujo recebimento já está lançado aqui: o aviso já nasce resolvido
+    await resolverAvisosJaLancados([aviso.id]);
+    // senão, a parcela em aberto do mesmo cliente, valor e vencimento do boleto é baixada
+    if (extra.baixar !== false) await (await import("./boletoDeFora")).baixarBoletosDeFora([aviso.id], { soCertas: true, cliente: extra.cliente }).catch(() => null);
+  }
   return aviso;
 }
 
@@ -338,10 +356,10 @@ export async function aplicarDetalhe(boletoId: string, d: DetalheInter, ctx: Pic
   if (recebido && b.lancamentoId && pagoEm) await baixarPeloBoleto(atualizado.id, ctx?.cfg ?? null);
   if (recebido && b.situacao !== "RECEBIDO") {
     const docs = [atualizado.nossoNumero, atualizado.txid].filter(Boolean);
-    if (!contaAntes) await registrarAviso("SEM_CONTA", d, { boletoId: b.id });
+    if (!contaAntes) await registrarAviso("SEM_CONTA", d, { boletoId: b.id, interId: interDoBoleto(b) });
     // já estava paga, e não pela entrada do extrato deste mesmo boleto
     else if (contaAntes.pagoEm && !(contaAntes.transacao?.documento && docs.includes(contaAntes.transacao.documento))) {
-      await registrarAviso("CONTA_JA_PAGA", d, { boletoId: b.id, lancamentoId: contaAntes.id });
+      await registrarAviso("CONTA_JA_PAGA", d, { boletoId: b.id, lancamentoId: contaAntes.id, interId: interDoBoleto(b) });
     }
   }
   return atualizado;
@@ -507,7 +525,7 @@ export async function sincronizarBoletos(opts: { dias?: number; cliente?: Client
         if (!b) {
           // pago no Inter, mas não foi emitido por aqui (app do banco, outro sistema)
           if (d.cobranca?.situacao === "RECEBIDO" && !(await prisma.avisoBoleto.findUnique({ where: { codigoSolicitacao: cs }, select: { id: true } }))) {
-            await registrarAviso("NAO_EMITIDO", d);
+            await registrarAviso("NAO_EMITIDO", d, { interId: ctx.interId, cliente: ctx.cliente });
           }
           continue;
         }
@@ -547,6 +565,38 @@ export async function sincronizarBoletos(opts: { dias?: number; cliente?: Client
   return res;
 }
 
+/**
+ * Busca retroativa (tela de avisos): todos os boletos pagos no Inter desde `desde` que não foram emitidos pelo MXERP
+ * (ex.: os do Gestão Click). Cria o aviso que faltava (a consulta de hora em hora só olha os últimos dias, e ficou
+ * parada de 24 a 28/11) e completa vencimento e empresa dos avisos antigos. Não baixa nada: a tela mostra a prévia.
+ */
+export async function buscarBoletosPagosDeFora(desde: Date, opts: { cliente?: ClienteInter; interId?: string | null } = {}) {
+  const ctx = await contextoBoletos(opts.cliente, opts.interId);
+  if (!ctx) throw new BoletoError("Esta empresa não tem o Inter configurado com a permissão de boletos");
+  const fim = diaSP();
+  let lidos = 0, novos = 0;
+  for (let pagina = 0; ; pagina++) {
+    const r = await chamar(ctx, "GET", API, { params: { dataInicial: iso(desde), dataFinal: iso(fim), filtrarDataPor: "SITUACAO", situacao: "RECEBIDO", "paginacao.paginaAtual": pagina, "paginacao.itensPorPagina": 1000 } });
+    if (r.status !== 200) falha("não listou os boletos pagos", r);
+    const j = JSON.parse(r.corpo) as { cobrancas?: DetalheInter[]; totalPaginas?: number; ultimaPagina?: boolean };
+    const cobrancas = (j.cobrancas ?? []).filter((d) => d.cobranca?.situacao === "RECEBIDO" && d.cobranca.codigoSolicitacao);
+    const css = cobrancas.map((d) => d.cobranca!.codigoSolicitacao!);
+    const [nossos, avisos] = await Promise.all([
+      prisma.boleto.findMany({ where: { codigoSolicitacao: { in: css } }, select: { codigoSolicitacao: true } }),
+      prisma.avisoBoleto.findMany({ where: { codigoSolicitacao: { in: css } }, select: { codigoSolicitacao: true } }),
+    ]);
+    const ja = new Set([...nossos, ...avisos].map((x) => x.codigoSolicitacao));
+    for (const d of cobrancas) {
+      lidos++;
+      if (nossos.some((b) => b.codigoSolicitacao === d.cobranca!.codigoSolicitacao)) continue;
+      if (!ja.has(d.cobranca!.codigoSolicitacao!)) novos++;
+      await registrarAviso("NAO_EMITIDO", d, { interId: ctx.interId, baixar: false });
+    }
+    if (j.ultimaPagina !== false && (j.totalPaginas ?? 1) <= pagina + 1) break;
+  }
+  return { lidos, novos };
+}
+
 /** Empresas cujas parcelas saem por esta integração (e se as contas sem empresa também). */
 async function empresasDoInter(interId: string) {
   // sem nada na tela (configuração do .env): uma conta só, para tudo
@@ -584,7 +634,7 @@ export async function receberWebhook(itens: unknown, opts: { cliente?: ClienteIn
         const r = await chamar(ctx, "GET", `${API}/${cs}`).catch(() => null);
         if (r?.status === 200) {
           const d = JSON.parse(r.corpo) as DetalheInter;
-          if (d.cobranca?.situacao === "RECEBIDO" && d.cobranca.codigoSolicitacao === cs) await registrarAviso("NAO_EMITIDO", d);
+          if (d.cobranca?.situacao === "RECEBIDO" && d.cobranca.codigoSolicitacao === cs) await registrarAviso("NAO_EMITIDO", d, { interId: ctx.interId, cliente: ctx.cliente });
         }
       }
       continue;

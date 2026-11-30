@@ -12,5 +12,10 @@ export function numeroNfseDoXml(xml: string | null | undefined) {
 /** Nome do tipo da nota, igual em todas as telas. */
 export const tipoNota = (modelo: string) => (modelo === "NFSE" ? "NFS-e" : modelo === "NFCE" ? "NFC-e" : "NF-e");
 
-/** Como a nota aparece em todas as telas: "NF-e nº 1234", "NFC-e nº 56", "NFS-e nº 271" (número da nota, não da DPS). */
-export const rotuloNota = (n: { modelo: string; numero: number; numeroNfse?: number | null }) => `${tipoNota(n.modelo)} nº ${numeroDaNota(n)}`;
+/**
+ * Como a nota aparece em todas as telas: "NF-e nº 1234", "NFC-e nº 56", "NFS-e nº 271" (número da nota, não da DPS).
+ * NFS-e ainda sem número da Sefin (rejeitada, não enviada) mostra a DPS: "NFS-e (DPS nº 281)". O número da NFS-e
+ * é dado pela Sefin na autorização e é outra sequência; mostrar a DPS como "NFS-e nº" parecia número pulado.
+ */
+export const rotuloNota = (n: { modelo: string; numero: number; numeroNfse?: number | null }) =>
+  n.modelo === "NFSE" && !n.numeroNfse ? `NFS-e (DPS nº ${n.numero})` : `${tipoNota(n.modelo)} nº ${numeroDaNota(n)}`;
