@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { conciliarLinhasTx, conciliarTx, desfazerTx, importarExtrato, lancarAvulsoTx, lerExtrato } from "@/lib/financeiro/extrato";
 import { sincronizarInter } from "@/lib/financeiro/inter";
-import { aprenderRegra, buscarRamos, limparAnaliseConciliacao } from "@/lib/financeiro/conciliacao";
+import { aprenderRegra, buscarRamos, ehPix, limparAnaliseConciliacao } from "@/lib/financeiro/conciliacao";
 import { normalizar } from "@/lib/migracao/planilha";
 import { sincronizarBoletos } from "@/lib/financeiro/boletos";
 
@@ -139,13 +139,24 @@ export type ContaAberta = { lancamentoId: string; descricao: string; pessoa: str
  * Contas em aberto para escolher à mão (várias contas numa linha, ou várias linhas numa conta). Busca por descrição,
  * nome/fantasia/CPF/CNPJ da pessoa ou valor ("1400", "1.400,00"); sem busca, as de valor mais perto do alvo.
  */
-export async function buscarContasAbertas(tipo: "PAGAR" | "RECEBER", busca: string, alvo?: number): Promise<ContaAberta[]> {
+export async function buscarContasAbertas(tipo: "PAGAR" | "RECEBER", busca: string, alvo?: number, data?: string): Promise<ContaAberta[]> {
   await exigirUsuario(["ADMIN", "GERENTE"]);
-  const ls = await (prisma.lancamento.findMany({
-    where: { tipo: tipo === "RECEBER" ? "RECEBER" : "PAGAR", pagoEm: null, transferenciaId: null },
-    include: { pessoa: { select: { nome: true, fantasia: true, documento: true } } },
-    orderBy: { vencimento: "asc" }, take: 3000,
-  }));
+  const [abertas, recebidas] = await Promise.all([
+    prisma.lancamento.findMany({
+      where: { tipo: tipo === "RECEBER" ? "RECEBER" : "PAGAR", pagoEm: null, transferenciaId: null },
+      include: { pessoa: { select: { nome: true, fantasia: true, documento: true } } },
+      orderBy: { vencimento: "asc" }, take: 3000,
+    }),
+    // Pix de venda do PDV já sai "Recebida" e ainda falta ligar ao extrato (últimos 60 dias)
+    tipo === "RECEBER" ? prisma.lancamento.findMany({
+      where: { tipo: "RECEBER", pagoEm: { gte: new Date(Date.now() - 60 * 86400000) }, transacaoId: null, transferenciaId: null, idLegado: null, origemTipo: { in: ["VENDA", "OS"] }, formaPagamentoId: { not: null } },
+      include: { pessoa: { select: { nome: true, fantasia: true, documento: true } }, formaPagamento: { select: { tPag: true, nome: true } } },
+      orderBy: { pagoEm: "desc" }, take: 500,
+    }).then((r) => r.filter((l) => l.formaPagamento && ehPix(l.formaPagamento)).map((l) => ({ ...l, descricao: `${l.descricao} (já recebida no Pix)` }))) : Promise.resolve([]),
+  ]);
+  const ls = [...abertas, ...recebidas];
+  const dia = data && /^\d{4}-\d{2}-\d{2}$/.test(data) ? new Date(`${data}T00:00:00Z`).getTime() : Date.now();
+  const perto = (l: { vencimento: Date }) => Math.abs(l.vencimento.getTime() - dia);
   const q = normalizar(String(busca ?? "")).trim();
   const num = /^[\d.,\s]+$/.test(String(busca ?? "").trim()) ? Number(String(busca).trim().replace(/\./g, "").replace(",", ".")) : NaN;
   const doc = String(busca ?? "").replace(/\D/g, "");
@@ -154,7 +165,10 @@ export async function buscarContasAbertas(tipo: "PAGAR" | "RECEBER", busca: stri
     if (doc.length >= 5 && l.pessoa?.documento?.includes(doc)) return true;
     return normalizar([l.descricao, l.pessoa?.nome, l.pessoa?.fantasia].filter(Boolean).join(" ")).includes(q);
   });
-  const ordenadas = !q && alvo ? [...filtradas].sort((a, b) => Math.abs(Number(a.valor) - alvo) - Math.abs(Number(b.valor) - alvo)) : filtradas;
+  // valor mais perto do alvo; no empate, a de data mais perto da linha do extrato (não a mais antiga)
+  const ordenadas = !q && alvo
+    ? [...filtradas].sort((a, b) => Math.round(Math.abs(Number(a.valor) - alvo) * 100) - Math.round(Math.abs(Number(b.valor) - alvo) * 100) || perto(a) - perto(b))
+    : q ? [...filtradas].sort((a, b) => perto(a) - perto(b)) : filtradas;
   return ordenadas.slice(0, 40).map((l) => ({
     lancamentoId: l.id, descricao: l.descricao, pessoa: l.pessoa ? [l.pessoa.nome, l.pessoa.fantasia].filter(Boolean).join(" / ") : null,
     valor: Number(l.valor), vencimento: l.vencimento.toISOString().slice(0, 10), centroCustoId: l.centroCustoId,

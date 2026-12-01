@@ -119,6 +119,29 @@ describe("Pix do Inter no PDV", () => {
     expect(f.chamadas.some((x) => x.metodo === "PATCH" && (x.corpo as { status: string }).status === "REMOVIDA_PELO_USUARIO_RECEBEDOR")).toBe(true);
   });
 
+  it("conciliação: Pix de venda do PDV já recebida é sugerido e só liga a conta ao extrato, sem baixar de novo", async () => {
+    const conc = await import("@/lib/financeiro/conciliacao");
+    await prisma.$executeRawUnsafe(`TRUNCATE "Venda" CASCADE`);
+    const caixa = await prisma.contaBancaria.findFirstOrThrow({ where: { nome: "Caixa" } });
+    const dia = new Date("2026-12-01T00:00:00Z");
+    const v = await prisma.venda.create({ data: { numero: 9278, tipo: "BALCAO", situacao: "CONCLUIDA", data: new Date("2026-12-01T20:52:00Z"), createdAt: new Date("2026-12-01T20:52:00Z") } });
+    const l = await prisma.lancamento.create({ data: { tipo: "RECEBER", descricao: "Venda 9278", valor: 179, vencimento: dia, competencia: dia, categoriaId: cat, formaPagamentoId: pix, contaBancariaId: caixa.id, pagoEm: dia, valorPago: 179, origemTipo: "VENDA", origemId: v.id, createdAt: new Date("2026-12-01T20:52:00Z") } });
+    const t = await prisma.transacaoBancaria.create({ data: { contaBancariaId: contaInter, data: dia, dataHora: new Date("2026-12-01T20:55:00Z"), valor: 179, descricao: "Pix recebido - Hiago Souza Costa - Hiago Souza Costa", chave: "t9278" } });
+    conc.limparAnaliseConciliacao();
+    const [linha] = await conc.analisarExtrato();
+    expect(linha.lancamentoId).toBe(l.id);
+    expect(linha.confianca).toBeGreaterThanOrEqual(80);
+    await prisma.$transaction((tx) => ext.conciliarTx(tx, t.id, [l.id]));
+    const depois = await prisma.lancamento.findUniqueOrThrow({ where: { id: l.id } });
+    expect(depois.transacaoId).toBe(t.id);
+    expect(depois.contaBancariaId).toBe(contaInter);
+    expect(Number(depois.valorPago)).toBe(179);
+    expect((await prisma.transacaoBancaria.findUniqueOrThrow({ where: { id: t.id } })).situacao).toBe("CONCILIADA");
+    // já ligada a uma linha: outra linha não pode usar de novo
+    const t2 = await prisma.transacaoBancaria.create({ data: { contaBancariaId: contaInter, data: dia, valor: 179, descricao: "Pix recebido - Outro", chave: "t9278b" } });
+    await expect(prisma.$transaction((tx) => ext.conciliarTx(tx, t2.id, [l.id]))).rejects.toThrow("já está baixada");
+  });
+
   it("conciliação: Pix casa pelo horário da venda (não só da conta), e a análise guardada é refeita quando algo muda", async () => {
     const conc = await import("@/lib/financeiro/conciliacao");
     await prisma.$executeRawUnsafe(`TRUNCATE "Venda" CASCADE`);

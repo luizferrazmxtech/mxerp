@@ -288,7 +288,7 @@ export default function TabelaConciliacao({ linhas, categorias, centros, altas, 
                           ) : (
                             <div className="space-y-2 rounded border border-[#dee2e6] bg-white p-2">
                               <div className="text-[13px] font-semibold">Contas pagas por esta linha ({brl(Math.abs(l.valor))})</div>
-                              <BuscaContas tipo={l.tipo} alvo={Math.abs(l.valor)} multiplo escolhidas={e.varias ?? []}
+                              <BuscaContas tipo={l.tipo} alvo={Math.abs(l.valor)} data={l.data} multiplo escolhidas={e.varias ?? []}
                                 iniciais={l.candidatos.map((c) => ({ lancamentoId: c.lancamentoId, descricao: c.descricao, pessoa: c.pessoa, valor: c.valor, vencimento: c.vencimento, centroCustoId: c.centroCustoId }))}
                                 onChange={(cs) => mudar(l.transacaoId, cs.length ? { acao: "BAIXAR", varias: cs, lancamentoId: null, aceitarDiferenca: false } : { varias: [], acao: inicial[l.transacaoId].acao, lancamentoId: inicial[l.transacaoId].lancamentoId })} />
                               {!!e.varias?.length && <Somatoria rotuloSoma={`Soma das ${e.varias.length} contas`} soma={somaVarias(e)} rotuloAlvo="Valor do extrato" alvo={Math.abs(l.valor)} falta="o banco mostra mais (vira juros)" sobra="o banco mostra menos (vira desconto)" />}
