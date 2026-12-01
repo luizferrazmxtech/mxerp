@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { divisaoOs, empresaDosServicos } from "@/lib/os/faturamento";
 import { ATIVOS } from "@/lib/financeiro/boletos";
 import { empresaDoDocumento } from "@/lib/empresa/atual";
+import { descontoItem, somaDescontos } from "@/lib/ui/desconto";
 import { brl, dataSP, docFmt, horaSP, qtd } from "@/lib/ui/format";
 import { duracao, resumoTrabalho } from "@/lib/os/trabalho";
 import { fotosDoHistorico } from "@/lib/os/historicoFotos";
@@ -73,8 +74,8 @@ export default async function DocumentoOs({ id, token, cobranca, modo: modoPedid
     i.instalado ? `${servico ? "Feito" : "Instalado"}${i.instaladoEm ? ` ${quando(i.instaladoEm)}` : ""}${i.instaladoPorId && nomeUsu.get(i.instaladoPorId) ? ` · ${nomeUsu.get(i.instaladoPorId)}` : ""}` : "Pendente";
   const c = os.cliente;
   // desconto por item (o subtotal já vem com ele): a coluna Desc. só aparece quando algum item tem desconto
-  const descProd = os.produtos.reduce((t, p) => t + Number(p.desconto), 0);
-  const descServ = os.servicos.reduce((t, s) => t + Number(s.desconto), 0);
+  const descProd = somaDescontos(os.produtos);
+  const descServ = somaDescontos(os.servicos);
   const colDescProd = descProd > 0, colDescServ = descServ > 0;
   // serviços faturados por outra empresa (ex.: VFX): cada parcela diz quem cobra (peças e serviços em boletos separados)
   const fora = empresaDosServicos(os);
@@ -161,7 +162,7 @@ export default async function DocumentoOs({ id, token, cobranca, modo: modoPedid
             <tbody>{os.produtos.map((p) => (
               <tr key={p.id} className="border-b border-slate-200 align-top">
                 <td className="py-1">{p.descricao || `${p.produto.codigo} · ${p.produto.nome}`}{p.detalhes && <div className="text-[10px] text-slate-500">{p.detalhes}</div>}{p.localOrigem && <div className="text-[10px] text-slate-500">Sai de: {p.localOrigem.codigo}</div>}</td>
-                <td className="text-right">{qtd(p.quantidade)}</td><td className="text-right">{brl(p.valorUnit)}</td>{colDescProd && <td className="text-right">{Number(p.desconto) > 0 ? `− ${brl(p.desconto)}` : ""}</td>}<td className="text-right">{brl(p.subtotal)}</td>
+                <td className="text-right">{qtd(p.quantidade)}</td><td className="text-right">{brl(p.valorUnit)}</td>{colDescProd && <td className="text-right">{descontoItem(p) > 0 ? `− ${brl(descontoItem(p))}` : ""}</td>}<td className="text-right">{brl(p.subtotal)}</td>
                 <td className={`pl-2 text-[11px] ${p.instalado ? "text-emerald-700" : "text-slate-500"}`}>{statusItem(p)}{fotosItem(p.id).length > 0 && <div className="text-slate-500">{fotosItem(p.id).length} foto(s)</div>}</td>
               </tr>))}</tbody>
           </table>
@@ -175,7 +176,7 @@ export default async function DocumentoOs({ id, token, cobranca, modo: modoPedid
             <tbody>{os.servicos.map((s) => (
               <tr key={s.id} className="border-b border-slate-200 align-top">
                 <td className="py-1">{s.servico.nome}{s.detalhes && <div className="text-[10px] text-slate-500">{s.detalhes}</div>}</td>
-                <td className="text-right">{qtd(s.quantidade)}</td><td className="text-right">{brl(s.valorUnit)}</td>{colDescServ && <td className="text-right">{Number(s.desconto) > 0 ? `− ${brl(s.desconto)}` : ""}</td>}<td className="text-right">{brl(s.subtotal)}</td>
+                <td className="text-right">{qtd(s.quantidade)}</td><td className="text-right">{brl(s.valorUnit)}</td>{colDescServ && <td className="text-right">{descontoItem(s) > 0 ? `− ${brl(descontoItem(s))}` : ""}</td>}<td className="text-right">{brl(s.subtotal)}</td>
                 <td className={`pl-2 text-[11px] ${s.instalado ? "text-emerald-700" : "text-slate-500"}`}>{statusItem(s, true)}</td>
               </tr>))}</tbody>
           </table>
@@ -185,13 +186,13 @@ export default async function DocumentoOs({ id, token, cobranca, modo: modoPedid
       {!completa && os.produtos.length > 0 && (
         <table className="mt-3 w-full border-collapse">
           <thead><tr className="border-b border-slate-400 text-left"><th className="py-1">Produtos / peças</th><th className="w-16 text-right">Qtd</th><th className="w-24 text-right">Valor</th>{colDescProd && <th className="w-20 text-right">Desc.</th>}<th className="w-24 text-right">Subtotal</th></tr></thead>
-          <tbody>{os.produtos.map((p) => <tr key={p.id} className="border-b border-slate-200"><td className="py-1">{p.descricao || `${p.produto.codigo} · ${p.produto.nome}`}{p.detalhes && <div className="text-[10px] text-slate-500">{p.detalhes}</div>}</td><td className="text-right">{qtd(p.quantidade)}</td><td className="text-right">{brl(p.valorUnit)}</td>{colDescProd && <td className="text-right">{Number(p.desconto) > 0 ? `− ${brl(p.desconto)}` : ""}</td>}<td className="text-right">{brl(p.subtotal)}</td></tr>)}</tbody>
+          <tbody>{os.produtos.map((p) => <tr key={p.id} className="border-b border-slate-200"><td className="py-1">{p.descricao || `${p.produto.codigo} · ${p.produto.nome}`}{p.detalhes && <div className="text-[10px] text-slate-500">{p.detalhes}</div>}</td><td className="text-right">{qtd(p.quantidade)}</td><td className="text-right">{brl(p.valorUnit)}</td>{colDescProd && <td className="text-right">{descontoItem(p) > 0 ? `− ${brl(descontoItem(p))}` : ""}</td>}<td className="text-right">{brl(p.subtotal)}</td></tr>)}</tbody>
         </table>
       )}
       {!completa && os.servicos.length > 0 && (
         <table className="mt-3 w-full border-collapse">
           <thead><tr className="border-b border-slate-400 text-left"><th className="py-1">Serviços</th><th className="w-16 text-right">Qtd</th><th className="w-24 text-right">Valor</th>{colDescServ && <th className="w-20 text-right">Desc.</th>}<th className="w-24 text-right">Subtotal</th></tr></thead>
-          <tbody>{os.servicos.map((s) => <tr key={s.id} className="border-b border-slate-200"><td className="py-1">{s.servico.nome}</td><td className="text-right">{qtd(s.quantidade)}</td><td className="text-right">{brl(s.valorUnit)}</td>{colDescServ && <td className="text-right">{Number(s.desconto) > 0 ? `− ${brl(s.desconto)}` : ""}</td>}<td className="text-right">{brl(s.subtotal)}</td></tr>)}</tbody>
+          <tbody>{os.servicos.map((s) => <tr key={s.id} className="border-b border-slate-200"><td className="py-1">{s.servico.nome}</td><td className="text-right">{qtd(s.quantidade)}</td><td className="text-right">{brl(s.valorUnit)}</td>{colDescServ && <td className="text-right">{descontoItem(s) > 0 ? `− ${brl(descontoItem(s))}` : ""}</td>}<td className="text-right">{brl(s.subtotal)}</td></tr>)}</tbody>
         </table>
       )}
 
