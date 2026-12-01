@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { empresaDoDocumento } from "@/lib/empresa/atual";
 import { configVenda } from "@/lib/vendas/config";
 import { configOrcamento } from "@/lib/orcamentos/config";
+import { descontoItem, somaDescontos } from "@/lib/ui/desconto";
 
 const brl = (v: unknown) => Number(v ?? 0).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const qt = (v: unknown) => Number(v ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 4 });
@@ -36,6 +37,9 @@ export default async function DocumentoVenda({ id, token, cobranca }: { id?: str
     ? lanc.map((l) => ({ id: l.id, n: l.parcela, venc: l.vencimento, valor: l.valor, forma: l.formaPagamento?.nome, pago: !!l.pagoEm }))
     : v.parcelas.map((p) => ({ id: p.id, n: p.numero, venc: p.vencimento, valor: p.valor, forma: p.formaPagamento?.nome ?? v.formaPagamento?.nome, pago: false }));
 
+  // desconto por item (o subtotal já vem com ele): a coluna Desc. só aparece quando algum item tem desconto
+  const descProd = somaDescontos(v.itens);
+  const descServ = somaDescontos(v.servicos);
   return (
     <article className="documento mx-auto max-w-[21cm] bg-white p-[1.2cm] text-[#222]" style={{ fontSize: `${cfgImp.fonteA4 + 1}px` }}>
       <header className="flex items-start gap-4 border-b-2 border-[#018E83] pb-3">
@@ -61,7 +65,7 @@ export default async function DocumentoVenda({ id, token, cobranca }: { id?: str
           <thead><tr className="bg-[#018E83] text-left text-white">
             {doc.numeroItem && <th className="px-2 py-1">#</th>}{doc.codigoProduto && <th className="px-2 py-1">Código</th>}<th className="px-2 py-1">Produto</th>
             {doc.ncm && <th className="px-2 py-1">NCM</th>}{doc.unidade && <th className="px-2 py-1">Un.</th>}<th className="px-2 py-1 text-right">Qtd.</th>
-            {doc.valorUnitario && <th className="px-2 py-1 text-right">Valor unit.</th>}{doc.subtotal && <th className="px-2 py-1 text-right">Subtotal</th>}
+            {doc.valorUnitario && <th className="px-2 py-1 text-right">Valor unit.</th>}{descProd > 0 && <th className="px-2 py-1 text-right">Desc.</th>}{doc.subtotal && <th className="px-2 py-1 text-right">Subtotal</th>}
           </tr></thead>
           <tbody>{v.itens.map((l, i) => (
             <tr key={l.id} className="border-b border-slate-200 align-top">
@@ -69,17 +73,17 @@ export default async function DocumentoVenda({ id, token, cobranca }: { id?: str
               <td className="px-2 py-1">{l.descricao || l.produto.nome}{l.detalhes && <div className="text-[0.85em] text-slate-600">{l.detalhes}</div>}{doc.descricaoProduto && !l.descricao && l.produto.descricao && <div className="text-[0.85em] text-slate-600">{l.produto.descricao}</div>}</td>
               {doc.ncm && <td className="px-2 py-1">{l.produto.ncm}</td>}{doc.unidade && <td className="px-2 py-1">{l.produto.unidade}</td>}
               <td className="px-2 py-1 text-right">{qt(l.quantidade)}</td>
-              {doc.valorUnitario && <td className="px-2 py-1 text-right">{brl(l.valorUnit)}</td>}{doc.subtotal && <td className="px-2 py-1 text-right">{brl(l.subtotal)}</td>}
+              {doc.valorUnitario && <td className="px-2 py-1 text-right">{brl(l.valorUnit)}</td>}{descProd > 0 && <td className="px-2 py-1 text-right">{descontoItem(l) > 0 ? `− ${brl(descontoItem(l))}` : ""}</td>}{doc.subtotal && <td className="px-2 py-1 text-right">{brl(l.subtotal)}</td>}
             </tr>))}</tbody>
         </table>
       )}
       {v.servicos.length > 0 && (
         <table className="mt-4 w-full border-collapse text-[0.92em]">
-          <thead><tr className="bg-[#018E83] text-left text-white"><th className="px-2 py-1">Serviço</th><th className="px-2 py-1 text-right">Qtd.</th><th className="px-2 py-1 text-right">Valor unit.</th><th className="px-2 py-1 text-right">Subtotal</th></tr></thead>
+          <thead><tr className="bg-[#018E83] text-left text-white"><th className="px-2 py-1">Serviço</th><th className="px-2 py-1 text-right">Qtd.</th><th className="px-2 py-1 text-right">Valor unit.</th>{descServ > 0 && <th className="px-2 py-1 text-right">Desc.</th>}<th className="px-2 py-1 text-right">Subtotal</th></tr></thead>
           <tbody>{v.servicos.map((l) => (
             <tr key={l.id} className="border-b border-slate-200 align-top">
               <td className="px-2 py-1">{l.servico.nome}{l.detalhes && <div className="text-[0.85em] text-slate-600">{l.detalhes}</div>}{doc.descricaoServico && l.servico.descricao && <div className="text-[0.85em] text-slate-600">{l.servico.descricao}</div>}</td>
-              <td className="px-2 py-1 text-right">{qt(l.quantidade)}</td><td className="px-2 py-1 text-right">{brl(l.valorUnit)}</td><td className="px-2 py-1 text-right">{brl(l.subtotal)}</td>
+              <td className="px-2 py-1 text-right">{qt(l.quantidade)}</td><td className="px-2 py-1 text-right">{brl(l.valorUnit)}</td>{descServ > 0 && <td className="px-2 py-1 text-right">{descontoItem(l) > 0 ? `− ${brl(descontoItem(l))}` : ""}</td>}<td className="px-2 py-1 text-right">{brl(l.subtotal)}</td>
             </tr>))}</tbody>
         </table>
       )}
@@ -87,10 +91,13 @@ export default async function DocumentoVenda({ id, token, cobranca }: { id?: str
       <div className="mt-4 flex justify-end">
         <table className="text-[0.95em]">
           <tbody>
-            {Number(v.totalProdutos) > 0 && <tr><td className="pr-6">Produtos</td><td className="text-right">{brl(v.totalProdutos)}</td></tr>}
-            {Number(v.totalServicos) > 0 && <tr><td className="pr-6">Serviços</td><td className="text-right">{brl(v.totalServicos)}</td></tr>}
+            {/* com desconto nos itens: produtos e serviços pelo valor cheio e os descontos separados (itens e geral) */}
+            {Number(v.totalProdutos) + descProd > 0 && <tr><td className="pr-6">Produtos</td><td className="text-right">{brl(Number(v.totalProdutos) + descProd)}</td></tr>}
+            {Number(v.totalServicos) + descServ > 0 && <tr><td className="pr-6">Serviços</td><td className="text-right">{brl(Number(v.totalServicos) + descServ)}</td></tr>}
             {Number(v.frete) > 0 && <tr><td className="pr-6">Frete{v.transportadora ? ` (${v.transportadora.nome})` : ""}</td><td className="text-right">{brl(v.frete)}</td></tr>}
-            {Number(v.desconto) > 0 && <tr><td className="pr-6">Desconto</td><td className="text-right">− {brl(v.desconto)}</td></tr>}
+            {descProd > 0 && <tr><td className="pr-6">Desconto nos produtos</td><td className="text-right">− {brl(descProd)}</td></tr>}
+            {descServ > 0 && <tr><td className="pr-6">Desconto nos serviços</td><td className="text-right">− {brl(descServ)}</td></tr>}
+            {Number(v.desconto) > 0 && <tr><td className="pr-6">{descProd + descServ > 0 ? "Desconto geral" : "Desconto"}</td><td className="text-right">− {brl(v.desconto)}</td></tr>}
             <tr className="text-[1.2em] font-semibold"><td className="pr-6 pt-1">Total</td><td className="pt-1 text-right">{brl(v.total)}</td></tr>
           </tbody>
         </table>
