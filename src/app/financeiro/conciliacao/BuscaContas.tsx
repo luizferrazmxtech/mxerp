@@ -10,8 +10,10 @@ const dataBr = (s: string) => `${s.slice(8, 10)}/${s.slice(5, 7)}/${s.slice(0, 4
  * Procura contas em aberto (por nome, descrição, CPF/CNPJ ou valor) para escolher à mão: várias (uma linha do extrato
  * que paga várias contas) ou uma só (várias linhas que pagam uma conta).
  */
-export default function BuscaContas({ tipo, alvo, multiplo, escolhidas, onChange, iniciais = [] }: {
+export default function BuscaContas({ tipo, alvo, data, multiplo, escolhidas, onChange, iniciais = [] }: {
   tipo: "PAGAR" | "RECEBER"; alvo: number; multiplo: boolean;
+  /** data da linha do extrato (AAAA-MM-DD): no empate, as contas de data mais perto vêm primeiro */
+  data?: string;
   escolhidas: ContaAberta[]; onChange: (c: ContaAberta[]) => void; iniciais?: ContaAberta[];
 }) {
   const [busca, setBusca] = useState("");
@@ -19,9 +21,9 @@ export default function BuscaContas({ tipo, alvo, multiplo, escolhidas, onChange
   const [pendente, start] = useTransition();
 
   useEffect(() => {
-    const h = setTimeout(() => start(async () => setLista(await buscarContasAbertas(tipo, busca, alvo))), busca ? 350 : 0);
+    const h = setTimeout(() => start(async () => setLista(await buscarContasAbertas(tipo, busca, alvo, data))), busca ? 350 : 0);
     return () => clearTimeout(h);
-  }, [busca, tipo, alvo]);
+  }, [busca, tipo, alvo, data]);
 
   const marcada = (id: string) => escolhidas.some((c) => c.lancamentoId === id);
   const alternar = (c: ContaAberta) => {

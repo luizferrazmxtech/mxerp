@@ -441,6 +441,11 @@ export type AbertoAnalise = {
   momentos?: Date[];
   /** forma de pagamento da conta: true = Pix, false = outra forma, null = sem forma */
   formaPix?: boolean | null;
+  /**
+   * Conta já recebida no PDV/venda (Pix à vista sai como "Recebida") e ainda sem linha do extrato: só entra pelo
+   * horário da venda, e a conciliação só amarra a linha, sem baixar de novo.
+   */
+  jaRecebido?: boolean;
 };
 
 /** Diferença máxima entre o horário do Pix no extrato e o da venda para casar pelo horário. */
@@ -494,6 +499,7 @@ export function pontuar(t: TransacaoAnalise, l: AbertoAnalise, h: Historico, f: 
   const horario = !!mv && mv.minutos <= MINUTOS_PIX_VENDA && l.formaPix !== false;
   if (horario) ident = `venda às ${horaSP(mv.quando)} (Pix às ${horaSP(t.dataHora)})`;
   // perto, mas fora da regra: mostra o porquê, para dar para conferir
+  else if (l.jaRecebido) return null;
   else if (mv && mv.minutos <= 24 * 60) motivos.push(`venda às ${horaSP(mv.quando)}${l.formaPix === false ? " em outra forma de pagamento" : `, ${Math.round(mv.minutos)} min do Pix`}`);
   const nome = !!ident;
   if (ident === "nosso número do boleto" || ident === "CPF/CNPJ confere") p += 45;
@@ -505,6 +511,7 @@ export function pontuar(t: TransacaoAnalise, l: AbertoAnalise, h: Historico, f: 
   else if (ad <= 30) { p += 5; motivos.push(`${ad} dias do vencimento`); }
   else motivos.push(`${ad} dias do vencimento`);
   if (ident) motivos.unshift(ident);
+  if (l.jaRecebido) motivos.push("já recebida na venda: só liga ao extrato");
 
   // sem identificar quem pagou/recebeu, a conta só aparece na lista para escolha manual, nunca como sugestão
   if (!ident) { p = Math.min(p, 30); motivos.push(tipo === "RECEBER" ? "pagador não confere com o cliente" : "favorecido não confere com o fornecedor"); }
@@ -575,7 +582,9 @@ export function analisar(
     }
     // duas vendas do mesmo valor perto do mesmo Pix: não dá para saber qual foi, fica para escolha manual
     if (peloHorario.length > 1) for (const c of peloHorario) { c.confianca = Math.min(c.confianca, 55); c.motivos.push("outra venda do mesmo valor no mesmo horário"); }
-    lista.sort((a, b) => b.confianca - a.confianca || a.vencimento.localeCompare(b.vencimento));
+    // empate: a de vencimento mais perto da data da linha (não a mais antiga)
+    const perto = (c: Candidato) => Math.abs(new Date(`${c.vencimento}T00:00:00Z`).getTime() - t.data.getTime());
+    lista.sort((a, b) => b.confianca - a.confianca || perto(a) - perto(b));
     cands.set(t.id, lista.slice(0, 12));
     for (const c of lista) if (c.confianca >= 60) pares.push({ t: t.id, l: c.lancamentoId, c: c.confianca });
   }
@@ -722,7 +731,7 @@ export function analisar(
     let prazo = diasPendente ? `pendente há ${diasPendente} dia${diasPendente > 1 ? "s" : ""}` : "de hoje";
     const avisos: string[] = [];
     // prazo da conta só pesa quando a sugestão é confiável (senão a conta pode nem ser desta linha)
-    if (conta && acao === "BAIXAR" && confianca >= 60) {
+    if (conta && !conta.jaRecebido && acao === "BAIXAR" && confianca >= 60) {
       const atraso = Math.round((hoje.getTime() - conta.vencimento.getTime()) / DIA);
       if (atraso > 0) {
         pontos += tipo === "RECEBER" ? 50 : 40;
@@ -873,7 +882,17 @@ async function refazerAnalise(filtro: { contaBancariaId?: string }) {
     prisma.lancamento.findMany({
       where: { pagoEm: null, transferenciaId: null, vencimento: { gte: min, lte: max } },
       include: { pessoa: { select: { nome: true, fantasia: true, documento: true } }, boletos: { select: { nossoNumero: true, txid: true } }, formaPagamento: { select: { tPag: true, nome: true } } },
-    }),
+    }).then(async (abertos) => [
+      ...abertos.map((l) => ({ ...l, jaRecebido: false })),
+      // venda do PDV no Pix já sai "Recebida": entra para casar pelo horário com o Pix do extrato (venda 9278, 01/12)
+      ...(await prisma.lancamento.findMany({
+        where: {
+          tipo: "RECEBER", pagoEm: { gte: min, lte: max }, transacaoId: null, transferenciaId: null, idLegado: null,
+          origemTipo: { in: ["VENDA", "OS"] }, origemId: { not: null }, formaPagamentoId: { not: null },
+        },
+        include: { pessoa: { select: { nome: true, fantasia: true, documento: true } }, boletos: { select: { nossoNumero: true, txid: true } }, formaPagamento: { select: { tPag: true, nome: true } } },
+      })).filter((l) => l.formaPagamento && ehPix(l.formaPagamento)).map((l) => ({ ...l, jaRecebido: true })),
+    ]),
     prisma.transacaoBancaria.findMany({
       where: { situacao: "CONCILIADA" }, orderBy: { data: "desc" }, take: 3000,
       select: { id: true, descricao: true, documento: true, contraparteDocumento: true, lancamentos: { select: { pessoaId: true, categoriaId: true, centroCustoId: true, idLegado: true } } },
@@ -925,6 +944,7 @@ async function refazerAnalise(filtro: { contaBancariaId?: string }) {
       boletos: l.boletos.flatMap((b) => [b.nossoNumero, b.txid]).filter((x): x is string => !!x),
       momentos: l.idLegado || !l.origemId ? [] : [l.createdAt, ...(momentosDoc.get(`${l.origemTipo}|${l.origemId}`) ?? [])],
       formaPix: l.formaPagamento ? ehPix(l.formaPagamento) : null,
+      jaRecebido: l.jaRecebido,
     })),
     h, categorias, diaSP(), ramos, pessoal, regras, [...porPessoa.values()],
   );

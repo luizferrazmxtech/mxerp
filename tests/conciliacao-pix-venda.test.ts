@@ -59,4 +59,23 @@ describe("Pix recebido × venda do balcão no mesmo horário", () => {
     expect(conc.ehPix({ tPag: "99", nome: "PIX Inter" })).toBe(true);
     expect(conc.ehPix({ tPag: "01", nome: "Dinheiro" })).toBe(false);
   });
+
+  it("venda do PDV já recebida no Pix casa pelo horário, sem urgência de conta vencida (venda 9278, 01/12)", () => {
+    const recebida = { ...venda("9278", "17:52", 179), jaRecebido: true };
+    const [l] = conc.analisar([pix("t1", "17:55", 179)], [recebida], vazio, [], hoje);
+    expect(l.lancamentoId).toBe("9278");
+    expect(l.confianca).toBeGreaterThanOrEqual(80);
+    expect(l.motivos.join(" ")).toContain("já recebida");
+    expect(l.prazo).not.toContain("vencida");
+    // já recebida sem bater o horário nem aparece (só confunde com as contas em aberto)
+    const [m] = conc.analisar([pix("t1", "17:55", 179)], [{ ...venda("x", "15:00", 179), jaRecebido: true }], vazio, [], hoje);
+    expect(m.candidatos).toHaveLength(0);
+  });
+
+  it("no empate, vem primeiro a conta de data mais perto da linha (não a mais antiga)", () => {
+    const antiga = { ...venda("antiga", null, 179), vencimento: new Date("2026-09-30T00:00:00Z") };
+    const perto = { ...venda("perto", null, 179), vencimento: new Date("2026-11-22T00:00:00Z") };
+    const [l] = conc.analisar([pix("t1", "17:55", 179)], [antiga, perto], vazio, [], hoje);
+    expect(l.candidatos.map((c) => c.lancamentoId)).toEqual(["perto", "antiga"]);
+  });
 });

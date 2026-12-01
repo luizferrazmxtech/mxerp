@@ -192,15 +192,23 @@ export async function conciliarTx(tx: Tx, transacaoId: string, lancamentoIds: st
   const ids = [...new Set(lancamentoIds)];
   const ls = await tx.lancamento.findMany({ where: { id: { in: ids } } });
   if (ls.length !== ids.length) throw new Error("Conta não encontrada");
-  if (ls.some((l) => l.pagoEm)) throw new Error("Uma das contas já está baixada");
   const tipo = Number(t.valor) < 0 ? "PAGAR" : "RECEBER";
+  // conta a receber já recebida na venda (Pix do PDV sai "Recebida") e sem linha do extrato: só amarra, sem baixar de novo
+  const jaRecebida = (l: (typeof ls)[number]) => !!l.pagoEm && !l.transacaoId && l.tipo === "RECEBER" && tipo === "RECEBER";
+  if (ls.some((l) => l.pagoEm && !jaRecebida(l))) throw new Error("Uma das contas já está baixada");
   if (ls.some((l) => l.tipo !== tipo)) throw new Error(tipo === "PAGAR" ? "Saída do extrato só baixa contas a pagar" : "Entrada do extrato só baixa contas a receber");
-  const soma = ls.reduce((s, l) => s + Number(l.valor), 0);
+  const soma = ls.reduce((s, l) => s + Number(jaRecebida(l) ? (l.valorPago ?? l.valor) : l.valor), 0);
   const dif = Math.round((Math.abs(Number(t.valor)) - soma) * 100) / 100;
   if (ls.length > 1 && Math.abs(dif) >= 0.01 && !opts.aceitarDiferenca) {
     throw new Error(`A soma das ${ls.length} contas (${brl(soma)}) não bate com o valor do extrato (${brl(Math.abs(Number(t.valor)))}): diferença de ${brl(Math.abs(dif))}`);
   }
-  for (const [i, l] of ls.entries()) {
+  const abertas = ls.filter((l) => !jaRecebida(l));
+  if (Math.abs(dif) >= 0.01 && !abertas.length) throw new Error(`A conta já recebida (${brl(soma)}) não bate com o valor do extrato (${brl(Math.abs(Number(t.valor)))})`);
+  for (const l of ls.filter(jaRecebida)) {
+    // o dinheiro está nesta conta bancária, no dia da linha (o PDV pode ter posto no Caixa)
+    await tx.lancamento.update({ where: { id: l.id }, data: { transacaoId, pagoEm: t.data, contaBancariaId: t.contaBancariaId, ...(opts.centroCustoId ? { centroCustoId: opts.centroCustoId } : {}) } });
+  }
+  for (const [i, l] of abertas.entries()) {
     const ajuste = i === 0 ? dif : 0; // diferença vai toda no primeiro
     await baixarLancamento(tx, l.id, { data: t.data, contaBancariaId: t.contaBancariaId, juros: Math.max(0, ajuste), desconto: Math.max(0, -ajuste) });
     await tx.lancamento.update({ where: { id: l.id }, data: { transacaoId, ...(opts.centroCustoId ? { centroCustoId: opts.centroCustoId } : {}) } });
