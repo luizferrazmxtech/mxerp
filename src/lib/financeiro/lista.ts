@@ -93,6 +93,7 @@ export function ordemContas(o?: string): Prisma.LancamentoOrderByWithRelationInp
     case "entidade": return [{ pessoa: { nome: dir } }, { vencimento: "asc" }, { id: "asc" }];
     case "valor": return [{ valor: dir }, { vencimento: "asc" }, { id: "asc" }];
     case "vencimento": return [{ vencimento: dir }, { pagoEm: dir }, { descricao: "asc" }, { id: "asc" }];
-    default: return [{ vencimento: "desc" }, { pagoEm: "desc" }, { descricao: "asc" }, { id: "asc" }];
+    // padrão: do dia 1º do mês para o fim (crescente), como o Luiz lê o mês
+    default: return [{ vencimento: "asc" }, { pagoEm: "asc" }, { descricao: "asc" }, { id: "asc" }];
   }
 }
