@@ -21,7 +21,7 @@ import Icone from "@/components/Icone";
 import BuscaPessoa from "@/components/orcamentos/BuscaPessoa";
 import FormSituacao from "@/components/orcamentos/FormSituacao";
 import TrocarVisualizacao from "@/components/os/TrocarVisualizacao";
-import Resumo from "@/components/ui/Resumo";
+import Resumo, { type Cartao } from "@/components/ui/Resumo";
 import { brl } from "@/lib/ui/format";
 import { rotuloNota } from "@/lib/fiscal/numeroNota";
 import { podeAcessar } from "@/lib/auth/permissoes";
@@ -44,6 +44,8 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
   const sp = await searchParams;
   const base = "/os";
   const u = await usuarioAtual();
+  // cartões de resumo com totais são gerenciais (permissão "listas.resumo"; padrão: administrador e gerente)
+  const verResumo = !!u && (await pode(u.papel, "listas.resumo"));
   const pref = u ? await prisma.configuracao.findUnique({ where: { chave: `os-visualizacao:${u.id}` } }) : null;
   const kanban = (sp.v ?? pref?.valor) === "kanban";
   let where = whereOrdens(sp);
@@ -276,13 +278,13 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
         </form>
       )}
 
-      <Resumo cartoes={[
+      <Resumo cartoes={([
         { rotulo: "Total do período", valor: brl(tudo.v), legenda: `${qtdOs(tudo.n)} no período`, icone: "os", cor: "tinta", pct: tudo.v > 0 ? 100 : 0, href: urlCom(base, sp, { s: undefined, falta: undefined, p: undefined }) },
         { rotulo: "Em aberto", valor: brl(abertas.v), legenda: `${qtdOs(abertas.n)} em andamento`, icone: "hoje", cor: "azul", pct: pctOs(abertas.v), href: urlCom(base, sp, { s: sp.s === "abertas" ? undefined : "abertas", p: undefined }), ativo: sp.s === "abertas" },
         { rotulo: "Concretizadas", valor: brl(feitas.v), legenda: `${qtdOs(feitas.n)} concluídas ou faturadas`, icone: "confirmado", cor: "verde", pct: pctOs(feitas.v) },
         { rotulo: "Canceladas", valor: brl(canceladas.v), legenda: `${qtdOs(canceladas.n)} canceladas ou devolvidas`, icone: "fechar", cor: "vermelho", pct: pctOs(canceladas.v) },
         { rotulo: "Peça em falta", valor: String(faltaTotal.length), legenda: "OS esperando peça (todas as datas)", icone: "alerta", cor: "amarelo", href: urlCom(base, {}, { periodo: "todos", falta: sp.falta ? undefined : "1" }), ativo: !!sp.falta },
-      ]} />
+      ] as Cartao[]).filter((c) => verResumo || c.rotulo === "Peça em falta")} />
 
       {emSituacao && <FormSituacao id={emSituacao.id} numero={emSituacao.numero} atual={emSituacao.situacaoId ?? ""} situacoes={opcoesSit} voltar={sem} acao={alterarSituacaoOsAcao} rotulo="da OS" />}
 

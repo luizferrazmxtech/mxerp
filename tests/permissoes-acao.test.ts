@@ -46,6 +46,17 @@ describe("permissões por ação", () => {
     expect(await perm.pode("CAIXA", "pdv.desconto")).toBe(true);
   });
 
+  it("cartões gerenciais das listas e do Início: só administrador e gerente até serem liberados", async () => {
+    expect(await perm.pode("ADMIN", "listas.resumo")).toBe(true);
+    expect(await perm.pode("GERENTE", "listas.resumo")).toBe(true);
+    for (const p of ["OPERADOR", "TECNICO", "CAIXA"] as const) expect(await perm.pode(p, "listas.resumo")).toBe(false);
+    const marcadas = new Set<string>(["TECNICO:listas.resumo"]);
+    for (const m of await perm.matrizPermissoes()) for (const p of perm.PAPEIS_CONFIGURAVEIS) if (m.papeis[p].padrao) marcadas.add(`${p}:${m.acao}`);
+    await perm.salvarPermissoes(marcadas);
+    expect(await perm.pode("TECNICO", "listas.resumo")).toBe(true);
+    expect(await perm.pode("OPERADOR", "listas.resumo")).toBe(false);
+  });
+
   it("relatórios e números do Início são só do administrador até serem liberados", async () => {
     for (const p of perm.PAPEIS_CONFIGURAVEIS) {
       expect(await perm.pode(p, "relatorios.ver")).toBe(false);
