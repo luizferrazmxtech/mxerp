@@ -249,8 +249,16 @@ export const MODULOS: { prefixo: string; rotulo: string; cor: string; icone: str
   { prefixo: "/whatsapp", rotulo: "Configurações", cor: "#5b6573", icone: "configuracoes" },
 ];
 
-export function menuDoPapel(papel: PapelUsuario, acoes?: ReadonlySet<string>): ItemMenu[] {
-  return MENU.map((g) => ({
+/** Telas da venda balcão: somem do menu na empresa que não faz venda balcão (Caixas fica se sobrou um caixa aberto). */
+const SO_BALCAO = new Set(["/vendas/balcao", "/vendas/caixas"]);
+
+export function menuDoPapel(papel: PapelUsuario, acoes?: ReadonlySet<string>, opcoes?: { balcao?: boolean; caixaAberto?: boolean }): ItemMenu[] {
+  const semBalcao = opcoes?.balcao === false;
+  const menu = !semBalcao ? MENU : MENU.map((g) => ({
+    ...g,
+    filhos: g.filhos?.filter((f) => !SO_BALCAO.has(f.href) || (f.href === "/vendas/caixas" && opcoes?.caixaAberto)),
+  }));
+  return menu.map((g) => ({
     ...g,
     filhos: g.filhos
       ?.map((f) => (f.filhos ? { ...f, filhos: f.filhos.filter((x) => podeAcessar(papel, x.href.split("?")[0], acoes)) } : f))

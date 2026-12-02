@@ -26,6 +26,7 @@ import Resumo from "@/components/ui/Resumo";
 import { brl } from "@/lib/ui/format";
 import { rotuloNota } from "@/lib/fiscal/numeroNota";
 import { caixaAberto } from "@/lib/pdv/caixa";
+import { balcaoLiberado, MSG_SEM_BALCAO } from "@/lib/empresa/atual";
 import AvisoCaixa from "@/components/vendas/AvisoCaixa";
 
 export type TipoLista = "PEDIDO" | "SERVICO" | "BALCAO";
@@ -50,6 +51,8 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
   const verFinanceiro = !!u && podeAcessar(u.papel, "/financeiro");
   const podeCancelar = !!u && (await pode(u.papel, balcao ? "pdv.cancelar" : "venda.situacao"));
   const meuCaixa = balcao && u ? await caixaAberto(u.id) : null;
+  // empresa só de serviços: a lista do balcão fica só para consulta (sem Vender nem Abrir caixa)
+  const vendeBalcao = !balcao || (await balcaoLiberado());
   const podeJuntar = !balcao && !!u && (await pode(u.papel, "venda.juntar"));
   const podeSangria = balcao && !!u && (await pode(u.papel, "pdv.sangria"));
   const where = await whereVendas(tipo, sp);
@@ -159,16 +162,17 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
   return (
     <Pagina titulo={titulo} icone={balcao ? "balcao" : "vendas"} trilha={[{ rotulo: titulo, href: base }, { rotulo: "Listar" }]}>
       <div className="no-print mb-3 flex flex-wrap items-center gap-2">
-        {balcao ? <Link href="/pdv" className="btn"><Icone nome="carrinho" size={15} /> Vender</Link> : <Link href={`${base}/adicionar`} className="btn"><Icone nome="mais" size={15} /> Adicionar</Link>}
+        {balcao && !vendeBalcao && <span className="rounded border border-amber-300 bg-amber-50 px-2 py-1.5 text-[13px] text-amber-900">{MSG_SEM_BALCAO}</span>}
+        {balcao ? vendeBalcao && <Link href="/pdv" className="btn"><Icone nome="carrinho" size={15} /> Vender</Link> : <Link href={`${base}/adicionar`} className="btn"><Icone nome="mais" size={15} /> Adicionar</Link>}
         {balcao && (
           <Suspenso classe="btn-sec" botao={<><Icone nome="caixa" size={15} /> Caixa{meuCaixa && <span className="ml-1 rounded bg-emerald-100 px-1 text-[10px] font-semibold text-emerald-800">aberto</span>} <Icone nome="abaixo" size={13} /></>}>
             {meuCaixa ? (
               <>
-                {podeSangria && <LinkSuspenso href={`/pdv?acao=sangria&voltar=${encodeURIComponent(base)}`} icone="pagar">Sangria</LinkSuspenso>}
-                {podeSangria && <LinkSuspenso href={`/pdv?acao=reforco&voltar=${encodeURIComponent(base)}`} icone="receber">Reforço de caixa</LinkSuspenso>}
+                {podeSangria && vendeBalcao && <LinkSuspenso href={`/pdv?acao=sangria&voltar=${encodeURIComponent(base)}`} icone="pagar">Sangria</LinkSuspenso>}
+                {podeSangria && vendeBalcao && <LinkSuspenso href={`/pdv?acao=reforco&voltar=${encodeURIComponent(base)}`} icone="receber">Reforço de caixa</LinkSuspenso>}
                 <LinkSuspenso href={`/vendas/caixas/${meuCaixa.id}?acao=fechar`} icone="caixa">Fechar caixa</LinkSuspenso>
               </>
-            ) : <LinkSuspenso href="/pdv" icone="caixa">Abrir caixa</LinkSuspenso>}
+            ) : vendeBalcao && <LinkSuspenso href="/pdv" icone="caixa">Abrir caixa</LinkSuspenso>}
             <LinkSuspenso href="/vendas/caixas" icone="lista">Relatório de caixas</LinkSuspenso>
           </Suspenso>
         )}

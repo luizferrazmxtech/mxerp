@@ -1,3 +1,4 @@
+import { conferirProdutosDaLoja } from "@/lib/empresa/loja";
 import { Prisma, type PapelUsuario } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { chaveDoc, numeroEmUso, proximoDocLivre, subirSequencia } from "@/lib/sequencia";
@@ -68,6 +69,7 @@ export async function salvarOrcamento(d: DadosOrcamento, u: Usuario, id?: string
     parcelas: { create: parcelas },
   };
 
+  await conferirProdutosDaLoja(filhos.produtos.create);
   return prisma.$transaction(async (tx) => {
     const numeroInformado = Math.trunc(n(d.numero));
     if (id) {

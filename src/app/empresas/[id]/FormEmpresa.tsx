@@ -14,7 +14,7 @@ import { consultarCnpjEmpresa, salvarEmpresa, testarSefaz, type Res } from "../a
 type Dados = {
   id: string; razaoSocial: string; nomeFantasia: string | null; cnpj: string; ie: string | null; im: string | null; cnae: string | null;
   regime: string; logradouro: string | null; complemento: string | null; numero: string | null; bairro: string | null; cidade: string | null; codigoMunicipio: string | null;
-  uf: string | null; cep: string | null; telefone: string | null; email: string | null; ativa: boolean;
+  uf: string | null; cep: string | null; telefone: string | null; email: string | null; ativa: boolean; vendaBalcao: boolean; vendeProdutos: boolean;
   ambiente: string; ambienteNfse: string; serieNfe: number; serieNfce: number; serieDps: number; regimeEspecialNfse: number;
   cscId: string | null; temCsc: boolean; infCplNfe: string | null; infCplNfse: string | null;
   configNfse: ConfigNfse;
@@ -160,6 +160,16 @@ export default function FormEmpresa({ e, ultimos, certificadoServidor }: {
           {e && (
             <label className="flex items-center gap-2 text-[13px]"><input type="checkbox" name="ativa" defaultChecked={e.ativa} /> Loja ativa</label>
           )}
+          <label className="flex items-start gap-2 text-[13px] md:col-span-3">
+            <input type="checkbox" name="vendaBalcao" defaultChecked={e ? e.vendaBalcao : true} className="mt-0.5" />
+            <span>Faz venda balcão (PDV e caixas)
+              <span className="block text-[11px] text-slate-500">Desmarque na empresa só de serviços: o menu esconde Balcão e Caixas e ninguém consegue abrir caixa nem vender no PDV com ela selecionada.</span></span>
+          </label>
+          <label className="flex items-start gap-2 text-[13px] md:col-span-3">
+            <input type="checkbox" name="vendeProdutos" defaultChecked={e ? e.vendeProdutos : true} className="mt-0.5" />
+            <span>Vende produtos
+              <span className="block text-[11px] text-slate-500">Desmarque na empresa só de serviços: com ela selecionada, nenhum produto aparece (cadastro, busca, estoque) e nenhum entra em venda, OS, orçamento ou PDV. Item avulso continua possível.</span></span>
+          </label>
         </div>
       </Bloco>
 

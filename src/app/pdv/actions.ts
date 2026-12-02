@@ -11,6 +11,18 @@ import { abrirCaixa, caixaAberto, fecharCaixa, movimentarCaixa } from "@/lib/pdv
 import { prisma } from "@/lib/db";
 import { conferirPixDaVenda, pixPagSeguroAtivo } from "@/lib/pagseguro/pagseguro";
 import { pixInterAtivo, receberVendaPeloPix } from "@/lib/financeiro/pixInter";
+import { lojaAtual, nomeLoja, MSG_SEM_BALCAO } from "@/lib/empresa/atual";
+
+/**
+ * Confere a empresa antes de mexer no caixa: a loja atual precisa fazer venda balcão e, quando a tela mandou a
+ * empresa que mostrava (empresaId), ela tem que ser a mesma (o operador pode ter trocado de empresa em outra aba).
+ */
+async function conferirEmpresa(empresaId?: string | null): Promise<string | null> {
+  const loja = await lojaAtual();
+  if (loja && !loja.vendaBalcao) return MSG_SEM_BALCAO;
+  if (empresaId && loja && empresaId !== loja.id) return `A empresa mudou para ${nomeLoja(loja)} depois que esta tela abriu. Recarregue a página e confira a empresa.`;
+  return null;
+}
 
 const num = (x: FormDataEntryValue | null) => lerNumero(String(x ?? "")) ?? NaN;
 const msg = (e: unknown, padrao: string) => (e instanceof Error && !(e as { code?: string }).code ? e.message : padrao);
@@ -25,12 +37,17 @@ export async function fecharBalcao(dados: {
   desconto?: number;
   /** PIX do PagSeguro ou do Inter já pago (QR mostrado no caixa) */
   cobrancaPixId?: string;
+  /** empresa que o PDV mostrava ao vender */
+  empresaId?: string;
 }): Promise<ResultadoSimples> {
   const u = await exigirUsuario();
   try {
+    const erroEmpresa = await conferirEmpresa(dados.empresaId);
+    if (erroEmpresa) return { ok: false, mensagem: erroEmpresa };
     const caixa = await caixaAberto(u.id);
     if (!caixa) return { ok: false, mensagem: "Abra o caixa antes de vender" };
     const { cobrancaPixId, ...venda0 } = dados;
+    delete venda0.empresaId;
     // PIX do PagSeguro: a venda só fecha com a cobrança paga, no mesmo valor
     const formasPix = (await prisma.formaPagamento.findMany({ where: { pagseguro: true, tPag: "17", id: { in: dados.pagamentos.map((p) => p.formaPagamentoId) } }, select: { id: true } })).map((f) => f.id);
     const valorPix = dados.pagamentos.filter((p) => formasPix.includes(p.formaPagamentoId)).reduce((s, p) => s + p.valor, 0);
@@ -60,6 +77,9 @@ export async function fecharBalcao(dados: {
 export async function abrirCaixaAcao(_: ResultadoSimples, form: FormData): Promise<ResultadoSimples> {
   const u = await exigirUsuario();
   try {
+    const erroEmpresa = await conferirEmpresa(String(form.get("empresaId") || "") || null);
+    if (erroEmpresa) return { ok: false, mensagem: erroEmpresa };
+    if (form.get("empresaId") && form.get("confirmaEmpresa") !== "on") return { ok: false, mensagem: "Confirme a empresa do caixa antes de abrir" };
     await abrirCaixa(u.id, num(form.get("valor") || "0"), form.get("recebimento") === "on");
   } catch (e) {
     return { ok: false, mensagem: msg(e, "Erro ao abrir o caixa") };
@@ -90,6 +110,8 @@ export async function movimentarCaixaAcao(_: ResultadoSimples, form: FormData): 
   const u = await exigirAcao("pdv.sangria");
   const tipo = form.get("tipo") === "SUPRIMENTO" ? "SUPRIMENTO" : "SANGRIA";
   try {
+    const erroEmpresa = await conferirEmpresa(String(form.get("empresaId") || "") || null);
+    if (erroEmpresa) return { ok: false, mensagem: erroEmpresa };
     const caixa = await caixaAberto(u.id);
     if (!caixa) return { ok: false, mensagem: "Abra o caixa antes" };
     await movimentarCaixa(caixa.id, u.id, { tipo, valor: num(form.get("valor")), motivo: String(form.get("motivo") || ""), contaId: String(form.get("contaId") || "") || null });
