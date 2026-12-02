@@ -5,11 +5,11 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { conciliarLinhasTx, conciliarTx, desfazerTx, importarExtrato, lancarAvulsoTx, lerExtrato } from "@/lib/financeiro/extrato";
 import { sincronizarInter } from "@/lib/financeiro/inter";
-import { aprenderRegra, buscarRamos, ehPix, limparAnaliseConciliacao } from "@/lib/financeiro/conciliacao";
+import { aprenderRegra, buscarRamos, ehPix, limparAnaliseConciliacao, tirarDaAnaliseGuardada } from "@/lib/financeiro/conciliacao";
 import { normalizar } from "@/lib/migracao/planilha";
 import { sincronizarBoletos } from "@/lib/financeiro/boletos";
 
-export type Estado = { ok: boolean; mensagem: string } | null;
+export type Estado = { ok: boolean; mensagem: string; feitos?: string[] } | null;
 const str = (x: FormDataEntryValue | null) => String(x ?? "").trim();
 const feito = (mensagem: string): Estado => { limparAnaliseConciliacao(); revalidatePath("/financeiro/conciliacao"); revalidatePath("/financeiro"); return { ok: true, mensagem }; };
 const falha = (e: unknown): Estado => ({ ok: false, mensagem: e instanceof Error ? e.message : String(e) });
@@ -64,6 +64,7 @@ export async function confirmarLote(itens: ItemLote[]): Promise<Estado> {
   if (!Array.isArray(itens) || !itens.length) return { ok: false, mensagem: "Marque ao menos uma linha" };
   let baixadas = 0, lancadas = 0;
   const erros: string[] = [];
+  const feitos: string[] = [], contasBaixadas: string[] = [];
   for (const it of itens.slice(0, 1000)) {
     try {
       if (it.acao === "BAIXAR") {
@@ -71,6 +72,7 @@ export async function confirmarLote(itens: ItemLote[]): Promise<Estado> {
         if (!ids.length) throw new Error("escolha a conta a baixar");
         await prisma.$transaction((tx) => (conciliarTx(tx, it.transacaoId, ids, { centroCustoId: it.centroCustoId || null, aceitarDiferenca: !!it.aceitarDiferenca })));
         baixadas += ids.length;
+        feitos.push(String(it.transacaoId)); contasBaixadas.push(...ids);
       } else if (it.acao === "LANCAR") {
         if (!it.categoriaId) throw new Error("escolha a categoria");
         await prisma.$transaction(async (tx) => {
@@ -80,21 +82,26 @@ export async function confirmarLote(itens: ItemLote[]): Promise<Estado> {
           if (!it.funcionarioId) await aprenderRegra(tx, { descricao: t.descricao, valor: Number(t.valor), categoriaId: String(it.categoriaId), centroCustoId: it.centroCustoId || null });
         });
         lancadas++;
+        feitos.push(String(it.transacaoId));
       }
     } catch (e) {
       erros.push(e instanceof Error ? e.message : String(e));
     }
   }
   const partes = [baixadas && `${baixadas} conta${baixadas > 1 ? "s" : ""} baixada${baixadas > 1 ? "s" : ""}`, lancadas && `${lancadas} lançamento${lancadas > 1 ? "s" : ""} avulso${lancadas > 1 ? "s" : ""}`].filter(Boolean).join(" e ");
-  limparAnaliseConciliacao(); revalidatePath("/financeiro/conciliacao"); revalidatePath("/financeiro");
-  return { ok: !erros.length, mensagem: `${partes || "Nada conciliado"}.${erros.length ? ` ${erros.length} com erro: ${[...new Set(erros)].slice(0, 2).join("; ")}` : ""}` };
+  // regra aprendida num avulso muda a sugestão das outras linhas: aí refaz a análise; senão só tira as linhas resolvidas
+  if (lancadas) limparAnaliseConciliacao(); else await tirarDaAnaliseGuardada(feitos, contasBaixadas);
+  revalidatePath("/financeiro/conciliacao"); revalidatePath("/financeiro");
+  return { ok: !erros.length, mensagem: `${partes || "Nada conciliado"}.${erros.length ? ` ${erros.length} com erro: ${[...new Set(erros)].slice(0, 2).join("; ")}` : ""}`, feitos };
 }
 
 export async function ignorarLote(ids: string[]): Promise<Estado> {
   await exigirUsuario(["ADMIN", "GERENTE"]);
   if (!Array.isArray(ids) || !ids.length) return { ok: false, mensagem: "Marque ao menos uma linha" };
   const r = await prisma.transacaoBancaria.updateMany({ where: { id: { in: ids.map(String) }, situacao: "PENDENTE" }, data: { situacao: "IGNORADA" } });
-  return feito(`${r.count} linha${r.count === 1 ? "" : "s"} ignorada${r.count === 1 ? "" : "s"}`);
+  await tirarDaAnaliseGuardada(ids.map(String));
+  revalidatePath("/financeiro/conciliacao"); revalidatePath("/financeiro");
+  return { ok: true, mensagem: `${r.count} linha${r.count === 1 ? "" : "s"} ignorada${r.count === 1 ? "" : "s"}`, feitos: ids.map(String) };
 }
 
 export async function desfazer(form: FormData) {

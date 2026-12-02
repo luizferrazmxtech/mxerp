@@ -137,6 +137,11 @@ describe("Pix do Inter no PDV", () => {
     expect(depois.contaBancariaId).toBe(contaInter);
     expect(Number(depois.valorPago)).toBe(179);
     expect((await prisma.transacaoBancaria.findUniqueOrThrow({ where: { id: t.id } })).situacao).toBe("CONCILIADA");
+    // depois de confirmar, a análise guardada só perde a linha (não é refeita, o que travava a tela em "Conciliando…")
+    await conc.tirarDaAnaliseGuardada([t.id], [l.id]);
+    const guardada = await conc.analisarExtrato();
+    expect(guardada.some((x) => x.transacaoId === t.id)).toBe(false);
+    expect(await conc.analisarExtrato()).toBe(guardada);
     // já ligada a uma linha: outra linha não pode usar de novo
     const t2 = await prisma.transacaoBancaria.create({ data: { contaBancariaId: contaInter, data: dia, valor: 179, descricao: "Pix recebido - Outro", chave: "t9278b" } });
     await expect(prisma.$transaction((tx) => ext.conciliarTx(tx, t2.id, [l.id]))).rejects.toThrow("já está baixada");

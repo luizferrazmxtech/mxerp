@@ -822,12 +822,28 @@ export async function documentosDosFavorecidos(linhas: { descricao: string; docu
  * Análise pronta por empresa/conta: refeita só quando algo muda (contas, extrato, regras, funcionários) ou depois de
  * 10 minutos. Trocar de aba, filtro ou ordem não refaz a análise (antes cada clique levava vários segundos).
  */
-const cacheAnalise = new Map<string, { marca: string; ate: number; linhas: LinhaAnalise[] }>();
+const cacheAnalise = new Map<string, { marca: string; ate: number; linhas: LinhaAnalise[]; contaBancariaId?: string }>();
 const VALIDADE_ANALISE = 10 * 60000;
 
 /** Esquece as análises guardadas (depois de confirmar, ignorar ou desfazer na conciliação). */
 export function limparAnaliseConciliacao() {
   cacheAnalise.clear();
+}
+
+/**
+ * Depois de confirmar ou ignorar linhas: tira as linhas resolvidas das análises guardadas, em vez de refazer tudo.
+ * Refazer a análise de mais de mil linhas a cada confirmação deixava a tela presa em "Conciliando…" (Luiz, 01/12).
+ * As contas baixadas saem da lista de candidatas das outras linhas; se uma delas era a sugestão de outra linha, essa
+ * análise é refeita na próxima abertura.
+ */
+export async function tirarDaAnaliseGuardada(transacaoIds: string[], lancamentoIds: string[] = []) {
+  const txs = new Set(transacaoIds), ls = new Set(lancamentoIds);
+  for (const [chave, e] of [...cacheAnalise]) {
+    const linhas = e.linhas.filter((l) => !txs.has(l.transacaoId));
+    if (linhas.some((l) => l.lancamentoId && ls.has(l.lancamentoId))) { cacheAnalise.delete(chave); continue; }
+    const limpas = ls.size ? linhas.map((l) => (l.candidatos.some((c) => ls.has(c.lancamentoId)) ? { ...l, candidatos: l.candidatos.filter((c) => !ls.has(c.lancamentoId)) } : l)) : linhas;
+    cacheAnalise.set(chave, { ...e, linhas: limpas, marca: await marcaDaAnalise(e.contaBancariaId) });
+  }
 }
 
 /** O que, se mudar, muda a análise: contas (inclui baixas e exclusões), linhas do extrato, regras, funcionários e o dia. */
@@ -852,9 +868,12 @@ export async function analisarExtrato(filtro: { contaBancariaId?: string } = {})
   const antes = await marcaDaAnalise(filtro.contaBancariaId);
   const guardada = cacheAnalise.get(chave);
   if (guardada && guardada.marca === antes && guardada.ate > Date.now()) return guardada.linhas;
+  const inicio = Date.now();
   const linhas = await refazerAnalise(filtro);
+  const ms = Date.now() - inicio;
+  if (ms > 3000) console.warn(`[conciliação] análise de ${linhas.length} linhas levou ${(ms / 1000).toFixed(1)} s`);
   // a análise pode amarrar boletos/Pix do PDV (muda a marca): guarda com a marca de depois
-  cacheAnalise.set(chave, { marca: await marcaDaAnalise(filtro.contaBancariaId), ate: Date.now() + VALIDADE_ANALISE, linhas });
+  cacheAnalise.set(chave, { marca: await marcaDaAnalise(filtro.contaBancariaId), ate: Date.now() + VALIDADE_ANALISE, linhas, contaBancariaId: filtro.contaBancariaId });
   if (cacheAnalise.size > 50) cacheAnalise.delete(cacheAnalise.keys().next().value!);
   return linhas;
 }
