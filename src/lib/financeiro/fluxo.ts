@@ -2,11 +2,14 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { sqlDaEstrutura, sqlDaLoja } from "@/lib/empresa/loja";
 import { somarDias } from "@/lib/datas";
+import { previsaoCarteira } from "@/lib/compras/carteira";
 
 /**
  * Fluxo de caixa (como o do Gestão Click): o realizado vem dos lançamentos baixados (data do pagamento e valor
  * pago, na conta onde caiu), o previsto vem das contas em aberto pelo vencimento. Transferências entre contas
  * entram quando o filtro é uma conta só (dinheiro saindo/entrando dela) e somem no total de todas as contas.
+ * Crédito com fornecedor (maquininha da Route 66) não é dinheiro em banco: só aparece filtrando a conta dele.
+ * A carteira de fornecedores ainda não fechada entra no previsto já parcelada (src/lib/compras/carteira.ts).
  */
 export type LinhaFluxo = {
   id: string; data: Date; tipo: "RECEBER" | "PAGAR"; descricao: string; pessoa: string | null; categoria: string; centro: string | null;
@@ -23,6 +26,7 @@ export async function fluxoCaixa(f: FiltroFluxo) {
   const todasContas = !f.contaId;
   // nas visões de todas as contas a transferência não é entrada nem saída de dinheiro da empresa
   const semTransf = todasContas ? Prisma.sql`AND l."transferenciaId" IS NULL` : Prisma.empty;
+  const semCredito = todasContas ? Prisma.sql`AND NOT EXISTS (SELECT 1 FROM "ContaBancaria" cc WHERE cc.id = l."contaBancariaId" AND cc."fornecedorId" IS NOT NULL)` : Prisma.empty;
   const daConta = f.contaId ? Prisma.sql`AND l."contaBancariaId" = ${f.contaId}` : Prisma.empty;
   const doCentro = f.centroCustoId ? Prisma.sql`AND l."centroCustoId" = ${f.centroCustoId}` : Prisma.empty;
   // só a empresa escolhida: os lançamentos dela e as contas bancárias dela
@@ -30,17 +34,17 @@ export async function fluxoCaixa(f: FiltroFluxo) {
 
   // saldo anterior = saldo inicial das contas + tudo o que foi baixado antes do período (independe de centro de custo)
   const [ant] = await prisma.$queryRaw<{ saldo: number }[]>`
-    SELECT (COALESCE((SELECT SUM("saldoInicial") FROM "ContaBancaria" c WHERE ${f.contaId ? Prisma.sql`c.id = ${f.contaId}` : Prisma.sql`c.ativa`} ${contasDaEmpresa}), 0)
+    SELECT (COALESCE((SELECT SUM("saldoInicial") FROM "ContaBancaria" c WHERE ${f.contaId ? Prisma.sql`c.id = ${f.contaId}` : Prisma.sql`c.ativa AND c."fornecedorId" IS NULL`} ${contasDaEmpresa}), 0)
           + COALESCE((SELECT SUM(CASE WHEN l.tipo = 'RECEBER' THEN l."valorPago" ELSE -l."valorPago" END)
                         FROM "Lancamento" l LEFT JOIN "ContaBancaria" c ON c.id = l."contaBancariaId"
                        WHERE l."pagoEm" IS NOT NULL AND l."pagoEm" < ${f.de} ${daConta} ${daLoja}
-                         ${f.contaId ? Prisma.empty : Prisma.sql`AND (c.id IS NULL OR c.ativa)`}), 0))::float saldo`;
+                         ${f.contaId ? Prisma.empty : Prisma.sql`AND (c.id IS NULL OR (c.ativa AND c."fornecedorId" IS NULL))`}), 0))::float saldo`;
 
   const where = (realizado: boolean): Prisma.LancamentoWhereInput => ({
     ...(realizado
       ? { pagoEm: { gte: f.de, lt: fim(f.ate) } }
       : { pagoEm: null, vencimento: { gte: f.de, lt: fim(f.ate) } }),
-    ...(f.contaId ? { contaBancariaId: f.contaId } : { transferenciaId: null }),
+    ...(f.contaId ? { contaBancariaId: f.contaId } : { transferenciaId: null, OR: [{ contaBancariaId: null }, { contaBancaria: { fornecedorId: null } }] }),
     ...(f.centroCustoId ? { centroCustoId: f.centroCustoId } : {}),
   });
   const include = { pessoa: { select: { nome: true } }, categoria: { select: { nome: true } }, centroCusto: { select: { nome: true } }, contaBancaria: { select: { nome: true } } } as const;
@@ -52,7 +56,7 @@ export async function fluxoCaixa(f: FiltroFluxo) {
   // contas vencidas antes do período e ainda em aberto (aviso à parte; não entram no previsto do período)
   const [atrasado] = await prisma.$queryRaw<{ receber: number; pagar: number }[]>`
     SELECT COALESCE(SUM(valor) FILTER (WHERE tipo = 'RECEBER'), 0)::float receber, COALESCE(SUM(valor) FILTER (WHERE tipo = 'PAGAR'), 0)::float pagar
-      FROM "Lancamento" l WHERE l."pagoEm" IS NULL AND l.vencimento < ${f.de < f.hoje ? f.de : f.hoje} ${daConta} ${doCentro} ${semTransf} ${daLoja}`;
+      FROM "Lancamento" l WHERE l."pagoEm" IS NULL AND l.vencimento < ${f.de < f.hoje ? f.de : f.hoje} ${daConta} ${doCentro} ${semTransf} ${semCredito} ${daLoja}`;
 
   const linha = (l: (typeof realizados)[number], realizado: boolean): LinhaFluxo => ({
     id: l.id, data: realizado ? l.pagoEm! : l.vencimento, tipo: l.tipo, descricao: l.descricao, pessoa: l.pessoa?.nome ?? null,
@@ -60,7 +64,14 @@ export async function fluxoCaixa(f: FiltroFluxo) {
     valor: Number(realizado ? l.valorPago ?? l.valor : l.valor), realizado, vencido: !realizado && l.vencimento < f.hoje, transferencia: !!l.transferenciaId,
     origemTipo: l.origemTipo, origemId: l.origemId, empresaId: l.empresaId,
   });
-  const linhas = [...realizados.map((l) => linha(l, true)), ...previstos.map((l) => linha(l, false))]
+  // carteira dos fornecedores ainda não fechada: as parcelas previstas pelo padrão de cada um (sem conta nem centro)
+  const carteira = todasContas && !f.centroCustoId
+    ? (await previsaoCarteira()).filter((p) => p.data >= f.de && p.data < fim(f.ate)).map((p): LinhaFluxo => ({
+        id: p.id, data: p.data, tipo: "PAGAR", descricao: p.descricao, pessoa: p.fornecedor, categoria: "Carteira de fornecedores (previsão)", centro: null,
+        conta: null, valor: p.valor, realizado: false, vencido: false, transferencia: false, origemTipo: "PREVISAO_CARTEIRA", origemId: null, empresaId: null,
+      }))
+    : [];
+  const linhas = [...realizados.map((l) => linha(l, true)), ...previstos.map((l) => linha(l, false)), ...carteira]
     .sort((a, b) => a.data.getTime() - b.data.getTime() || Number(b.realizado) - Number(a.realizado));
 
   const soma = (ls: LinhaFluxo[], tipo: "RECEBER" | "PAGAR") => Math.round(ls.filter((l) => l.tipo === tipo).reduce((s, l) => s + l.valor, 0) * 100) / 100;
@@ -96,7 +107,7 @@ export async function fluxoMensal(ate: Date, meses = 12, f: { contaId?: string; 
   const ini = new Date(Date.UTC(ate.getUTCFullYear(), ate.getUTCMonth() - meses + 1, 1));
   const fimMes = new Date(Date.UTC(ate.getUTCFullYear(), ate.getUTCMonth() + 1, 1));
   const daLoja = await sqlDaLoja(`l."empresaId"`);
-  const filtros = Prisma.sql`${daLoja} ${f.contaId ? Prisma.sql`AND l."contaBancariaId" = ${f.contaId}` : Prisma.sql`AND l."transferenciaId" IS NULL`}
+  const filtros = Prisma.sql`${daLoja} ${f.contaId ? Prisma.sql`AND l."contaBancariaId" = ${f.contaId}` : Prisma.sql`AND l."transferenciaId" IS NULL AND NOT EXISTS (SELECT 1 FROM "ContaBancaria" cc WHERE cc.id = l."contaBancariaId" AND cc."fornecedorId" IS NOT NULL)`}
                              ${f.centroCustoId ? Prisma.sql`AND l."centroCustoId" = ${f.centroCustoId}` : Prisma.empty}`;
   const rows = await prisma.$queryRaw<{ mes: string; receber: number; pagar: number }[]>`
     SELECT to_char(l."pagoEm", 'YYYY-MM') mes,

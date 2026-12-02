@@ -116,7 +116,7 @@ model Usuario {
   sessoes             Sessao[]
   pagamentosRecebidos Lancamento[]       @relation("LancamentoFuncionario")
   caixas              CaixaPdv[]
-  caixasFechados      CaixaPdv[]          @relation("CaixaFechadoPor")
+  caixasFechados      CaixaPdv[]         @relation("CaixaFechadoPor")
   clientesVendedor    Pessoa[]           @relation("PessoaVendedor")
   contratos           Contrato[]
   pessoasCriadas      Pessoa[]           @relation("PessoaCriadoPor")
@@ -231,23 +231,26 @@ model Pessoa {
   createdAt            DateTime         @default(now())
   updatedAt            DateTime         @updatedAt
 
-  enderecos       PessoaEndereco[]
-  itensFornecidos ItemFornecedor[]
-  contatos        PessoaContato[]
-  anotacoes       PessoaAnotacao[]
-  ordensServico   OrdemServico[]
-  orcamentos      Orcamento[]         @relation("OrcamentoCliente")
-  orcamentosFrete Orcamento[]         @relation("OrcamentoTransportadora")
-  vendasFrete     Venda[]             @relation("VendaTransportadora")
-  osFrete         OrdemServico[]      @relation("OsTransportadora")
-  comprasFrete    Compra[]            @relation("CompraTransportadora")
-  cotacoes        CotacaoFornecedor[] @relation("CotacaoFornecedor")
-  vendas          Venda[]
-  lancamentos     Lancamento[]
-  compras         Compra[]
-  contratos       Contrato[]
-  chamados        Chamado[]
-  sessoesPortal   SessaoCliente[]
+  enderecos           PessoaEndereco[]
+  carteiras           FornecedorCarteira[]
+  fechamentosCarteira CarteiraFechamento[]
+  contasCredito       ContaBancaria[]      @relation("ContaCreditoFornecedor")
+  itensFornecidos     ItemFornecedor[]
+  contatos            PessoaContato[]
+  anotacoes           PessoaAnotacao[]
+  ordensServico       OrdemServico[]
+  orcamentos          Orcamento[]          @relation("OrcamentoCliente")
+  orcamentosFrete     Orcamento[]          @relation("OrcamentoTransportadora")
+  vendasFrete         Venda[]              @relation("VendaTransportadora")
+  osFrete             OrdemServico[]       @relation("OsTransportadora")
+  comprasFrete        Compra[]             @relation("CompraTransportadora")
+  cotacoes            CotacaoFornecedor[]  @relation("CotacaoFornecedor")
+  vendas              Venda[]
+  lancamentos         Lancamento[]
+  compras             Compra[]
+  contratos           Contrato[]
+  chamados            Chamado[]
+  sessoesPortal       SessaoCliente[]
 
   @@index([nome])
 }
@@ -681,6 +684,7 @@ enum OrigemDocumento {
   DEVOLUCAO
   IMPLANTACAO
   AGRUPAMENTO // título que junta várias contas a receber do mesmo cliente (ver LancamentoAgrupado)
+  CARTEIRA // parcelas do fechamento da carteira de um fornecedor (ver CarteiraFechamento)
 }
 
 enum StatusReserva {
@@ -860,6 +864,7 @@ model OrdemServico {
   juntadaEm   OrdemServico?  @relation("OsJuncao", fields: [juntadaEmId], references: [id], onDelete: SetNull)
   juntadas    OrdemServico[] @relation("OsJuncao")
 
+  @@unique([empresaId, numero])
   @@index([situacao])
   @@index([clienteId])
   @@index([empresaId])
@@ -867,8 +872,6 @@ model OrdemServico {
   @@index([empresaServicosId])
   @@index([equipeId])
   @@index([agendaInicio])
-
-  @@unique([empresaId, numero])
 }
 
 /// Equipe de técnicos (Cadastros › Equipes). A OS da equipe aparece para todos os membros na tela do técnico.
@@ -1066,28 +1069,28 @@ enum SituacaoVenda {
  * Caixa do PDV: aberto com um valor em dinheiro, as vendas de balcão ficam ligadas a ele até o fechamento.
  */
 model CaixaPdv {
-  id              String           @id @default(cuid())
-  empresaId       String? // loja (CNPJ) dona do registro; ver src/lib/empresa/loja.ts
-  usuarioId       String
-  usuario         Usuario          @relation(fields: [usuarioId], references: [id])
-  abertoEm        DateTime         @default(now())
-  valorAbertura   Decimal          @db.Decimal(14, 2)
-  fechadoEm       DateTime?
-  valorFechamento Decimal?         @db.Decimal(14, 2)
-  observacao      String?
+  id                    String           @id @default(cuid())
+  empresaId             String? // loja (CNPJ) dona do registro; ver src/lib/empresa/loja.ts
+  usuarioId             String
+  usuario               Usuario          @relation(fields: [usuarioId], references: [id])
+  abertoEm              DateTime         @default(now())
+  valorAbertura         Decimal          @db.Decimal(14, 2)
+  fechadoEm             DateTime?
+  valorFechamento       Decimal?         @db.Decimal(14, 2)
+  observacao            String?
   /// nº sequencial do caixa (Sequencia CAIXA), mostrado no relatório de caixas
-  numero          Int?
+  numero                Int?
   /// dinheiro que devia estar na gaveta no fechamento (abertura + vendas em dinheiro + reforços − sangrias)
-  valorEsperado   Decimal?         @db.Decimal(14, 2)
+  valorEsperado         Decimal?         @db.Decimal(14, 2)
   /// conferência do fechamento por forma de pagamento: [{ forma, esperado, contado }]
-  conferencia     Json?
+  conferencia           Json?
   /// quem fechou (o próprio operador ou um gerente que fechou o caixa esquecido)
-  fechadoPorId    String?
-  fechadoPor      Usuario?         @relation("CaixaFechadoPor", fields: [fechadoPorId], references: [id])
+  fechadoPorId          String?
+  fechadoPor            Usuario?         @relation("CaixaFechadoPor", fields: [fechadoPorId], references: [id])
   /// lançamento da sobra/quebra de dinheiro no financeiro (conta Caixa), quando pedido no fechamento
   lancamentoDiferencaId String?
-  vendas          Venda[]
-  movimentos      MovimentoCaixa[]
+  vendas                Venda[]
+  movimentos            MovimentoCaixa[]
 
   @@index([usuarioId, fechadoEm])
   @@index([empresaId])
@@ -1178,9 +1181,8 @@ model Venda {
   juntadaEm   Venda?  @relation("VendaJuncao", fields: [juntadaEmId], references: [id], onDelete: SetNull)
   juntadas    Venda[] @relation("VendaJuncao")
 
-  @@index([empresaId])
-
   @@unique([empresaId, numero])
+  @@index([empresaId])
 }
 
 model VendaParcela {
@@ -1228,9 +1230,8 @@ model Devolucao {
   itens       DevolucaoItem[]
   vale        ValeCompra?
 
-  @@index([empresaId])
-
   @@unique([empresaId, numero])
+  @@index([empresaId])
 }
 
 model DevolucaoItem {
@@ -1318,42 +1319,45 @@ model Compra {
   itens        CompraItem[]
 
   // padrão Gestão Click
-  situacaoId         String?
-  situacaoCfg        SituacaoCompraConfig? @relation(fields: [situacaoId], references: [id])
-  numeroNfe          String?
-  centroCusto        String?
-  transportadoraId   String?
-  transportadora     Pessoa?               @relation("CompraTransportadora", fields: [transportadoraId], references: [id])
-  frete              Decimal               @default(0) @db.Decimal(14, 2)
-  freteNoTotal       Boolean               @default(true)
-  impostos           Decimal               @default(0) @db.Decimal(14, 2)
-  impostosNoTotal    Boolean               @default(true)
-  desconto           Decimal               @default(0) @db.Decimal(14, 2)
-  descontoPercentual Decimal?              @db.Decimal(7, 4)
-  totalProdutos      Decimal               @default(0) @db.Decimal(14, 2)
-  totalServicos      Decimal               @default(0) @db.Decimal(14, 2)
-  condicao           String                @default("AVISTA")
-  formaPagamentoId   String?
-  formaPagamento     FormaPagamento?       @relation("CompraForma", fields: [formaPagamentoId], references: [id])
-  intervaloDias      Int                   @default(30)
-  observacoes        String?
-  observacaoInterna  String?
-  camposExtras       Json                  @default("{}")
-  token              String                @unique @default(cuid())
-  criadoPorId        String?
-  cotacaoId          String?
-  idLegado           String?               @unique
-  financeiroNoLegado Boolean               @default(false) // migrada já com as contas lançadas no Gestão Click (não lança de novo)
-  updatedAt          DateTime              @default(now()) @updatedAt
+  situacaoId           String?
+  situacaoCfg          SituacaoCompraConfig? @relation(fields: [situacaoId], references: [id])
+  numeroNfe            String?
+  centroCusto          String?
+  transportadoraId     String?
+  transportadora       Pessoa?               @relation("CompraTransportadora", fields: [transportadoraId], references: [id])
+  frete                Decimal               @default(0) @db.Decimal(14, 2)
+  freteNoTotal         Boolean               @default(true)
+  impostos             Decimal               @default(0) @db.Decimal(14, 2)
+  impostosNoTotal      Boolean               @default(true)
+  desconto             Decimal               @default(0) @db.Decimal(14, 2)
+  descontoPercentual   Decimal?              @db.Decimal(7, 4)
+  totalProdutos        Decimal               @default(0) @db.Decimal(14, 2)
+  totalServicos        Decimal               @default(0) @db.Decimal(14, 2)
+  condicao             String                @default("AVISTA")
+  formaPagamentoId     String?
+  formaPagamento       FormaPagamento?       @relation("CompraForma", fields: [formaPagamentoId], references: [id])
+  intervaloDias        Int                   @default(30)
+  observacoes          String?
+  observacaoInterna    String?
+  camposExtras         Json                  @default("{}")
+  token                String                @unique @default(cuid())
+  criadoPorId          String?
+  cotacaoId            String?
+  idLegado             String?               @unique
+  financeiroNoLegado   Boolean               @default(false) // migrada já com as contas lançadas no Gestão Click (não lança de novo)
+  /// fornecedor que faz carteira: o valor da compra que ficou "em carteira" (sem conta a pagar própria) até o fechamento do mês
+  carteiraValor        Decimal?              @db.Decimal(14, 2)
+  carteiraFechamentoId String?
+  carteiraFechamento   CarteiraFechamento?   @relation(fields: [carteiraFechamentoId], references: [id], onDelete: SetNull)
+  updatedAt            DateTime              @default(now()) @updatedAt
 
   servicos  CompraItemServico[]
   parcelas  CompraParcela[]
   historico CompraHistorico[]
 
+  @@unique([empresaId, numero])
   @@index([data])
   @@index([empresaId])
-
-  @@unique([empresaId, numero])
 }
 
 model CompraItem {
@@ -1447,9 +1451,8 @@ model AjusteEstoque {
   createdAt     DateTime            @default(now())
   itens         AjusteEstoqueItem[]
 
-  @@index([empresaId])
-
   @@unique([empresaId, numero])
+  @@index([empresaId])
 }
 
 model AjusteEstoqueItem {
@@ -1479,9 +1482,8 @@ model TransferenciaEstoque {
   createdAt         DateTime                   @default(now())
   itens             TransferenciaEstoqueItem[]
 
-  @@index([empresaId])
-
   @@unique([empresaId, numero])
+  @@index([empresaId])
 }
 
 model TransferenciaEstoqueItem {
@@ -1514,9 +1516,8 @@ model Inventario {
   createdAt           DateTime         @default(now())
   itens               InventarioItem[]
 
-  @@index([empresaId])
-
   @@unique([empresaId, numero])
+  @@index([empresaId])
 }
 
 model InventarioItem {
@@ -1548,9 +1549,8 @@ model Cotacao {
   fornecedores      CotacaoFornecedor[]
   itens             CotacaoItem[]
 
-  @@index([empresaId])
-
   @@unique([empresaId, numero])
+  @@index([empresaId])
 }
 
 model CotacaoFornecedor {
@@ -1607,6 +1607,9 @@ model ContaBancaria {
   conta             String?
   saldoInicial      Decimal             @default(0) @db.Decimal(14, 2)
   ativa             Boolean             @default(true)
+  /// crédito com um fornecedor (ex.: maquininha da Route 66): o saldo abate compras dele e fica fora do fluxo de caixa
+  fornecedorId      String?
+  fornecedor        Pessoa?             @relation("ContaCreditoFornecedor", fields: [fornecedorId], references: [id], onDelete: SetNull)
   lancamentos       Lancamento[]
   transacoes        TransacaoBancaria[]
   integracoesInter  IntegracaoInter[]
@@ -1688,33 +1691,33 @@ model IntegracaoInter {
 
 /// Boleto (BolePix) registrado no Banco Inter para uma parcela de contas a receber.
 model Boleto {
-  id                String      @id @default(cuid())
-  lancamentoId      String?
-  lancamento        Lancamento? @relation(fields: [lancamentoId], references: [id], onDelete: SetNull)
-  token             String      @unique // link público do PDF
-  interId           String? // integração do Inter que registrou (vazio = "inter", a primeira)
-  seuNumero         String
-  codigoSolicitacao String?     @unique
+  id                   String      @id @default(cuid())
+  lancamentoId         String?
+  lancamento           Lancamento? @relation(fields: [lancamentoId], references: [id], onDelete: SetNull)
+  token                String      @unique // link público do PDF
+  interId              String? // integração do Inter que registrou (vazio = "inter", a primeira)
+  seuNumero            String
+  codigoSolicitacao    String?     @unique
   // EMITINDO, EM_PROCESSAMENTO, A_RECEBER, ATRASADO, RECEBIDO, MARCADO_RECEBIDO, CANCELADO, EXPIRADO, FALHA_EMISSAO, PROTESTO, ERRO
-  situacao          String      @default("EMITINDO")
-  valor             Decimal     @db.Decimal(14, 2)
-  vencimento        DateTime    @db.Date
-  nossoNumero       String?
-  linhaDigitavel    String?
-  codigoBarras      String?
-  txid              String?
-  pixCopiaECola     String?
-  pdf               Bytes?
-  erro              String?
-  pagoEm            DateTime?   @db.Date
-  valorRecebido     Decimal?    @db.Decimal(14, 2)
-  origemRecebimento String? // BOLETO ou PIX
-  ambiente          String      @default("producao")
+  situacao             String      @default("EMITINDO")
+  valor                Decimal     @db.Decimal(14, 2)
+  vencimento           DateTime    @db.Date
+  nossoNumero          String?
+  linhaDigitavel       String?
+  codigoBarras         String?
+  txid                 String?
+  pixCopiaECola        String?
+  pdf                  Bytes?
+  erro                 String?
+  pagoEm               DateTime?   @db.Date
+  valorRecebido        Decimal?    @db.Decimal(14, 2)
+  origemRecebimento    String? // BOLETO ou PIX
+  ambiente             String      @default("producao")
   // parcela de onde o boleto foi solto (trocado/cancelado enquanto o Inter processava): se o Inter terminar de
   // registrar e a parcela ainda não tiver boleto bom, ele volta para ela em vez de ser cancelado
   lancamentoPendenteId String?
-  createdAt         DateTime    @default(now())
-  updatedAt         DateTime    @updatedAt
+  createdAt            DateTime    @default(now())
+  updatedAt            DateTime    @updatedAt
 
   @@index([lancamentoId])
   @@index([lancamentoPendenteId])
@@ -1790,52 +1793,52 @@ model CategoriaFinanceira {
 }
 
 model Lancamento {
-  id               String              @id @default(cuid())
+  id               String               @id @default(cuid())
   empresaId        String? // loja (CNPJ) dona do registro; ver src/lib/empresa/loja.ts
   tipo             TipoLancamento
   descricao        String
   pessoaId         String?
-  pessoa           Pessoa?             @relation(fields: [pessoaId], references: [id])
+  pessoa           Pessoa?              @relation(fields: [pessoaId], references: [id])
   categoriaId      String
-  categoria        CategoriaFinanceira @relation(fields: [categoriaId], references: [id])
+  categoria        CategoriaFinanceira  @relation(fields: [categoriaId], references: [id])
   contaBancariaId  String?
-  contaBancaria    ContaBancaria?      @relation(fields: [contaBancariaId], references: [id])
+  contaBancaria    ContaBancaria?       @relation(fields: [contaBancariaId], references: [id])
   formaPagamentoId String?
-  formaPagamento   FormaPagamento?     @relation(fields: [formaPagamentoId], references: [id])
-  valor            Decimal             @db.Decimal(14, 2)
-  vencimento       DateTime            @db.Date
-  competencia      DateTime            @db.Date // mês da DRE
-  pagoEm           DateTime?           @db.Date
-  valorPago        Decimal?            @db.Decimal(14, 2)
-  juros            Decimal             @default(0) @db.Decimal(14, 2)
-  desconto         Decimal             @default(0) @db.Decimal(14, 2)
-  parcela          Int                 @default(1)
-  totalParcelas    Int                 @default(1)
+  formaPagamento   FormaPagamento?      @relation(fields: [formaPagamentoId], references: [id])
+  valor            Decimal              @db.Decimal(14, 2)
+  vencimento       DateTime             @db.Date
+  competencia      DateTime             @db.Date // mês da DRE
+  pagoEm           DateTime?            @db.Date
+  valorPago        Decimal?             @db.Decimal(14, 2)
+  juros            Decimal              @default(0) @db.Decimal(14, 2)
+  desconto         Decimal              @default(0) @db.Decimal(14, 2)
+  parcela          Int                  @default(1)
+  totalParcelas    Int                  @default(1)
   origemTipo       OrigemDocumento?
   origemId         String?
-  idLegado         String?             @unique
+  idLegado         String?              @unique
   // baixa feita pela conciliação do extrato
   transacaoId      String?
-  transacao        TransacaoBancaria?  @relation(fields: [transacaoId], references: [id])
+  transacao        TransacaoBancaria?   @relation(fields: [transacaoId], references: [id])
   rateio           LancamentoRateio[]
   boletos          Boleto[]
   centroCustoId    String?
-  centroCusto      CentroCusto?        @relation(fields: [centroCustoId], references: [id])
+  centroCusto      CentroCusto?         @relation(fields: [centroCustoId], references: [id])
   // as duas pernas (saída da origem e entrada no destino) de uma transferência entre contas
   transferenciaId  String?
   observacao       String?
-  createdAt        DateTime            @default(now())
-  updatedAt        DateTime            @updatedAt
+  createdAt        DateTime             @default(now())
+  updatedAt        DateTime             @updatedAt
   avisosBoleto     AvisoBoleto[]
   /// título agrupado (origemTipo AGRUPAMENTO): as contas que ele juntou, com o documento que gerou cada uma
   agrupados        LancamentoAgrupado[]
   // pagamento a funcionário feito pela conciliação (folha e painel de mão de obra)
   funcionarioId    String?
-  funcionario      Usuario?            @relation("LancamentoFuncionario", fields: [funcionarioId], references: [id], onDelete: SetNull)
+  funcionario      Usuario?             @relation("LancamentoFuncionario", fields: [funcionarioId], references: [id], onDelete: SetNull)
   /// taxa da forma de pagamento (cartão): a despesa aponta para a conta a receber e acompanha a baixa dela
   taxaDeId         String?
-  taxaDe           Lancamento?         @relation("TaxaDoRecebimento", fields: [taxaDeId], references: [id], onDelete: Cascade)
-  taxas            Lancamento[]        @relation("TaxaDoRecebimento")
+  taxaDe           Lancamento?          @relation("TaxaDoRecebimento", fields: [taxaDeId], references: [id], onDelete: Cascade)
+  taxas            Lancamento[]         @relation("TaxaDoRecebimento")
 
   @@index([tipo, vencimento])
   @@index([taxaDeId])
@@ -1864,25 +1867,25 @@ model CentroCusto {
  * Guarda a conta como era (para mostrar a referência à venda/OS e para desagrupar) e o documento que a gerou.
  */
 model LancamentoAgrupado {
-  id               String            @id @default(cuid())
+  id               String           @id @default(cuid())
   lancamentoId     String
-  lancamento       Lancamento        @relation(fields: [lancamentoId], references: [id], onDelete: Cascade)
+  lancamento       Lancamento       @relation(fields: [lancamentoId], references: [id], onDelete: Cascade)
   origemTipo       OrigemDocumento?
   origemId         String?
   descricao        String
-  valor            Decimal           @db.Decimal(14, 2)
-  vencimento       DateTime          @db.Date
-  competencia      DateTime          @db.Date
-  parcela          Int               @default(1)
-  totalParcelas    Int               @default(1)
+  valor            Decimal          @db.Decimal(14, 2)
+  vencimento       DateTime         @db.Date
+  competencia      DateTime         @db.Date
+  parcela          Int              @default(1)
+  totalParcelas    Int              @default(1)
   categoriaId      String
   centroCustoId    String?
   formaPagamentoId String?
   observacao       String?
   idLegado         String?
   /// [{ categoriaId, fracao }] da conta original
-  rateio           Json              @default("[]")
-  createdAt        DateTime          @default(now())
+  rateio           Json             @default("[]")
+  createdAt        DateTime         @default(now())
 
   @@index([lancamentoId])
   @@index([origemTipo, origemId])
@@ -2175,11 +2178,10 @@ model Orcamento {
   parcelas  OrcamentoParcela[]
   historico OrcamentoHistorico[]
 
+  @@unique([empresaId, numero])
   @@index([data])
   @@index([clienteId])
   @@index([empresaId])
-
-  @@unique([empresaId, numero])
 }
 
 model OrcamentoItem {
@@ -2331,10 +2333,9 @@ model Contrato {
   historico          ContratoHistorico[]
   idLegado           String?             @unique // serviço recorrente do Gestão Click
 
+  @@unique([empresaId, numero])
   @@index([situacao, proximoVencimento])
   @@index([empresaId])
-
-  @@unique([empresaId, numero])
 }
 
 model ContratoServico {
@@ -2472,12 +2473,11 @@ model Chamado {
   updatedAt          DateTime           @updatedAt
   interacoes         ChamadoInteracao[]
 
+  @@unique([empresaId, numero])
   @@index([status])
   @@index([clienteId])
   @@index([responsavelId, status])
   @@index([empresaId])
-
-  @@unique([empresaId, numero])
 }
 
 /// Linha do histórico do chamado: comentário, mudança de status, troca de responsável.
@@ -2718,4 +2718,37 @@ model FavorecidoExtrato {
   consultadoEm DateTime?
   erro         String?
   updatedAt    DateTime  @updatedAt
+}
+
+/// Fornecedor que faz carteira (ex.: Passalacqua, Route 66): as compras do mês (dia 1 ao último dia) são juntadas
+/// e viram um só financeiro parcelado, sem juros. Por empresa. Os números aqui são o padrão da previsão no fluxo
+/// de caixa; no fechamento escolhe-se o nº de parcelas de verdade.
+model FornecedorCarteira {
+  id            String   @id @default(cuid())
+  empresaId     String   @default("") // empresa dona ("" = a principal, a primeira cadastrada)
+  fornecedorId  String
+  fornecedor    Pessoa   @relation(fields: [fornecedorId], references: [id], onDelete: Cascade)
+  parcelas      Int      @default(10)
+  diasPrimeira  Int      @default(30) // 1ª parcela: dias depois do último dia do mês
+  ativa         Boolean  @default(true)
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  @@unique([empresaId, fornecedorId])
+}
+
+/// Fechamento da carteira de um fornecedor num mês: as compras em carteira viram as parcelas (Lancamento origemTipo CARTEIRA).
+model CarteiraFechamento {
+  id           String   @id @default(cuid())
+  empresaId    String? // loja (CNPJ) dona do registro
+  fornecedorId String
+  fornecedor   Pessoa   @relation(fields: [fornecedorId], references: [id])
+  mes          DateTime @db.Date // 1º dia do mês das compras
+  total        Decimal  @db.Decimal(14, 2)
+  parcelas     Int
+  usuarioNome  String?
+  createdAt    DateTime @default(now())
+  compras      Compra[]
+
+  @@index([empresaId])
 }

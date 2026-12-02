@@ -2,7 +2,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
-import { diaSP } from "@/lib/datas";
+import { diaSP, rotuloMesCurto } from "@/lib/datas";
 import { empresaDoDocumento } from "@/lib/empresa/atual";
 import { cor, aplicarTags } from "@/lib/orcamentos/tipos";
 import { excluirAnotacaoAcao } from "@/lib/orcamentos/acoes";
@@ -43,6 +43,7 @@ export default async function VerCompra({ params, searchParams }: { params: Prom
       itens: { orderBy: { ordem: "asc" }, include: { produto: { select: { id: true, codigo: true, nome: true, unidade: true } } } },
       servicos: { orderBy: { ordem: "asc" }, include: { servico: { select: { id: true, codigo: true, nome: true } } } },
       historico: { orderBy: { createdAt: "desc" } },
+      carteiraFechamento: { select: { id: true, mes: true, parcelas: true } },
     },
   });
   if (!c) notFound();
@@ -165,6 +166,15 @@ export default async function VerCompra({ params, searchParams }: { params: Prom
                 {([["Produtos", c.totalProdutos], ["Serviços", c.totalServicos], ["Frete", c.frete], ["Impostos", c.impostos], ["Desconto", c.desconto], ["Total", c.total]] as [string, unknown][]).map(([r, x]) => <div key={r}><div className="text-slate-500">{r}</div><div className={`font-semibold ${r === "Total" ? "text-[18px] text-marca" : "text-[15px]"}`}>{brl(Number(x))}</div></div>)}
               </div>
               {(!c.freteNoTotal && Number(c.frete) > 0) || (!c.impostosNoTotal && Number(c.impostos) > 0) ? <p className="px-1 text-[12px] text-slate-500">{!c.freteNoTotal && Number(c.frete) > 0 ? "O frete não soma ao total. " : ""}{!c.impostosNoTotal && Number(c.impostos) > 0 ? "Os impostos não somam ao total." : ""}</p> : null}
+              {c.carteiraValor !== null && (
+                <div className="cartao border-l-4 border-l-marca p-3 text-[13px]">
+                  <b>Em carteira: {brl(Number(c.carteiraValor))}</b>{" "}
+                  {c.carteiraFechamento
+                    ? <>· entrou no fechamento de {rotuloMesCurto(c.carteiraFechamento.mes.toISOString().slice(0, 7))} em {c.carteiraFechamento.parcelas}x. </>
+                    : <>· o fornecedor faz carteira: o valor entra no fechamento do mês e vira as parcelas. </>}
+                  <Link href={c.carteiraFechamento ? `/financeiro/carteira#f-${c.carteiraFechamento.id}` : "/financeiro/carteira"} className="text-marca hover:underline">Ver carteira</Link>
+                </div>
+              )}
               {lancamentos.length ? (
                 <div className="grid gap-2 sm:grid-cols-2">
                   {lancamentos.map((l) => {
@@ -180,7 +190,7 @@ export default async function VerCompra({ params, searchParams }: { params: Prom
                     );
                   })}
                 </div>
-              ) : c.parcelas.length ? (
+              ) : c.carteiraValor !== null ? null : c.parcelas.length ? (
                 <div className="cartao overflow-x-auto">
                   <p className="px-4 pt-3 text-[12px] text-slate-500">{c.financeiroNoLegado ? "Compra migrada do Gestão Click: as contas a pagar em aberto vieram do backup." : "Esta situação não lança o financeiro: as parcelas viram contas a pagar quando a compra for para uma situação que lança."}</p>
                   <table className="tabela"><thead><tr><th>Parcela</th><th>Vencimento</th><th className="text-right">Valor</th><th>Forma</th><th>Observação</th></tr></thead>

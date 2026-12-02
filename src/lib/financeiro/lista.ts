@@ -29,6 +29,7 @@ export function origemConta(l: { id?: string; origemTipo: string | null; origemI
   if (l.origemTipo === "VENDA") return { href: `/vendas/${l.origemId}${q}`, icone: "carrinho", rotulo: "Ver venda" };
   if (l.origemTipo === "OS") return { href: `/os/${l.origemId}${q}`, icone: "os", rotulo: "Ver OS" };
   if (l.origemTipo === "COMPRA") return { href: `/compras/${l.origemId}${q}`, icone: "carrinho", rotulo: "Ver compra" };
+  if (l.origemTipo === "CARTEIRA") return { href: `/financeiro/carteira#f-${l.origemId}`, icone: "carrinho", rotulo: "Ver fechamento da carteira" };
   return null;
 }
 

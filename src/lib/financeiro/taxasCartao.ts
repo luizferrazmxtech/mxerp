@@ -77,6 +77,19 @@ export const TAXAS_PAGSEGURO: TabelaTaxas = {
   acrescimoMes: 1.71,
 };
 
+/**
+ * Maquininha da Route 66 (fornecedor), vendas presenciais, tabela enviada em 01/12/2026. Tudo cai na hora como
+ * crédito com a Route 66 (sem antecipação: o parcelamento já está na taxa). Amex e Hiper não têm débito.
+ */
+export const TAXAS_ROUTE66: TabelaTaxas = {
+  grupos: [
+    { nome: "Visa e Mastercard (na hora)", bandeiras: ["Visa", "Mastercard"], prazoCredito: 0, prazoDebito: 0, debito: 1.2, intermediacao: colunaIntermediacao(2.11, 2.47, 2.75), parcelamento: Array(MAX_VEZES).fill(0) },
+    { nome: "Elo (na hora)", bandeiras: ["Elo"], prazoCredito: 0, prazoDebito: 0, debito: 1.25, intermediacao: colunaIntermediacao(2.56, 2.82, 3.1), parcelamento: Array(MAX_VEZES).fill(0) },
+    { nome: "Amex e Hiper (na hora)", bandeiras: ["American Express", "Hipercard", "Outras"], prazoCredito: 0, prazoDebito: 0, debito: null, intermediacao: colunaIntermediacao(3, 3.5, 4), parcelamento: Array(MAX_VEZES).fill(0) },
+  ],
+  acrescimoMes: null,
+};
+
 export type TipoCartao = "CREDITO" | "DEBITO";
 /** Pelo código do meio de pagamento da NF-e: 03 crédito, 04 débito. */
 export const tipoCartao = (tPag: string | null | undefined): TipoCartao | null => (tPag === "03" ? "CREDITO" : tPag === "04" ? "DEBITO" : null);

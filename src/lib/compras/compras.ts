@@ -1,10 +1,8 @@
-import { centroPorNome } from "@/lib/financeiro/plano";
 import { completarFiscal } from "./produtoDaNota";
 import { Prisma, type PapelUsuario, type SituacaoCompraConfig } from "@prisma/client";
 import { prisma, type Tx } from "@/lib/db";
 import { entrada, saida } from "@/lib/estoque/estoque";
-import { cancelarRecebimentos } from "@/lib/financeiro/lancamentos";
-import { categoria, garantirPadroes } from "@/lib/financeiro/padroes";
+import { CarteiraError, compraTemFinanceiro, desfazerFinanceiroCompra, lancarFinanceiroCompra } from "./carteira";
 import { chaveDoc, numeroEmUso, proximoDocLivre, subirSequencia } from "@/lib/sequencia";
 import { parseDia, periodoDia } from "@/lib/datas";
 import { descontoLinha, lerNumero } from "@/lib/orcamentos/tipos";
@@ -76,34 +74,41 @@ async function estornarEstoque(tx: Tx, compraId: string, usuarioId?: string) {
   await tx.compra.update({ where: { id: compraId }, data: { recebida: false } });
 }
 
-/** Parcelas da compra em contas a pagar. Compras migradas já lançadas no Gestão Click não lançam de novo: as contas em aberto vêm do backup. */
+/**
+ * Parcelas da compra em contas a pagar. Compras migradas já lançadas no Gestão Click não lançam de novo: as contas em aberto vêm do backup.
+ * Fornecedor que faz carteira e crédito com o fornecedor (maquininha): ver src/lib/compras/carteira.ts.
+ */
 async function lancarPagar(tx: Tx, compraId: string) {
   const c = await tx.compra.findUniqueOrThrow({ where: { id: compraId }, include: { parcelas: { orderBy: { numero: "asc" } } } });
   if (c.financeiroNoLegado || !(Number(c.total) > 0)) return;
-  await garantirPadroes(tx);
-  const centro = await centroPorNome(tx, c.centroCusto);
-  const cat = await categoria(tx, c.tipo === "SERVICO" ? "Serviços de terceiros" : "Compra de mercadorias (estoque)", "PAGAR");
   const parcelas = c.parcelas.length ? c.parcelas : [{ numero: 1, vencimento: c.data, valor: c.total, formaPagamentoId: c.formaPagamentoId }];
-  for (const p of parcelas)
-    await tx.lancamento.create({
-      data: {
-        tipo: "PAGAR", descricao: parcelas.length > 1 ? `Compra de nº ${c.numero} (${p.numero}/${parcelas.length})` : `Compra de nº ${c.numero}`,
-        pessoaId: c.fornecedorId, categoriaId: cat.id, formaPagamentoId: p.formaPagamentoId ?? c.formaPagamentoId, valor: p.valor,
-        vencimento: p.vencimento, competencia: c.data, parcela: p.numero, totalParcelas: parcelas.length, origemTipo: "COMPRA", origemId: c.id, centroCustoId: centro, empresaId: c.empresaId,
-      },
-    });
+  try {
+    await lancarFinanceiroCompra(tx, c, parcelas);
+  } catch (e) {
+    if (e instanceof CarteiraError) throw new CompraError(e.message);
+    throw e;
+  }
+}
+
+async function desfazerPagar(tx: Tx, compraId: string, forcar?: boolean) {
+  try {
+    await desfazerFinanceiroCompra(tx, compraId, forcar);
+  } catch (e) {
+    if (e instanceof CarteiraError) throw new CompraError(e.message);
+    throw e;
+  }
 }
 
 /** Passa a compra para a situação `para`: entra/estorna o estoque e lança/cancela as contas a pagar. */
 async function aplicar(tx: Tx, compraId: string, para: SituacaoCompraConfig, opts: { refazerItens?: () => Promise<void>; refazerFinanceiro?: boolean; forcar?: boolean; usuarioId?: string }) {
   const c = await tx.compra.findUniqueOrThrow({ where: { id: compraId }, select: { recebida: true } });
-  const temLanc = (await tx.lancamento.count({ where: { origemTipo: "COMPRA", origemId: compraId } })) > 0;
-  if (temLanc && (!lancaFinanceiro(para.lancamento) || opts.refazerFinanceiro)) await cancelarRecebimentos(tx, "COMPRA", compraId, opts.forcar);
+  const temLanc = await compraTemFinanceiro(tx, compraId);
+  if (temLanc && (!lancaFinanceiro(para.lancamento) || opts.refazerFinanceiro)) await desfazerPagar(tx, compraId, opts.forcar);
   const quer = lancaEstoque(para.lancamento);
   if (c.recebida && (!quer || opts.refazerItens)) await estornarEstoque(tx, compraId, opts.usuarioId);
   if (opts.refazerItens) await opts.refazerItens();
   if (quer && (!c.recebida || opts.refazerItens)) await lancarEstoque(tx, compraId, opts.usuarioId);
-  const aindaTem = (await tx.lancamento.count({ where: { origemTipo: "COMPRA", origemId: compraId } })) > 0;
+  const aindaTem = await compraTemFinanceiro(tx, compraId);
   if (lancaFinanceiro(para.lancamento) && !aindaTem) await lancarPagar(tx, compraId);
   await tx.compra.update({ where: { id: compraId }, data: { situacaoId: para.id } });
 }
@@ -263,7 +268,7 @@ export async function alterarSituacaoCompra(id: string, situacaoId: string, u: U
 export async function excluirCompra(id: string, u: Usuario, opts: { forcar?: boolean } = {}) {
   return prisma.$transaction(async (tx) => {
     const c = await travar(tx, id);
-    await cancelarRecebimentos(tx, "COMPRA", id, opts.forcar);
+    await desfazerPagar(tx, id, opts.forcar);
     if (c.recebida) await estornarEstoque(tx, id, u.id);
     await tx.anexo.deleteMany({ where: { entidade: "COMPRA", entidadeId: id } });
     await tx.anotacao.deleteMany({ where: { entidade: "COMPRA", entidadeId: id } });
