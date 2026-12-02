@@ -21,7 +21,7 @@ beforeAll(() => {
 });
 
 beforeEach(async () => {
-  await prisma.$executeRawUnsafe(`TRUNCATE "Compra","CarteiraFechamento","FornecedorCarteira","Lancamento","Reserva","MovimentoEstoque","Saldo","ItemFornecedor","Produto","Local","Deposito","Sequencia" CASCADE`);
+  await prisma.$executeRawUnsafe(`TRUNCATE "Compra","CarteiraFechamento","Lancamento","Reserva","MovimentoEstoque","Saldo","ItemFornecedor","Produto","Local","Deposito","Sequencia" CASCADE`);
   await prisma.formaPagamento.deleteMany({ where: { OR: [{ nome: { startsWith: "Maquininha" } }, { nome: { startsWith: "Crédito" } }] } });
   await prisma.contaBancaria.deleteMany({ where: { fornecedorId: { not: null } } });
   await prisma.$executeRawUnsafe(`TRUNCATE "Pessoa" CASCADE`);
@@ -49,58 +49,60 @@ const pagar = (id: string) => prisma.lancamento.findMany({ where: { origemTipo: 
 const dia = (s: string) => new Date(`${s}T00:00:00Z`);
 
 describe("carteira de fornecedores", () => {
-  it("compra de quem faz carteira não gera contas soltas, aparece parcelada no fluxo e o fechamento cria as parcelas", async () => {
-    await cart.salvarCarteiraFornecedor({ fornecedorId: forn, parcelas: 10, diasPrimeira: 30, ativa: true });
-    const a = await cmp.salvarCompra(dados({ total: 1000 }), u);
-    const b = await cmp.salvarCompra(dados({ total: 500, data: "2026-11-28" }), u);
-    const dez = await cmp.salvarCompra(dados({ total: 300, data: "2026-12-01" }), u);
+  it("compra com a forma Carteira não gera conta a pagar, soma no saldo do fornecedor e o acordo junta e parcela", async () => {
+    await prisma.$transaction((tx) => garantirPadroes(tx));
+    const carteira = await prisma.formaPagamento.findFirstOrThrow({ where: { nome: "Carteira do fornecedor" } });
+    expect(carteira.carteiraFornecedor).toBe(true);
+    const naCarteira = (m: Partial<Dados> & { total?: number }) => dados({ condicao: "AVISTA", formaPagamentoId: carteira.id, parcelas: [], ...m });
+    const a = await cmp.salvarCompra(naCarteira({ total: 1000 }), u);
+    const b = await cmp.salvarCompra(naCarteira({ total: 500, data: "2026-11-28" }), u);
+    const c = await cmp.salvarCompra(naCarteira({ total: 300, data: "2026-12-01" }), u);
+    const normal = await cmp.salvarCompra(dados({ total: 200 }), u); // boleto normal: contas a pagar
     expect(await pagar(a.id)).toHaveLength(0);
-    expect(Number((await prisma.compra.findUniqueOrThrow({ where: { id: b.id } })).carteiraValor)).toBe(500);
+    expect(await pagar(normal.id)).toHaveLength(2);
 
-    const abertos = await cart.carteiraEmAberto();
-    expect(abertos.map((g) => [g.mes, g.total, g.compras.length])).toEqual([["2026-11", 1500, 2], ["2026-12", 300, 1]]);
-
-    // previsão: 1.500 em 10x, a 1ª 30 dias depois de 30/11 (30/12) e depois todo mês
+    expect((await cart.carteiraEmAberto()).map((g) => [g.fornecedor, g.total, g.compras.length])).toEqual([["Passalacqua", 1800, 3]]);
+    // fluxo: a carteira não tem data, vem à parte
     const f = await fluxoCaixa({ de: dia("2026-12-01"), ate: dia("2027-01-31"), hoje: dia("2026-12-02") });
-    const prev = f.linhas.filter((l) => l.origemTipo === "PREVISAO_CARTEIRA");
-    expect(prev.map((l) => [l.data.toISOString().slice(0, 10), l.valor])).toEqual([["2026-12-30", 150], ["2027-01-30", 150], ["2027-01-30", 30]]);
-    expect(f.aPagar).toBe(330);
+    expect(f.emCarteira).toBe(1800);
+    expect(f.aPagar).toBe(200);
 
-    // fecha novembro em 3x (o nº de parcelas varia)
-    await expect(cmp.excluirCompra(a.id, u)).resolves.toBeTruthy();
-    const a2 = await cmp.salvarCompra(dados({ total: 1000 }), u);
-    const r = await cart.fecharCarteira({ fornecedorId: forn, mes: "2026-11", parcelas: 3, primeiroVencimento: dia("2026-12-15") }, u);
+    // acordo: junta só a e b em 3x
+    const r = await cart.parcelarCarteira({ fornecedorId: forn, compraIds: [a.id, b.id], parcelas: 3, primeiroVencimento: dia("2026-12-15") }, u);
     expect(r).toMatchObject({ total: 1500, quantidade: 2 });
     const parcelas = await prisma.lancamento.findMany({ where: { origemTipo: "CARTEIRA" }, orderBy: { parcela: "asc" } });
     expect(parcelas.map((l) => [l.descricao, l.vencimento.toISOString().slice(0, 10), Number(l.valor)])).toEqual([
-      ["Carteira Passalacqua Nov/26 (1/3)", "2026-12-15", 500], ["Carteira Passalacqua Nov/26 (2/3)", "2027-01-15", 500], ["Carteira Passalacqua Nov/26 (3/3)", "2027-02-15", 500],
+      ["Carteira Passalacqua (1/3)", "2026-12-15", 500], ["Carteira Passalacqua (2/3)", "2027-01-15", 500], ["Carteira Passalacqua (3/3)", "2027-02-15", 500],
     ]);
-    expect((await cart.carteiraEmAberto()).map((g) => g.mes)).toEqual(["2026-12"]);
-    // compra já fechada não deixa cancelar
-    await expect(cmp.alterarSituacaoCompra(a2.id, "sc_cancelada", u)).rejects.toThrow(/fechamento da carteira/);
+    expect((await cart.carteiraEmAberto())[0]).toMatchObject({ total: 300 });
+    // compra já parcelada não deixa cancelar
+    await expect(cmp.alterarSituacaoCompra(a.id, "sc_cancelada", u)).rejects.toThrow(/parcelamento da carteira/);
+    // compra ainda em carteira cancela e sai da carteira
+    await cmp.alterarSituacaoCompra(c.id, "sc_cancelada", u);
+    expect(await cart.carteiraEmAberto()).toEqual([]);
 
     await cart.desfazerFechamento(r.fechamento.id);
     expect(await prisma.lancamento.count({ where: { origemTipo: "CARTEIRA" } })).toBe(0);
-    expect((await cart.carteiraEmAberto()).map((g) => g.total)).toEqual([1500, 300]);
-    await cmp.alterarSituacaoCompra(a2.id, "sc_cancelada", u);
-    expect((await prisma.compra.findUniqueOrThrow({ where: { id: a2.id } })).carteiraValor).toBeNull();
-    expect(dez.id).toBeTruthy();
+    expect((await cart.carteiraEmAberto())[0]).toMatchObject({ total: 1500 });
+    await cmp.alterarSituacaoCompra(a.id, "sc_cancelada", u);
+    expect((await prisma.compra.findUniqueOrThrow({ where: { id: a.id } })).carteiraValor).toBeNull();
+    await expect(cart.parcelarCarteira({ fornecedorId: forn, compraIds: [a.id, b.id], parcelas: 2, primeiroVencimento: dia("2026-12-15") }, u)).rejects.toThrow(/não está mais na carteira/);
   });
 
-  it("passa para a carteira as compras de novembro que já tinham contas a pagar soltas", async () => {
+  it("passa para a carteira as compras do período que já tinham contas a pagar soltas", async () => {
     const a = await cmp.salvarCompra(dados({ total: 800 }), u);
     const pago = await cmp.salvarCompra(dados({ total: 200 }), u);
+    const fora = await cmp.salvarCompra(dados({ total: 100, data: "2026-10-31" }), u);
     expect(await pagar(a.id)).toHaveLength(2);
     const caixa = await prisma.contaBancaria.findFirstOrThrow({ where: { nome: "Caixa" } });
     await prisma.lancamento.updateMany({ where: { origemId: pago.id, parcela: 1 }, data: { pagoEm: dia("2026-11-20"), valorPago: 100, contaBancariaId: caixa.id } });
 
-    await cart.salvarCarteiraFornecedor({ fornecedorId: forn, parcelas: 5, diasPrimeira: 10, ativa: true });
-    expect(await cart.candidatasCarteira(forn, "2026-11")).toEqual({ quantidade: 2, valor: 900 });
-    const r = await cart.passarParaCarteira(forn, "2026-11");
+    const r = await cart.passarParaCarteira(forn, dia("2026-11-01"), dia("2026-11-30"));
     expect(r).toMatchObject({ passadas: 1, valor: 800 });
     expect(r.puladas).toHaveLength(1);
     expect(await pagar(a.id)).toHaveLength(0);
-    expect((await cart.carteiraEmAberto())[0]).toMatchObject({ total: 800, parcelas: 5 });
+    expect(await pagar(fora.id)).toHaveLength(2);
+    expect((await cart.carteiraEmAberto())[0]).toMatchObject({ total: 800 });
   });
 });
 

@@ -232,7 +232,6 @@ model Pessoa {
   updatedAt            DateTime         @updatedAt
 
   enderecos           PessoaEndereco[]
-  carteiras           FornecedorCarteira[]
   fechamentosCarteira CarteiraFechamento[]
   contasCredito       ContaBancaria[]      @relation("ContaCreditoFornecedor")
   itensFornecidos     ItemFornecedor[]
@@ -1345,7 +1344,7 @@ model Compra {
   cotacaoId            String?
   idLegado             String?               @unique
   financeiroNoLegado   Boolean               @default(false) // migrada já com as contas lançadas no Gestão Click (não lança de novo)
-  /// fornecedor que faz carteira: o valor da compra que ficou "em carteira" (sem conta a pagar própria) até o fechamento do mês
+  /// paga com forma "carteira": o valor que ficou na carteira do fornecedor (sem conta a pagar própria) até o acordo
   carteiraValor        Decimal?              @db.Decimal(14, 2)
   carteiraFechamentoId String?
   carteiraFechamento   CarteiraFechamento?   @relation(fields: [carteiraFechamentoId], references: [id], onDelete: SetNull)
@@ -1728,30 +1727,32 @@ model Boleto {
 }
 
 model FormaPagamento {
-  id              String             @id @default(cuid())
-  empresaId       String             @default("") // empresa dona ("" = a principal, a primeira cadastrada)
-  nome            String
-  tPag            String // código do meio de pagamento na NF-e (01 dinheiro, 03 crédito, 17 PIX...)
-  taxa            Decimal            @default(0) @db.Decimal(7, 4)
-  diasPrazo       Int                @default(0)
-  ativa           Boolean            @default(true)
-  boletoInter     Boolean            @default(false) // parcelas desta forma viram boleto registrado no Banco Inter
-  pagseguro       Boolean            @default(false) // recebida pelo PagSeguro (maquininha/PIX): conciliada pelo EDI com a taxa real
-  contaBancariaId String? // conta onde cai o recebimento à vista (vazio = Caixa)
+  id                 String             @id @default(cuid())
+  empresaId          String             @default("") // empresa dona ("" = a principal, a primeira cadastrada)
+  nome               String
+  tPag               String // código do meio de pagamento na NF-e (01 dinheiro, 03 crédito, 17 PIX...)
+  taxa               Decimal            @default(0) @db.Decimal(7, 4)
+  diasPrazo          Int                @default(0)
+  ativa              Boolean            @default(true)
+  boletoInter        Boolean            @default(false) // parcelas desta forma viram boleto registrado no Banco Inter
+  /// compra paga com esta forma não gera conta a pagar: o valor fica na carteira do fornecedor até o acordo (src/lib/compras/carteira.ts)
+  carteiraFornecedor Boolean            @default(false)
+  pagseguro          Boolean            @default(false) // recebida pelo PagSeguro (maquininha/PIX): conciliada pelo EDI com a taxa real
+  contaBancariaId    String? // conta onde cai o recebimento à vista (vazio = Caixa)
   /// cartão: taxas por grupo de bandeiras e nº de vezes (src/lib/financeiro/taxasCartao.ts); {} = sem tabela, usa `taxa`
-  taxas           Json               @default("{}")
-  categoriaTaxaId String? // plano de contas da despesa com a taxa (vazio = "<conta de destino> taxas")
-  pagamentos      VendaPagamento[]
-  lancamentos     Lancamento[]
-  orcamentos      Orcamento[]
-  parcelasOrc     OrcamentoParcela[]
-  vendas          Venda[]            @relation("VendaForma")
-  parcelasVen     VendaParcela[]
-  ordens          OrdemServico[]     @relation("OsForma")
-  parcelasOs      OsParcela[]
-  compras         Compra[]           @relation("CompraForma")
-  parcelasCompra  CompraParcela[]
-  contratos       Contrato[]
+  taxas              Json               @default("{}")
+  categoriaTaxaId    String? // plano de contas da despesa com a taxa (vazio = "<conta de destino> taxas")
+  pagamentos         VendaPagamento[]
+  lancamentos        Lancamento[]
+  orcamentos         Orcamento[]
+  parcelasOrc        OrcamentoParcela[]
+  vendas             Venda[]            @relation("VendaForma")
+  parcelasVen        VendaParcela[]
+  ordens             OrdemServico[]     @relation("OsForma")
+  parcelasOs         OsParcela[]
+  compras            Compra[]           @relation("CompraForma")
+  parcelasCompra     CompraParcela[]
+  contratos          Contrato[]
 
   @@unique([empresaId, nome])
 }
@@ -2720,30 +2721,13 @@ model FavorecidoExtrato {
   updatedAt    DateTime  @updatedAt
 }
 
-/// Fornecedor que faz carteira (ex.: Passalacqua, Route 66): as compras do mês (dia 1 ao último dia) são juntadas
-/// e viram um só financeiro parcelado, sem juros. Por empresa. Os números aqui são o padrão da previsão no fluxo
-/// de caixa; no fechamento escolhe-se o nº de parcelas de verdade.
-model FornecedorCarteira {
-  id            String   @id @default(cuid())
-  empresaId     String   @default("") // empresa dona ("" = a principal, a primeira cadastrada)
-  fornecedorId  String
-  fornecedor    Pessoa   @relation(fields: [fornecedorId], references: [id], onDelete: Cascade)
-  parcelas      Int      @default(10)
-  diasPrimeira  Int      @default(30) // 1ª parcela: dias depois do último dia do mês
-  ativa         Boolean  @default(true)
-  createdAt     DateTime @default(now())
-  updatedAt     DateTime @updatedAt
-
-  @@unique([empresaId, fornecedorId])
-}
-
-/// Fechamento da carteira de um fornecedor num mês: as compras em carteira viram as parcelas (Lancamento origemTipo CARTEIRA).
+/// Acordo da carteira com o fornecedor: as compras em carteira escolhidas são juntadas e divididas nas parcelas (Lancamento origemTipo CARTEIRA).
 model CarteiraFechamento {
   id           String   @id @default(cuid())
   empresaId    String? // loja (CNPJ) dona do registro
   fornecedorId String
   fornecedor   Pessoa   @relation(fields: [fornecedorId], references: [id])
-  mes          DateTime @db.Date // 1º dia do mês das compras
+  data         DateTime @default(now()) @db.Date // dia do acordo
   total        Decimal  @db.Decimal(14, 2)
   parcelas     Int
   usuarioNome  String?

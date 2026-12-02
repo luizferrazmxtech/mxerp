@@ -2,7 +2,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
-import { diaSP, rotuloMesCurto } from "@/lib/datas";
+import { diaSP } from "@/lib/datas";
 import { empresaDoDocumento } from "@/lib/empresa/atual";
 import { cor, aplicarTags } from "@/lib/orcamentos/tipos";
 import { excluirAnotacaoAcao } from "@/lib/orcamentos/acoes";
@@ -43,7 +43,7 @@ export default async function VerCompra({ params, searchParams }: { params: Prom
       itens: { orderBy: { ordem: "asc" }, include: { produto: { select: { id: true, codigo: true, nome: true, unidade: true } } } },
       servicos: { orderBy: { ordem: "asc" }, include: { servico: { select: { id: true, codigo: true, nome: true } } } },
       historico: { orderBy: { createdAt: "desc" } },
-      carteiraFechamento: { select: { id: true, mes: true, parcelas: true } },
+      carteiraFechamento: { select: { id: true, data: true, parcelas: true } },
     },
   });
   if (!c) notFound();
@@ -170,8 +170,8 @@ export default async function VerCompra({ params, searchParams }: { params: Prom
                 <div className="cartao border-l-4 border-l-marca p-3 text-[13px]">
                   <b>Em carteira: {brl(Number(c.carteiraValor))}</b>{" "}
                   {c.carteiraFechamento
-                    ? <>· entrou no fechamento de {rotuloMesCurto(c.carteiraFechamento.mes.toISOString().slice(0, 7))} em {c.carteiraFechamento.parcelas}x. </>
-                    : <>· o fornecedor faz carteira: o valor entra no fechamento do mês e vira as parcelas. </>}
+                    ? <>· parcelada em {dia(c.carteiraFechamento.data)} em {c.carteiraFechamento.parcelas}x. </>
+                    : <>· sem conta a pagar própria: o valor soma na carteira do fornecedor até o acordo do parcelamento. </>}
                   <Link href={c.carteiraFechamento ? `/financeiro/carteira#f-${c.carteiraFechamento.id}` : "/financeiro/carteira"} className="text-marca hover:underline">Ver carteira</Link>
                 </div>
               )}

@@ -2,14 +2,14 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { sqlDaEstrutura, sqlDaLoja } from "@/lib/empresa/loja";
 import { somarDias } from "@/lib/datas";
-import { previsaoCarteira } from "@/lib/compras/carteira";
+import { totalEmCarteira } from "@/lib/compras/carteira";
 
 /**
  * Fluxo de caixa (como o do Gestão Click): o realizado vem dos lançamentos baixados (data do pagamento e valor
  * pago, na conta onde caiu), o previsto vem das contas em aberto pelo vencimento. Transferências entre contas
  * entram quando o filtro é uma conta só (dinheiro saindo/entrando dela) e somem no total de todas as contas.
  * Crédito com fornecedor (maquininha da Route 66) não é dinheiro em banco: só aparece filtrando a conta dele.
- * A carteira de fornecedores ainda não fechada entra no previsto já parcelada (src/lib/compras/carteira.ts).
+ * A carteira de fornecedores ainda sem acordo não tem data: vem num total à parte (emCarteira), fora do previsto por dia.
  */
 export type LinhaFluxo = {
   id: string; data: Date; tipo: "RECEBER" | "PAGAR"; descricao: string; pessoa: string | null; categoria: string; centro: string | null;
@@ -64,14 +64,7 @@ export async function fluxoCaixa(f: FiltroFluxo) {
     valor: Number(realizado ? l.valorPago ?? l.valor : l.valor), realizado, vencido: !realizado && l.vencimento < f.hoje, transferencia: !!l.transferenciaId,
     origemTipo: l.origemTipo, origemId: l.origemId, empresaId: l.empresaId,
   });
-  // carteira dos fornecedores ainda não fechada: as parcelas previstas pelo padrão de cada um (sem conta nem centro)
-  const carteira = todasContas && !f.centroCustoId
-    ? (await previsaoCarteira()).filter((p) => p.data >= f.de && p.data < fim(f.ate)).map((p): LinhaFluxo => ({
-        id: p.id, data: p.data, tipo: "PAGAR", descricao: p.descricao, pessoa: p.fornecedor, categoria: "Carteira de fornecedores (previsão)", centro: null,
-        conta: null, valor: p.valor, realizado: false, vencido: false, transferencia: false, origemTipo: "PREVISAO_CARTEIRA", origemId: null, empresaId: null,
-      }))
-    : [];
-  const linhas = [...realizados.map((l) => linha(l, true)), ...previstos.map((l) => linha(l, false)), ...carteira]
+  const linhas = [...realizados.map((l) => linha(l, true)), ...previstos.map((l) => linha(l, false))]
     .sort((a, b) => a.data.getTime() - b.data.getTime() || Number(b.realizado) - Number(a.realizado));
 
   const soma = (ls: LinhaFluxo[], tipo: "RECEBER" | "PAGAR") => Math.round(ls.filter((l) => l.tipo === tipo).reduce((s, l) => s + l.valor, 0) * 100) / 100;
@@ -98,6 +91,8 @@ export async function fluxoCaixa(f: FiltroFluxo) {
     saldoAnterior, recebido, pago, aReceber, aPagar, saldo,
     saldoPrevisto: Math.round((saldo + aReceber - aPagar) * 100) / 100,
     atrasadoReceber: atrasado.receber, atrasadoPagar: atrasado.pagar,
+    // compras na carteira dos fornecedores ainda sem acordo de parcelamento (a pagar, sem data)
+    emCarteira: todasContas && !f.centroCustoId ? await totalEmCarteira() : 0,
     linhas, dias,
   };
 }

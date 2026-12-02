@@ -61,6 +61,7 @@ export default async function FormasPagamento({ searchParams }: { searchParams: 
             <div className="mt-3 grid gap-3 md:grid-cols-6">
               <label><span className="rotulo">Situação</span><select name="ativa" defaultValue={editando?.ativa === false ? "0" : "1"} className="campo"><option value="1">Ativa</option><option value="0">Inativa</option></select></label>
               <label className="md:col-span-2"><span className="rotulo">Boleto pelo Banco Inter</span><select name="boletoInter" defaultValue={editando?.boletoInter ? "1" : "0"} className="campo"><option value="0">Não</option><option value="1">Sim, as parcelas viram boleto registrado</option></select></label>
+              <label className="md:col-span-3"><span className="rotulo">Carteira do fornecedor (compras)</span><select name="carteiraFornecedor" defaultValue={editando?.carteiraFornecedor ? "1" : "0"} className="campo"><option value="0">Não</option><option value="1">Sim, a compra não gera conta a pagar: o valor vai para a carteira do fornecedor</option></select></label>
             </div>
           </Bloco>
           {ex && ex.taxa > 0 && <p className="mb-2 text-[12px] text-slate-500">Hoje: R$ 100,00 à vista paga {pct(ex.percentual)} de taxa.</p>}

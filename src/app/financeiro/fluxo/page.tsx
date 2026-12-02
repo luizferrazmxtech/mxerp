@@ -121,6 +121,12 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
           {" "}<Link href="/financeiro?periodo=todos&f=vencidos" className="underline">Ver vencidos</Link>
         </p>
       )}
+      {f.emCarteira > 0 && (
+        <p className="mb-3 rounded bg-sky-50 px-3 py-2 text-[12px] text-sky-800">
+          Em carteira com fornecedores, a negociar (a pagar, ainda sem parcelas nem datas; fora do previsto): <b>{brl(f.emCarteira)}</b>.
+          {" "}<Link href="/financeiro/carteira" className="underline">Ver carteira</Link>
+        </p>
+      )}
       {filtro.contaId === undefined && <p className="mb-3 text-[11px] text-slate-500">Com todas as contas, as transferências entre contas não entram (o dinheiro só mudou de lugar). Escolha uma conta para ver o extrato dela com as transferências.</p>}
 
       {aba === "saldo" && <div className="cartao overflow-x-auto"><Extrato linhas={f.linhas} links={links} /></div>}
