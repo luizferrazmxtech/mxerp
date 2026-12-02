@@ -19,6 +19,7 @@ import { dataLocalSP, rotuloTipoAtendimento, totaisOs, type DadosOs } from "@/li
 import { aposExcluirOs, aposMudarOs } from "@/lib/agenda/google";
 import { estadoEstoque } from "@/lib/os/os";
 import { resumoAlteracoes } from "@/lib/os/alteracoes";
+import { trocarClienteDasContas } from "@/lib/financeiro/clienteDasContas";
 import { cadaPalavra, contem, numeroPalavra } from "@/lib/busca/palavras";
 
 /**
@@ -365,6 +366,10 @@ export async function salvarOrdem(d: DadosOs, u: Usuario, id?: string, opts: { p
           if (e) await tx.osItemProduto.update({ where: { id: e.id }, data: { ordem: i, detalhes: t(l.detalhes), tipoValorId: t(l.tipoValorId), valorUnit: D(n(l.valorUnit)), desconto: D(descontoLinha(n(l.quantidade) * n(l.valorUnit), l.desconto, l.descontoPct)), subtotal: D(subtotalProduto(l)) } });
         }
         await aplicar(tx, id, estadoAtual(atual), para, { ...opts, usuarioId: u.id, usuarioNome: u.nome, refazerFinanceiro: mudouFin });
+      }
+      if (atual.clienteId !== d.clienteId) {
+        const ficaram = await trocarClienteDasContas(tx, "OS", id, d.clienteId);
+        mudancas.push(ficaram ? `cliente trocado; ${ficaram} conta(s) com boleto já registrado ficaram no cliente anterior` : "cliente trocado também nas contas a receber");
       }
       await tx.osHistorico.create({ data: { osId: id, descricao: (atual.situacaoId !== para.id ? `OS alterada e levada para "${para.nome}"` : "OS alterada") + (mudancas.length ? `: ${mudancas.join("; ")}` : ""), situacao: para.nome, usuarioNome: u.nome, usuarioId: u.id } });
       return tx.ordemServico.findUniqueOrThrow({ where: { id } });

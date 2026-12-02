@@ -160,6 +160,18 @@ describe("boletos do Inter", () => {
     expect(f.cobrancas.size).toBe(1);
   });
 
+  it("cliente trocado na venda depois de lançada: o boleto sai no nome do cliente atual", async () => {
+    const f = interFalso();
+    const antigo = await prisma.pessoa.create({ data: { nome: "Marilia Sem Cadastro", cliente: true } });
+    const v = await prisma.venda.create({ data: { numero: 9263, clienteId: cliente, data: hoje, canal: "Presencial" } });
+    const l = await parcela({ pessoaId: antigo.id, origemId: v.id });
+    const b = await bol.emitirBoleto(l.id, { cliente: f.cliente() });
+    expect(b.situacao).not.toBe("ERRO");
+    expect((await prisma.lancamento.findUniqueOrThrow({ where: { id: l.id } })).pessoaId).toBe(cliente);
+    const doc = (f.chamadas.find((c) => c.metodo === "POST")!.corpo as { pagador: { nome: string } }).pagador.nome;
+    expect(doc).not.toContain("Marilia");
+  });
+
   it("baixa a conta quando o boleto é pago, na data do pagamento, com juros, e amarra o extrato", async () => {
     const f = interFalso();
     const l = await parcela();

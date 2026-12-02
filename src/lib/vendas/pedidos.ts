@@ -16,6 +16,7 @@ import { cadaPalavra, contem, numeroPalavra } from "@/lib/busca/palavras";
 import { liberarOrcamentos, previaOrcamentos } from "@/lib/orcamentos/vinculos";
 import { ATIVOS as BOLETOS_ATIVOS } from "@/lib/financeiro/boletos";
 import { tituloAgrupado } from "@/lib/financeiro/agrupar";
+import { trocarClienteDasContas } from "@/lib/financeiro/clienteDasContas";
 
 /**
  * Pedido de venda completo (padrão Gestão Click). A situação configurável decide o que acontece:
@@ -227,7 +228,13 @@ export async function salvarPedido(d: DadosPedido, u: Usuario, id?: string, opts
         await tx.vendaItemServico.createMany({ data: servicos.map((l, i) => ({ vendaId: id, ordem: i, servicoId: l.servicoId, detalhes: t(l.detalhes), quantidade: new Prisma.Decimal(n(l.quantidade)), valorUnit: D(n(l.valorUnit)), desconto: D(descontoLinha(n(l.quantidade) * n(l.valorUnit), l.desconto, l.descontoPct)), subtotal: D(subtotalServico(l)) })) });
         await aplicar(tx, id, de, para, { ...opts, usuarioId: u.id || undefined, usuarioNome: u.nome, refazerFinanceiro: mudouFin });
       }
-      await tx.vendaHistorico.create({ data: { vendaId: id, descricao: atual.situacaoId !== para.id ? `Venda alterada e levada para "${para.nome}"` : "Venda alterada", situacao: para.nome, usuarioNome: u.nome } });
+      // cliente trocado: as contas em aberto (sem boleto registrado) passam para o cliente novo
+      let avisoCliente = "";
+      if (atual.clienteId !== d.clienteId) {
+        const ficaram = await trocarClienteDasContas(tx, "VENDA", id, d.clienteId);
+        avisoCliente = ficaram ? ` (cliente trocado; ${ficaram} conta(s) com boleto já registrado ficaram no cliente anterior: cancele o boleto para emitir outro)` : " (cliente trocado também nas contas a receber)";
+      }
+      await tx.vendaHistorico.create({ data: { vendaId: id, descricao: (atual.situacaoId !== para.id ? `Venda alterada e levada para "${para.nome}"` : "Venda alterada") + avisoCliente, situacao: para.nome, usuarioNome: u.nome } });
       return tx.venda.findUniqueOrThrow({ where: { id } });
     }
 

@@ -93,6 +93,21 @@ describe("pedidos de venda (situações configuráveis)", () => {
     await expect(ped.salvarPedido(dados({ condicao: "AVISTA", parcelas: [] }), u, v.id)).rejects.toThrow(/não podem ser editadas/);
   });
 
+  it("trocar o cliente da venda passa as contas em aberto sem boleto registrado para o cliente novo", async () => {
+    const v = await ped.salvarPedido(dados({ situacaoId: "sv_concretizada" }), u);
+    const [l1, l2] = await recebiveis(v.id);
+    // a 1ª parcela já tem boleto no banco (pagador antigo); a 2ª teve um boleto que deu erro
+    await prisma.boleto.create({ data: { lancamentoId: l1.id, token: "t-ativo", seuNumero: "1", valor: l1.valor, vencimento: l1.vencimento, situacao: "A_RECEBER" } });
+    await prisma.boleto.create({ data: { lancamentoId: l2.id, token: "t-erro", seuNumero: "2", valor: l2.valor, vencimento: l2.vencimento, situacao: "ERRO", erro: "Complete o cadastro" } });
+    const novo = (await prisma.pessoa.create({ data: { nome: "Cliente Novo Ltda", cliente: true } })).id;
+    await ped.salvarPedido(dados({ situacaoId: "sv_concretizada", clienteId: novo }), u, v.id);
+    const depois = await recebiveis(v.id);
+    expect(depois.map((x) => x.id)).toEqual([l1.id, l2.id]); // financeiro igual: não refaz as contas
+    expect(depois.map((x) => x.pessoaId)).toEqual([cli, novo]);
+    const h = await prisma.vendaHistorico.findFirst({ where: { vendaId: v.id }, orderBy: { createdAt: "desc" } });
+    expect(h?.descricao).toContain("ficaram no cliente anterior");
+  });
+
   it("parcelas que não fecham com o total são recusadas", async () => {
     await expect(ped.salvarPedido(dados({ parcelas: gerarParcelas(300, 2, "2026-12-01", 30, "") }), u)).rejects.toThrow(/não fecha/);
   });
