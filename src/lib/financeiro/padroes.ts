@@ -9,6 +9,8 @@ export const FORMAS_PADRAO = [
   { nome: "Cartão de crédito", tPag: "03", diasPrazo: 30 },
   { nome: "Boleto", tPag: "15", diasPrazo: 30, boletoInter: true },
   { nome: "Crediário / a prazo", tPag: "05", diasPrazo: 30 },
+  // compras: o valor vai para a carteira do fornecedor (sem conta a pagar) até o acordo do parcelamento
+  { nome: "Carteira do fornecedor", tPag: "99", diasPrazo: 30, carteiraFornecedor: true },
 ];
 
 // `codigo` é a classificação inicial no plano de contas (1 = receitas, 2 = saídas); dá para mudar na tela

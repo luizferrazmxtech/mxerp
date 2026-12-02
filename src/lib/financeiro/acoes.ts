@@ -155,7 +155,7 @@ export async function salvarFormaPagamentoAcao(_: Resultado, form: FormData): Pr
   const data = {
     nome, tPag, taxa, diasPrazo: Math.max(0, Math.trunc(lerNumero(str(form.get("diasPrazo"))) ?? 0)), ativa: form.get("ativa") !== "0",
     contaBancariaId: str(form.get("contaBancariaId")) || null, categoriaTaxaId: str(form.get("categoriaTaxaId")) || null,
-    boletoInter: form.get("boletoInter") === "1", taxas: taxas as unknown as Prisma.InputJsonValue,
+    boletoInter: form.get("boletoInter") === "1", carteiraFornecedor: form.get("carteiraFornecedor") === "1", taxas: taxas as unknown as Prisma.InputJsonValue,
   };
   return tentar(
     async () => {

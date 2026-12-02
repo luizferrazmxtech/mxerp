@@ -50,7 +50,6 @@ const REFERENCIAS = new Set([
 export const MODELOS_ESTRUTURA = new Set([
   "CategoriaFinanceira", "CentroCusto", "FormaPagamento", "ContaBancaria", "RegraConciliacao", "ModeloMensagem",
   "SituacaoOsConfig", "SituacaoVendaConfig", "SituacaoCompraConfig", "SituacaoOrcamento", "CanalVenda", "CampoExtra",
-  "FornecedorCarteira",
 ]);
 /** Guardados por chave: a da principal com a chave pura; a das outras empresas, "chave#emp:<id>". */
 const MODELOS_CHAVE = new Set(["Configuracao", "FavorecidoExtrato"]);
