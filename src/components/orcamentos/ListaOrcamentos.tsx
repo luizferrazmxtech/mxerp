@@ -18,6 +18,7 @@ import Icone from "@/components/Icone";
 import BuscaPessoa from "./BuscaPessoa";
 import FormSituacao from "./FormSituacao";
 import Resumo from "@/components/ui/Resumo";
+import { pode } from "@/lib/auth/permissoesAcao";
 
 const COLUNAS = [
   { chave: "numero", rotulo: "Nº" }, { chave: "cliente", rotulo: "Cliente" }, { chave: "data", rotulo: "Data" }, { chave: "entrega", rotulo: "Entrega" },
@@ -32,6 +33,8 @@ export default async function ListaOrcamentos({ sp }: { sp: ParamsOrcamentos }) 
   const base = "/orcamentos";
   const titulo = "Orçamentos";
   const u = await usuarioAtual();
+  // cartões de resumo com totais são gerenciais (permissão "listas.resumo"; padrão: administrador e gerente)
+  const verResumo = !!u && (await pode(u.papel, "listas.resumo"));
   const where = await whereOrcamentos(sp);
   const { pagina, porPagina, skip, take } = lerPagina(sp);
   const [lista, total, soma, situacoes, empresas, cliente, produto, servico] = await Promise.all([
@@ -170,13 +173,13 @@ export default async function ListaOrcamentos({ sp }: { sp: ParamsOrcamentos }) 
         </form>
       )}
 
-      <Resumo cartoes={[
+      {verResumo && <Resumo cartoes={[
         { rotulo: "Total do período", valor: brl(tudo.v), legenda: `${qtdO(tudo.n)} no período`, icone: "total", cor: "tinta", pct: tudo.v > 0 ? 100 : 0 },
         { rotulo: "Em aberto", valor: brl(abertos.v), legenda: `${qtdO(abertos.n)} aguardando resposta`, icone: "hoje", cor: "azul", pct: pctV(abertos.v), href: linkSit("aberto") },
         { rotulo: "Aprovados", valor: brl(aprovados.v), legenda: `${qtdO(aprovados.n)} aprovados`, icone: "confirmado", cor: "verde", pct: pctV(aprovados.v), href: linkSit("aprovado") },
         { rotulo: "Recusados ou cancelados", valor: brl(recusados.v), legenda: `${qtdO(recusados.n)}`, icone: "fechar", cor: "vermelho", pct: pctV(recusados.v), href: linkSit("recusado") },
         { rotulo: "Taxa de aprovação", valor: `${tudo.n ? Math.round((aprovados.n / tudo.n) * 100) : 0}%`, legenda: "dos orçamentos do período", icone: "percentual", cor: "cinza", pct: tudo.n ? (aprovados.n / tudo.n) * 100 : 0 },
-      ]} />
+      ]} />}
 
       {emSituacao && <FormSituacao id={emSituacao.id} numero={emSituacao.numero} atual={emSituacao.situacaoId} situacoes={situacoes} voltar={sem} gerados={{ venda: !!emSituacao.vendaId, os: !!emSituacao.osId }} />}
 

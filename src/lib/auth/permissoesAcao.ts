@@ -44,6 +44,7 @@ export const ACOES = {
   "financeiro.agrupar": { grupo: "Financeiro", rotulo: "Agrupar e desagrupar contas a receber", padrao: GER },
   "financeiro.excluir": { grupo: "Financeiro", rotulo: "Excluir lançamentos", padrao: GER },
   "relatorios.ver": { grupo: "Relatórios e Início", rotulo: "Abrir Relatórios (lucro, curva ABC, comissões, DRE, painéis, comparar meses, resumo no WhatsApp)", padrao: ADM },
+  "listas.resumo": { grupo: "Relatórios e Início", rotulo: "Ver os cartões gerenciais: totais no topo das listas de OS, vendas, orçamentos e compras e, no Início, OS em aberto, atrasadas, por situação e orçamentos em aberto (peças para comprar aparecem para todos)", padrao: GER },
   "inicio.indicadores": { grupo: "Relatórios e Início", rotulo: "Ver os números da tela Início e do Painel de OS (saldo, financeiro, vendas, faturamento, valores de OS e orçamentos e gráficos)", padrao: ADM },
 } satisfies Record<string, { grupo: string; rotulo: string; padrao: PapelUsuario[] }>;
 

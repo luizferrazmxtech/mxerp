@@ -84,6 +84,8 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
   const papel = u?.papel ?? "OPERADOR";
   // números (saldo, financeiro, vendas, valores e gráficos) só para quem tem "inicio.indicadores" (padrão: administrador)
   const numeros = await pode(papel, "inicio.indicadores");
+  // cartões gerenciais (OS em aberto, atrasadas, por situação, orçamentos): sem a permissão "listas.resumo" fica só "Peças para comprar"
+  const gerencial = numeros || (await pode(papel, "listas.resumo"));
   const verFin = numeros && podeAcessar(papel, "/financeiro");
   const verVendas = numeros && podeAcessar(papel, "/vendas");
   const d = await dadosPainel({ financeiro: verFin, vendas: verVendas });
@@ -148,7 +150,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
         </div>
       )}
 
-      <div className={`mb-4 grid gap-3 sm:grid-cols-2 ${fin ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
+      {gerencial && <div className={`mb-4 grid gap-3 sm:grid-cols-2 ${fin ? "lg:grid-cols-5" : "lg:grid-cols-4"}`}>
         <Kpi icone="os" cor={C.marca} titulo="OS em aberto" valor={d.os.abertas.toLocaleString("pt-BR")} href="/os?s=abertas"
           legenda={numeros ? `${brl(d.os.valorAbertas)} a faturar` : "ainda não concluídas"} />
         <Kpi icone="relogio" cor={d.os.atrasadas ? C.laranja : C.cinza} titulo="OS atrasadas" valor={d.os.atrasadas.toLocaleString("pt-BR")} href="/os/painel"
@@ -161,9 +163,9 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
           <Kpi icone="prazo" cor={fin.receber.vencido ? C.vermelho : C.cinza} titulo="Contas vencidas" href="/financeiro?tipo=RECEBER&periodo=todos&f=vencidos"
             valor={brl(fin.receber.vencido)} legenda={`a receber · a pagar vencido: ${brl(fin.pagar.vencido)}`} />
         )}
-      </div>
+      </div>}
 
-      <div className="mb-4 grid gap-4 lg:grid-cols-2">
+      <div className={`mb-4 grid gap-4 ${gerencial ? "lg:grid-cols-2" : ""}`}>
         {fin && (() => {
           const mp = melhorPior(fin.fluxo, (m) => m.saldo);
           return (
@@ -217,7 +219,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
           ]} />
         </Quadro>}
 
-        <Quadro icone="gerenciar" titulo={<>OS por <b>situação</b></>} subtitulo="Ordens de serviço que ainda não foram faturadas nem canceladas. Clique para ver a lista.">
+        {gerencial && <Quadro icone="gerenciar" titulo={<>OS por <b>situação</b></>} subtitulo="Ordens de serviço que ainda não foram faturadas nem canceladas. Clique para ver a lista.">
           {d.os.situacoes.length ? (() => {
             const max = Math.max(...d.os.situacoes.map((s) => s.n), 1);
             return (
@@ -237,7 +239,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
               </div>
             );
           })() : <Vazio>Nenhuma OS em andamento.</Vazio>}
-        </Quadro>
+        </Quadro>}
 
         <Quadro icone="estoque" titulo={<>Peças para <b>comprar</b></>} subtitulo="Pedidas em OS ou vendas sem estoque, e produtos abaixo do estoque mínimo."
           acoes={<Link href="/estoque" className="btn-sec !py-1 text-[12px]"><Icone nome="estoque" size={13} /> Estoque</Link>}>
@@ -271,7 +273,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
           {!d.estoque.baixo.length && <p className="mt-3 text-[11px] text-slate-400">Dica: preencha o estoque mínimo no cadastro do produto para ele aparecer aqui quando estiver acabando.</p>}
         </Quadro>
 
-        <Quadro icone="gerenciar" titulo={<>Orçamentos em <b>aberto</b></>} subtitulo="Os mais recentes que ainda não viraram venda nem OS."
+        {gerencial && <Quadro icone="gerenciar" titulo={<>Orçamentos em <b>aberto</b></>} subtitulo="Os mais recentes que ainda não viraram venda nem OS."
           acoes={<Link href="/orcamentos" className="btn-sec !py-1 text-[12px]"><Icone nome="lista" size={13} /> Ver todos</Link>}>
           {d.orcamentos.ultimos.length ? (
             <>
@@ -291,7 +293,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
               <p className="mt-3 text-[12px] text-slate-500">{plural(d.orcamentos.n, "orçamento em aberto", "orçamentos em aberto")} no total{numeros ? `, somando ${brl(d.orcamentos.total)}` : ""}.</p>
             </>
           ) : <Vazio>Nenhum orçamento em aberto.</Vazio>}
-        </Quadro>
+        </Quadro>}
 
         {fin && (
           <Quadro icone="financeiro" titulo={<>Saldo das <b>contas bancárias</b></>} subtitulo="Saldo atual de cada conta e o total disponível." acoes={<BotaoOlho className="btn-icone" />}>

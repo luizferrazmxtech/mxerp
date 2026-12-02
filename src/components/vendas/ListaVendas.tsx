@@ -48,6 +48,8 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
   const titulo = tituloVendas(tipo);
   const balcao = tipo === "BALCAO";
   const u = await usuarioAtual();
+  // cartões de resumo com totais são gerenciais (permissão "listas.resumo"; padrão: administrador e gerente)
+  const verResumo = !!u && (await pode(u.papel, "listas.resumo"));
   const verFinanceiro = !!u && podeAcessar(u.papel, "/financeiro");
   const podeCancelar = !!u && (await pode(u.papel, balcao ? "pdv.cancelar" : "venda.situacao"));
   const meuCaixa = balcao && u ? await caixaAberto(u.id) : null;
@@ -215,13 +217,13 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
 
       {balcao && <AvisoCaixa />}
 
-      <Resumo cartoes={[
+      {verResumo && <Resumo cartoes={[
         { rotulo: "Total do período", valor: brl(tudo.v), legenda: `${qtdV(tudo.n)} no período`, icone: "vendas", cor: "tinta", pct: tudo.v > 0 ? 100 : 0 },
         { rotulo: "Em aberto", valor: brl(abertas.v), legenda: `${qtdV(abertas.n)} em aberto ou orçamento`, icone: "hoje", cor: "azul", pct: pctV(abertas.v) },
         { rotulo: "Concretizadas", valor: brl(feitas.v), legenda: `${qtdV(feitas.n)} concretizadas`, icone: "confirmado", cor: "verde", pct: pctV(feitas.v) },
         { rotulo: "Canceladas", valor: brl(canceladas.v), legenda: `${qtdV(canceladas.n)} canceladas`, icone: "fechar", cor: "vermelho", pct: pctV(canceladas.v) },
         { rotulo: "Ticket médio", valor: brl(feitas.n ? feitas.v / feitas.n : 0), legenda: "das concretizadas", icone: "valor", cor: "cinza" },
-      ]} />
+      ]} />}
 
       {emSituacao && <FormSituacao id={emSituacao.id} numero={emSituacao.numero} atual={emSituacao.situacaoId ?? ""} situacoes={opcoesSit} voltar={sem} acao={alterarSituacaoVendaAcao} rotulo="da venda" cancelarHref={`/vendas/${emSituacao.id}?cancelar=1`} />}
 

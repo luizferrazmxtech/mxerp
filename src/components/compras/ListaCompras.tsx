@@ -21,6 +21,7 @@ import BuscaPessoa from "@/components/orcamentos/BuscaPessoa";
 import FormSituacao from "@/components/orcamentos/FormSituacao";
 import { baseCompras, tituloCompras } from "./PaginaFormCompra";
 import Resumo from "@/components/ui/Resumo";
+import { pode } from "@/lib/auth/permissoesAcao";
 
 const COLUNAS = [
   { chave: "codigo", rotulo: "Código" }, { chave: "fornecedor", rotulo: "Fornecedor" }, { chave: "data", rotulo: "Data" }, { chave: "situacao", rotulo: "Situação" },
@@ -34,6 +35,8 @@ export default async function ListaCompras({ tipo, sp }: { tipo: "PRODUTO" | "SE
   const base = baseCompras(tipo);
   const titulo = tituloCompras(tipo);
   const u = await usuarioAtual();
+  // cartões de resumo com totais são gerenciais (permissão "listas.resumo"; padrão: administrador e gerente)
+  const verResumo = !!u && (await pode(u.papel, "listas.resumo"));
   const where = whereCompras(tipo, sp);
   const { pagina, porPagina, skip, take } = lerPagina(sp);
   const [lista, total, soma, situacoes, empresas, fornecedor, produto, servico] = await Promise.all([
@@ -161,13 +164,13 @@ export default async function ListaCompras({ tipo, sp }: { tipo: "PRODUTO" | "SE
         </form>
       )}
 
-      <Resumo cartoes={[
+      {verResumo && <Resumo cartoes={[
         { rotulo: "Total do período", valor: brl(tudoC.v), legenda: `${qtdC(tudoC.n)} no período`, icone: "total", cor: "tinta", pct: tudoC.v > 0 ? 100 : 0 },
         { rotulo: "Pendentes", valor: brl(pendentes.v), legenda: `${qtdC(pendentes.n)} sem entrada no estoque`, icone: "hoje", cor: "amarelo", pct: pctC(pendentes.v) },
         { rotulo: "Recebidas", valor: brl(recebidas.v), legenda: `${qtdC(recebidas.n)} com entrada no estoque`, icone: "confirmado", cor: "verde", pct: pctC(recebidas.v) },
         { rotulo: "Canceladas", valor: brl(canceladas.v), legenda: qtdC(canceladas.n), icone: "fechar", cor: "vermelho", pct: pctC(canceladas.v) },
         { rotulo: "Ticket médio", valor: brl(tudoC.n ? tudoC.v / tudoC.n : 0), legenda: "por compra", icone: "valor", cor: "cinza" },
-      ]} />
+      ]} />}
 
       {emSituacao && <FormSituacao id={emSituacao.id} numero={emSituacao.numero} atual={emSituacao.situacaoId ?? ""} situacoes={opcoesSit} voltar={sem} acao={alterarSituacaoCompraAcao} rotulo="da compra" />}
 
