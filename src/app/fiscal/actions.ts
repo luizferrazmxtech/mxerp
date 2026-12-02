@@ -8,6 +8,7 @@ import { ClienteSefaz } from "@/lib/fiscal/sefaz";
 import { cartaCorrecao, inutilizarNumeracao } from "@/lib/fiscal/inutilizacao";
 import { completarNfse } from "@/lib/fiscal/xmlNfse";
 import { prisma } from "@/lib/db";
+import { copiarFiscal, definirNcm } from "@/lib/fiscal/ncmSugestao";
 
 export type Res = { ok: boolean; mensagem: string; notaId?: string } | null;
 const s = (v: FormDataEntryValue | null) => String(v ?? "").trim();
@@ -145,4 +146,35 @@ export async function buscarXmlNfsesAcao(): Promise<Res> {
   }
   revalidatePath("/fiscal");
   return { ok: ok > 0 || !notas.length, mensagem: notas.length ? `${ok} de ${notas.length} NFS-e com o XML baixado do portal nacional.${erros.length ? ` Falhas: ${erros.join("; ")}` : ""}` : "Nenhuma NFS-e sem XML." };
+}
+
+/** Quem pode corrigir o cadastro do produto direto da aba de notas (o mesmo de editar produto). */
+const EDITA_PRODUTO = ["ADMIN", "GERENTE", "OPERADOR", "TECNICO"] as const;
+const recarregarDocumento = (form: FormData) => {
+  const ir = s(form.get("documento"));
+  if (/^\/(vendas|os)\/[\w-]+$/.test(ir)) revalidatePath(ir);
+};
+
+/** Aba Notas fiscais: copia NCM e dados fiscais de um produto parecido para o produto sem NCM. */
+export async function copiarFiscalAcao(_: Res, form: FormData): Promise<Res> {
+  await exigirUsuario([...EDITA_PRODUTO]);
+  try {
+    const r = await copiarFiscal(s(form.get("produtoId")), s(form.get("deId")));
+    recarregarDocumento(form);
+    return { ok: true, mensagem: `${r.destino}: NCM ${r.ncm} e dados fiscais copiados de ${r.origem}.` };
+  } catch (e) {
+    return { ok: false, mensagem: msg(e) };
+  }
+}
+
+/** Aba Notas fiscais: grava o NCM digitado no produto. */
+export async function definirNcmAcao(_: Res, form: FormData): Promise<Res> {
+  await exigirUsuario([...EDITA_PRODUTO]);
+  try {
+    const r = await definirNcm(s(form.get("produtoId")), s(form.get("ncm")));
+    recarregarDocumento(form);
+    return { ok: true, mensagem: `${r.destino}: NCM ${r.ncm} gravado.` };
+  } catch (e) {
+    return { ok: false, mensagem: msg(e) };
+  }
 }

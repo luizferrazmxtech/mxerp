@@ -8,6 +8,7 @@ import { exigirAcao, exigirUsuario } from "@/lib/auth/atual";
 import { ajustarValoresEmMassa, clonarProduto, excluirProduto, gerarCodigoProduto, salvarProduto } from "./produtos";
 import { salvarServico, excluirServico, gerarCodigoServico } from "./servicos";
 import { whereProdutos } from "./filtros";
+import { destinoSeguro } from "@/lib/empresa/abrirNaEmpresa";
 import { lerNumero, type DadosProduto, type DadosServico } from "./tipos";
 
 export type Resultado = { ok: boolean; mensagem: string } | null;
@@ -38,7 +39,10 @@ export async function salvarProdutoForm(_: Resultado, form: FormData): Promise<R
     const p = await salvarProduto(d, u.id, d.id);
     await gravarFotos("FOTO_PRODUTO", p.id, form, u.id);
     revalidatePath("/produtos");
-    destino = `/produtos/${p.id}`;
+    // vindo de outra tela (ex.: nota da venda com produto sem NCM): volta para ela
+    const voltar = String(form.get("voltar") ?? "");
+    destino = voltar ? destinoSeguro(voltar) : `/produtos/${p.id}`;
+    if (voltar) revalidatePath(destino.split("?")[0]);
   } catch (e) { return erro(e); }
   redirect(destino);
 }

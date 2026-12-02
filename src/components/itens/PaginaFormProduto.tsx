@@ -2,12 +2,13 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { whereLocaisDaLoja } from "@/lib/estoque/locais";
 import { Pagina } from "@/components/ui/Pagina";
+import { destinoSeguro } from "@/lib/empresa/abrirNaEmpresa";
 import FormProduto, { type InicialProduto } from "./FormProduto";
 
 const cnpjFmt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
 const n = (v: unknown, casas = 2) => (v == null ? "" : Number(v).toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: 4 }));
 
-export default async function PaginaFormProduto({ id }: { id?: string }) {
+export default async function PaginaFormProduto({ id, aba, voltar }: { id?: string; aba?: string; voltar?: string }) {
   const [grupos, unidades, tipos, locais, depositos, empresas, campos] = await Promise.all([
     prisma.grupoProduto.findMany({ orderBy: { nome: "asc" }, include: { pai: { select: { nome: true } } } }),
     prisma.unidade.findMany({ orderBy: { sigla: "asc" } }),
@@ -72,7 +73,7 @@ export default async function PaginaFormProduto({ id }: { id?: string }) {
         depositos: depositos.map((dp) => ({ id: dp.id, nome: dp.nome, quantidade: saldos.filter((s) => s.local.depositoId === dp.id).reduce((a, s) => a + Number(s.quantidade), 0) })),
         lojas: empresas.map((e) => ({ id: e.id, nome: e.nomeFantasia || e.razaoSocial, cnpj: cnpjFmt(e.cnpj) })),
         campos: campos.map((c) => ({ id: c.id, nome: c.nome })),
-      }} />
+      }} abaInicial={aba} voltar={voltar ? destinoSeguro(voltar) : undefined} />
     </Pagina>
   );
 }
