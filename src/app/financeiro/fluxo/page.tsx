@@ -6,6 +6,9 @@ import { brl, data } from "@/lib/ui/format";
 import { Pagina } from "@/components/ui/Pagina";
 import { GraficoColunas } from "@/components/inicio/Graficos";
 import SeletorPeriodo from "@/components/ui/SeletorPeriodo";
+import Icone from "@/components/Icone";
+import { usuarioAtual } from "@/lib/auth/atual";
+import { linksDeOrigem, type LinkOrigem } from "@/lib/financeiro/origemFluxo";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Fluxo de caixa" };
@@ -23,7 +26,7 @@ function Cartao({ rotulo, valor, cor = "", dica }: { rotulo: string; valor: numb
   );
 }
 
-function Extrato({ linhas }: { linhas: LinhaFluxo[] }) {
+function Extrato({ linhas, links }: { linhas: LinhaFluxo[]; links: Map<string, LinkOrigem> }) {
   return (
     <table className="tabela">
       <thead><tr><th className="w-24">Data</th><th>Lançamento</th><th>Plano de contas</th><th>Centro de custo</th><th>Conta</th><th className="w-28">Situação</th><th className="text-right">Valor</th></tr></thead>
@@ -31,7 +34,20 @@ function Extrato({ linhas }: { linhas: LinhaFluxo[] }) {
         {linhas.map((l) => (
           <tr key={l.id + l.realizado} className={l.tipo === "RECEBER" ? "[&>td]:!bg-emerald-50/60" : "[&>td]:!bg-rose-50/60"}>
             <td>{data(l.data)}</td>
-            <td>{l.descricao}{l.pessoa && <div className="text-[11px] text-slate-500">{l.pessoa}</div>}</td>
+            <td>
+              {(() => {
+                const o = links.get(l.id);
+                if (!o) return l.descricao;
+                return (
+                  <>
+                    <Link href={o.href} title={o.rotulo} className="hover:underline">{l.descricao}</Link>
+                    <Link href={o.href} title={o.rotulo} aria-label={o.rotulo} className="ml-1.5 inline-block align-[-2px] text-slate-500 hover:text-slate-900"><Icone nome={o.icone} size={13} /></Link>
+                    {o.documento && <Link href={`/financeiro/lancamentos/${l.id}`} title="Ver conta financeira" aria-label="Ver conta financeira" className="ml-1 inline-block align-[-2px] text-slate-400 hover:text-slate-900"><Icone nome={l.tipo === "PAGAR" ? "pagar" : "receber"} size={13} /></Link>}
+                  </>
+                );
+              })()}
+              {l.pessoa && <div className="text-[11px] text-slate-500">{l.pessoa}</div>}
+            </td>
             <td className="text-[12px] text-slate-600">{l.categoria}</td>
             <td className="text-[12px] text-slate-600">{l.centro}</td>
             <td className="text-[12px] text-slate-600">{l.conta}</td>
@@ -57,6 +73,8 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
   const filtro = { contaId: sp.conta || undefined, centroCustoId: sp.centro || undefined };
   const f = await fluxoCaixa({ de: per.de, ate: per.ate, hoje, ...filtro });
   const m = aba === "mensal" ? await fluxoMensal(per.ate, 12, filtro) : null;
+  // cada lançamento abre a origem (venda, OS, compra…) ou a própria conta
+  const links = aba === "mensal" ? new Map<string, LinkOrigem>() : await linksDeOrigem(f.linhas, (await usuarioAtual())?.papel ?? "OPERADOR");
   const params = Object.fromEntries(Object.entries(sp).filter(([, v]) => v)) as Record<string, string>;
   const url = (mudar: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
@@ -99,7 +117,7 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
       )}
       {filtro.contaId === undefined && <p className="mb-3 text-[11px] text-slate-500">Com todas as contas, as transferências entre contas não entram (o dinheiro só mudou de lugar). Escolha uma conta para ver o extrato dela com as transferências.</p>}
 
-      {aba === "saldo" && <div className="cartao overflow-x-auto"><Extrato linhas={f.linhas} /></div>}
+      {aba === "saldo" && <div className="cartao overflow-x-auto"><Extrato linhas={f.linhas} links={links} /></div>}
 
       {aba === "diario" && (
         <>
@@ -120,7 +138,7 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
                   <b>{data(d.dia)}</b><span className="text-slate-500">{SEMANA[d.dia.getUTCDay()]} · {d.linhas.length} lançamento{d.linhas.length > 1 ? "s" : ""}</span>
                   <span className="ml-auto">Saldo no fim do dia: <b className={d.previsto < 0 ? "text-red-600" : ""}>{brl(d.dia <= hoje ? d.saldo : d.previsto)}</b>{d.dia > hoje && <span className="text-slate-500"> (previsto)</span>}</span>
                 </div>
-                <Extrato linhas={d.linhas} />
+                <Extrato linhas={d.linhas} links={links} />
               </div>
             ))}
           </div>

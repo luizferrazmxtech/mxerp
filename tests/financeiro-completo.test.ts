@@ -12,6 +12,7 @@ const plano = await import("@/lib/financeiro/plano");
 const transf = await import("@/lib/financeiro/transferencias");
 const { fluxoCaixa, fluxoMensal } = await import("@/lib/financeiro/fluxo");
 const { calcularDre } = await import("@/lib/financeiro/dre");
+const { linksDeOrigem } = await import("@/lib/financeiro/origemFluxo");
 
 const d = (s: string) => new Date(`${s}T00:00:00Z`);
 const ANO = 2026;
@@ -131,5 +132,28 @@ describe("fluxo de caixa", () => {
     const m = await fluxoMensal(d("2026-05-31"), 3);
     expect(m.porMes.map((x) => [x.mes, x.receber, x.pagar])).toEqual([["2026-03", 0, 0], ["2026-04", 300, 0], ["2026-05", 500, 200]]);
     expect(m.porConta.find((c) => c.conta === "Inter PJ")).toMatchObject({ receber: 300 + 500, pagar: 100 });
+  });
+});
+
+describe("fluxo de caixa: link para a origem", () => {
+  it("abre a venda/OS/compra da conta ou, sem documento ou sem permissão, a própria conta", async () => {
+    const venda = await lancar("RECEBER", "Venda de produtos", 100, "2026-05-03");
+    await prisma.lancamento.update({ where: { id: venda.id }, data: { origemTipo: "VENDA", origemId: "v1" } });
+    const os = await lancar("RECEBER", "Prestação de serviços", 200, "2026-05-04");
+    await prisma.lancamento.update({ where: { id: os.id }, data: { origemTipo: "OS", origemId: "o1" } });
+    const compra = await lancar("PAGAR", "Outras despesas", 50, "2026-05-05");
+    await prisma.lancamento.update({ where: { id: compra.id }, data: { origemTipo: "COMPRA", origemId: "c1" } });
+    const avulsa = await lancar("PAGAR", "Aluguel", 80, "2026-05-06");
+
+    const f = await fluxoCaixa({ de: d("2026-05-01"), ate: d("2026-05-31"), hoje: d("2026-05-20") });
+    const links = await linksDeOrigem(f.linhas, "ADMIN");
+    expect(links.get(venda.id)).toMatchObject({ href: `/vendas/v1?conta=${venda.id}`, documento: true });
+    expect(links.get(os.id)).toMatchObject({ href: `/os/o1?conta=${os.id}`, documento: true });
+    expect(links.get(compra.id)).toMatchObject({ href: `/compras/c1?conta=${compra.id}`, documento: true });
+    expect(links.get(avulsa.id)).toMatchObject({ href: `/financeiro/lancamentos/${avulsa.id}`, documento: false });
+
+    // técnico não abre a tela de vendas: o link cai na conta
+    const tec = await linksDeOrigem(f.linhas, "TECNICO");
+    expect(tec.get(venda.id)).toMatchObject({ href: `/financeiro/lancamentos/${venda.id}`, documento: false });
   });
 });
