@@ -11,6 +11,8 @@ import { somarDias } from "@/lib/datas";
 export type LinhaFluxo = {
   id: string; data: Date; tipo: "RECEBER" | "PAGAR"; descricao: string; pessoa: string | null; categoria: string; centro: string | null;
   conta: string | null; valor: number; realizado: boolean; vencido: boolean; transferencia: boolean;
+  /** documento que gerou a conta (venda, OS, compra, devolução…), para o link "abrir a origem" */
+  origemTipo: string | null; origemId: string | null; empresaId: string | null;
 };
 
 export type FiltroFluxo = { de: Date; ate: Date; contaId?: string; centroCustoId?: string; hoje: Date };
@@ -56,6 +58,7 @@ export async function fluxoCaixa(f: FiltroFluxo) {
     id: l.id, data: realizado ? l.pagoEm! : l.vencimento, tipo: l.tipo, descricao: l.descricao, pessoa: l.pessoa?.nome ?? null,
     categoria: l.categoria.nome, centro: l.centroCusto?.nome ?? null, conta: l.contaBancaria?.nome ?? null,
     valor: Number(realizado ? l.valorPago ?? l.valor : l.valor), realizado, vencido: !realizado && l.vencimento < f.hoje, transferencia: !!l.transferenciaId,
+    origemTipo: l.origemTipo, origemId: l.origemId, empresaId: l.empresaId,
   });
   const linhas = [...realizados.map((l) => linha(l, true)), ...previstos.map((l) => linha(l, false))]
     .sort((a, b) => a.data.getTime() - b.data.getTime() || Number(b.realizado) - Number(a.realizado));
