@@ -40,6 +40,8 @@ model Empresa {
   ativa               Boolean          @default(true)
   /// faz venda balcão (PDV e caixas); empresa só de serviços fica false: o menu esconde Balcão/Caixas e o servidor não abre caixa nem vende
   vendaBalcao         Boolean          @default(true)
+  /// vende produtos; false (empresa só de serviços): produtos sem a marca desta empresa não aparecem e não entram em venda, OS, orçamento ou PDV
+  vendeProdutos       Boolean          @default(true)
   // certificado A1 desta empresa (cada CNPJ tem o seu): .pfx e senha cifrados com a CHAVE_SEGREDOS do servidor
   certificadoPfx      String?
   certificadoSenha    String?

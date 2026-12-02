@@ -74,6 +74,7 @@ export async function salvarEmpresa(_: Res, form: FormData): Promise<Res> {
       telefone: s(form.get("telefone")) || null, email: s(form.get("email")) || null,
       ativa: form.get("ativa") !== null || !id,
       vendaBalcao: form.get("vendaBalcao") !== null,
+      vendeProdutos: form.get("vendeProdutos") !== null,
       ambienteFiscal: (s(form.get("ambiente")) || "HOMOLOGACAO") as AmbienteFiscal,
       ambienteNfse: (s(form.get("ambienteNfse")) || "HOMOLOGACAO") as AmbienteFiscal,
       serieNfe: inteiro(form.get("serieNfe")) || 1, serieNfce: inteiro(form.get("serieNfce")) || 1, serieDps: inteiro(form.get("serieDps")) || 1,

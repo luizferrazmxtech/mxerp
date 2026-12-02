@@ -73,7 +73,7 @@ export const todasAsLojas = async <T>(fn: () => Promise<T>) => {
   return contexto.run({ todas: true, estrutura }, async () => await fn());
 };
 
-type EmpresaResumo = { id: string; ativa: boolean };
+type EmpresaResumo = { id: string; ativa: boolean; vendeProdutos?: boolean };
 let cacheEmpresas: { lista: EmpresaResumo[]; ate: number } | null = null;
 const cacheUsuario = new Map<string, { lojas: string[]; ate: number }>();
 
@@ -85,7 +85,7 @@ export function limparCacheLojas() {
 
 async function empresas(base: PrismaClient): Promise<EmpresaResumo[]> {
   if (cacheEmpresas && cacheEmpresas.ate > Date.now()) return cacheEmpresas.lista;
-  const lista = await base.empresa.findMany({ orderBy: { createdAt: "asc" }, select: { id: true, ativa: true } });
+  const lista = await base.empresa.findMany({ orderBy: { createdAt: "asc" }, select: { id: true, ativa: true, vendeProdutos: true } });
   cacheEmpresas = { lista, ate: Date.now() + 30_000 };
   return lista;
 }
@@ -264,12 +264,25 @@ async function porChave(base: PrismaClient, operation: string, a: Record<string,
   return tirar(await query(x));
 }
 
-/** Clientes, produtos e serviços: do grupo, e aparecem só nas empresas marcadas em "lojas" (vazio = em todas). */
-async function doGrupo(base: PrismaClient, operation: string, a: Record<string, unknown>, query: (a: unknown) => Promise<unknown>) {
-  if (!LEITURAS.has(operation) || consultaPorReferencia(a.where)) return query(a);
+/** A empresa vende produtos? (empresa só de serviços: não) */
+export async function lojaVendeProdutos(base: PrismaClient, loja: string) {
+  return (await empresas(base)).find((e) => e.id === loja)?.vendeProdutos !== false;
+}
+
+/**
+ * Clientes, produtos e serviços: do grupo, e aparecem só nas empresas marcadas em "lojas" (vazio = em todas).
+ * Na empresa que não vende produtos (só de serviços), nenhum produto aparece.
+ */
+async function doGrupo(base: PrismaClient, model: string, operation: string, a: Record<string, unknown>, query: (a: unknown) => Promise<unknown>) {
+  if (!LEITURAS.has(operation)) return query(a);
   const loja = await lojaDoContexto(base);
   if (!loja) return query(a);
-  const f = { OR: [{ lojas: { has: loja } }, { lojas: { isEmpty: true } }] };
+  const semProdutos = model === "Produto" && !(await lojaVendeProdutos(base, loja));
+  // sem produtos: só a busca por um registro exato passa (código/id igual), não "código contém…"
+  if (consultaPorReferencia(a.where, semProdutos)) return query(a);
+  const f = semProdutos
+    ? { id: { in: [] as string[] } }
+    : { OR: [{ lojas: { has: loja } }, { lojas: { isEmpty: true } }] };
   return query({ ...a, where: a.where && Object.keys(a.where as object).length ? { AND: [a.where, f] } : f });
 }
 
@@ -300,6 +313,28 @@ async function derivado(base: PrismaClient, model: string, operation: string, a:
   return query({ ...a, where: a.where && Object.keys(a.where as object).length ? { AND: [a.where, f] } : f });
 }
 
+/** Linhas de produto de venda, OS e orçamento: na empresa que não vende produtos, só item avulso. */
+const MODELOS_ITEM_PRODUTO = new Set(["VendaItem", "OsItemProduto", "OrcamentoItem"]);
+export const MSG_SEM_PRODUTOS = "é só de serviços e não vende produtos. Troque para a empresa certa no topo do menu.";
+
+/** Recusa produto de outra empresa na empresa só de serviços (só nas telas; scripts e migração com loja definida passam). */
+export async function conferirProdutos(base: PrismaClient, data: unknown) {
+  if (contexto.getStore()) return;
+  const linhas = (Array.isArray(data) ? data : [data]) as { produtoId?: unknown }[];
+  const ids = [...new Set(linhas.map((l) => l?.produtoId).filter((x): x is string => typeof x === "string"))];
+  if (!ids.length) return;
+  const loja = await lojaDoContexto(base);
+  if (!loja || (await lojaVendeProdutos(base, loja))) return;
+  const ruins = await base.produto.findMany({
+    where: { id: { in: ids }, codigo: { not: "ITEM-AVULSO" } },
+    select: { nome: true }, take: 3,
+  });
+  if (ruins.length) {
+    const emp = await base.empresa.findUnique({ where: { id: loja }, select: { nomeFantasia: true, razaoSocial: true } });
+    throw new Error(`${emp?.nomeFantasia || emp?.razaoSocial || "Esta empresa"} ${MSG_SEM_PRODUTOS} (${ruins.map((r) => r.nome).join(", ")})`);
+  }
+}
+
 /** Extensão do Prisma: grava a loja nos registros novos e filtra as listagens. `base` = cliente sem extensões. */
 export function extensaoLoja(base: PrismaClient) {
   return {
@@ -310,7 +345,8 @@ export function extensaoLoja(base: PrismaClient) {
           if (!model) return query(args);
           if (MODELOS_ESTRUTURA.has(model)) return estrutura(base, operation, (args ?? {}) as Record<string, unknown>, query);
           if (MODELOS_CHAVE.has(model)) return porChave(base, operation, (args ?? {}) as Record<string, unknown>, query);
-          if (MODELOS_GRUPO.has(model)) return doGrupo(base, operation, (args ?? {}) as Record<string, unknown>, query);
+          if (MODELOS_GRUPO.has(model)) return doGrupo(base, model, operation, (args ?? {}) as Record<string, unknown>, query);
+          if (MODELOS_ITEM_PRODUTO.has(model) && (operation === "create" || operation === "createMany")) await conferirProdutos(base, (args as { data?: unknown }).data);
           if (model in MODELOS_DERIVADOS) return derivado(base, model, operation, (args ?? {}) as Record<string, unknown>, query);
           if (!MODELOS_POR_LOJA.has(model)) return query(args);
           const a = (args ?? {}) as Record<string, unknown>;
@@ -328,6 +364,12 @@ export function extensaoLoja(base: PrismaClient) {
       },
     },
   };
+}
+
+/** conferirProdutos com o cliente da aplicação (para gravações aninhadas, como os produtos do orçamento). */
+export async function conferirProdutosDaLoja(linhas: { produtoId?: string | null }[]) {
+  const { prisma } = await import("@/lib/db");
+  return conferirProdutos(prisma as unknown as PrismaClient, linhas);
 }
 
 /** Loja atual usando o cliente da aplicação (para consultas em SQL puro, que não passam pela extensão). */
