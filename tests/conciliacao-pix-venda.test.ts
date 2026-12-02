@@ -31,14 +31,15 @@ describe("Pix recebido × venda do balcão no mesmo horário", () => {
   });
 
   it("perto mas fora da regra: diz o horário da venda para conferir", () => {
-    const [a] = conc.analisar([pix("t1", "18:42", 40)], [venda("a", "17:30", 40)], vazio, [], hoje);
-    expect(a.candidatos[0].motivos.join(" ")).toContain("venda às 17:30, 72 min do Pix");
+    const pixCedo = { ...pix("t1", "01:30", 40), dataHora: new Date("2026-11-23T01:30:00-03:00") };
+    const [a] = conc.analisar([pixCedo], [{ ...venda("a", null, 40), momentos: [new Date("2026-11-22T23:00:00-03:00")] }], vazio, [], hoje);
+    expect(a.candidatos[0].motivos.join(" ")).toContain("venda às 23:00, 2h30 do Pix");
     const [b] = conc.analisar([pix("t1", "18:42", 40)], [venda("b", "18:40", 40, false)], vazio, [], hoje);
     expect(b.candidatos[0].motivos.join(" ")).toContain("em outra forma de pagamento");
   });
 
   it("fora da tolerância, valor diferente, forma não Pix ou conta importada continua sem sugestão", () => {
-    for (const v of [venda("a", "17:30", 40), venda("b", "18:40", 41), venda("c", "18:40", 40, false), venda("d", null, 40)]) {
+    for (const v of [{ ...venda("a", null, 40), momentos: [new Date("2026-11-22T23:00:00-03:00")] }, venda("b", "18:40", 41), venda("c", "18:40", 40, false), venda("d", null, 40)]) {
       const [l] = conc.analisar([pix("t1", "18:42", 40)], [v], vazio, [], hoje);
       expect(l.confianca, v.id).toBeLessThanOrEqual(30);
     }
@@ -67,8 +68,8 @@ describe("Pix recebido × venda do balcão no mesmo horário", () => {
     expect(l.confianca).toBeGreaterThanOrEqual(80);
     expect(l.motivos.join(" ")).toContain("já recebida");
     expect(l.prazo).not.toContain("vencida");
-    // já recebida sem bater o horário nem aparece (só confunde com as contas em aberto)
-    const [m] = conc.analisar([pix("t1", "17:55", 179)], [{ ...venda("x", "15:00", 179), jaRecebido: true }], vazio, [], hoje);
+    // já recebida em outro dia nem aparece (só confunde com as contas em aberto)
+    const [m] = conc.analisar([pix("t1", "17:55", 179)], [{ ...venda("x", null, 179), momentos: [new Date("2026-11-21T15:00:00-03:00")], jaRecebido: true }], vazio, [], hoje);
     expect(m.candidatos).toHaveLength(0);
   });
 
@@ -77,5 +78,28 @@ describe("Pix recebido × venda do balcão no mesmo horário", () => {
     const perto = { ...venda("perto", null, 179), vencimento: new Date("2026-11-22T00:00:00Z") };
     const [l] = conc.analisar([pix("t1", "17:55", 179)], [antiga, perto], vazio, [], hoje);
     expect(l.candidatos.map((c) => c.lancamentoId)).toEqual(["perto", "antiga"]);
+  });
+
+  it("venda lançada longe do Pix, mas única do mesmo valor no dia: sugere com confiança média (vendas 9244/9245, 26/11)", () => {
+    const [l] = conc.analisar([pix("t1", "11:12", 20)], [{ ...venda("9245", "13:05", 20), jaRecebido: true }, { ...venda("9244", "13:00", 10), jaRecebido: true }], vazio, [], hoje);
+    expect(l.lancamentoId).toBe("9245");
+    expect(l.confianca).toBeGreaterThanOrEqual(60);
+    expect(l.confianca).toBeLessThan(80);
+    expect(l.motivos.join(" ")).toContain("venda no mesmo dia às 13:05 (Pix às 11:12, 1h53)");
+    // duas vendas do mesmo valor no dia: fica para escolha manual
+    const [d] = conc.analisar([pix("t1", "11:12", 20)], [venda("a", "13:05", 20), venda("b", "16:00", 20)], vazio, [], hoje);
+    expect(d.confianca).toBeLessThan(60);
+  });
+
+  it("venda do balcão registrada em dinheiro e Pix do mesmo valor na mesma hora: sugere pedindo para conferir a forma", () => {
+    const dinheiro = { ...venda("9250", "18:40", 40, false), jaRecebido: true, formaNome: "Dinheiro" };
+    const [l] = conc.analisar([pix("t1", "18:42", 40)], [dinheiro], vazio, [], hoje);
+    expect(l.lancamentoId).toBe("9250");
+    expect(l.confianca).toBe(60);
+    expect(l.motivos.join(" ")).toContain("registrada em Dinheiro");
+    // em dinheiro e longe do Pix: só aparece na lista, com o motivo
+    const [m] = conc.analisar([pix("t1", "18:42", 40)], [{ ...dinheiro, momentos: [new Date("2026-11-23T15:00:00-03:00")] }], vazio, [], hoje);
+    expect(m.confianca).toBeLessThanOrEqual(30);
+    expect(m.candidatos[0].motivos.join(" ")).toContain("registrada em Dinheiro, 3h42 do Pix");
   });
 });

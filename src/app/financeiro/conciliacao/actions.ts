@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { conciliarLinhasTx, conciliarTx, desfazerTx, importarExtrato, lancarAvulsoTx, lerExtrato } from "@/lib/financeiro/extrato";
 import { sincronizarInter } from "@/lib/financeiro/inter";
-import { aprenderRegra, buscarRamos, ehPix, limparAnaliseConciliacao, tirarDaAnaliseGuardada } from "@/lib/financeiro/conciliacao";
+import { aprenderRegra, buscarRamos, ehDinheiro, ehPix, limparAnaliseConciliacao, tirarDaAnaliseGuardada } from "@/lib/financeiro/conciliacao";
 import { normalizar } from "@/lib/migracao/planilha";
 import { sincronizarBoletos } from "@/lib/financeiro/boletos";
 
@@ -159,7 +159,8 @@ export async function buscarContasAbertas(tipo: "PAGAR" | "RECEBER", busca: stri
       where: { tipo: "RECEBER", pagoEm: { gte: new Date(Date.now() - 60 * 86400000) }, transacaoId: null, transferenciaId: null, idLegado: null, origemTipo: { in: ["VENDA", "OS"] }, formaPagamentoId: { not: null } },
       include: { pessoa: { select: { nome: true, fantasia: true, documento: true } }, formaPagamento: { select: { tPag: true, nome: true } } },
       orderBy: { pagoEm: "desc" }, take: 500,
-    }).then((r) => r.filter((l) => l.formaPagamento && ehPix(l.formaPagamento)).map((l) => ({ ...l, descricao: `${l.descricao} (já recebida no Pix)` }))) : Promise.resolve([]),
+    }).then((r) => r.filter((l) => l.formaPagamento && (ehPix(l.formaPagamento) || ehDinheiro(l.formaPagamento)))
+      .map((l) => ({ ...l, descricao: `${l.descricao} (já recebida ${ehPix(l.formaPagamento!) ? "no Pix" : `em ${l.formaPagamento!.nome}`})` }))) : Promise.resolve([]),
   ]);
   const ls = [...abertas, ...recebidas];
   const dia = data && /^\d{4}-\d{2}-\d{2}$/.test(data) ? new Date(`${data}T00:00:00Z`).getTime() : Date.now();
