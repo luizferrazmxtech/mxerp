@@ -4,6 +4,7 @@ import { prisma } from "@/lib/db";
 import { proximoNumero } from "@/lib/sequencia";
 import { diaSP, somarDias } from "@/lib/datas";
 import { baixarLancamento } from "./lancamentos";
+import { alinharClienteDaConta } from "./clienteDasContas";
 import { ClienteInter, ESCOPOS_COBRANCA, explicar, idInterAtual, idInterDaEmpresa, lerConfigInter, mensagemErro, temCobranca, type ConfigInter, type RespostaInter } from "./inter";
 import { LOJA_ATUAL } from "@/lib/empresa/loja";
 import { resolverAvisosJaLancados } from "./avisoJaLancado";
@@ -142,7 +143,9 @@ function descricaoParcela(l: { descricao: string; parcela: number; totalParcelas
  * Erros de cadastro/API ficam gravados no boleto (situação ERRO) e voltam como exceção.
  */
 export async function emitirBoleto(lancamentoId: string, opts: { cliente?: ClienteInter } = {}) {
-  const l = await lancamentoComTudo(lancamentoId);
+  let l = await lancamentoComTudo(lancamentoId);
+  // conta de venda/OS cujo cliente foi trocado depois de lançada: o boleto sai no nome do cliente atual
+  if (l && !l.boletos.some((b) => ATIVOS.includes(b.situacao)) && (await alinharClienteDaConta(l))) l = await lancamentoComTudo(lancamentoId);
   if (!l) throw new BoletoError("Conta a receber não encontrada");
   // o boleto sai pelo Inter da empresa (CNPJ) da conta, nunca pelo de outra
   const ctx = await contextoBoletos(opts.cliente, opts.cliente ? undefined : await idInterDaEmpresa(l.empresaId));
