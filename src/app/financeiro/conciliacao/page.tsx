@@ -8,7 +8,7 @@ import { garantirCategoriasPessoal, garantirPadroes } from "@/lib/financeiro/pad
 import { brl, data } from "@/lib/ui/format";
 import { normalizar } from "@/lib/migracao/planilha";
 import { desfazer } from "./actions";
-import { EnviarExtrato, PuxarInter } from "./Formularios";
+import { EnviarExtrato, PuxarInter, ReavaliarSugestoes } from "./Formularios";
 import TabelaConciliacao from "./TabelaConciliacao";
 import Navegando from "./Navegando";
 import FiltroMes from "./FiltroMes";
@@ -170,6 +170,7 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
             </Link>
           ))}
           <div className="ml-auto flex flex-wrap gap-2">
+            <ReavaliarSugestoes />
             <Link href="/financeiro/conciliacao/saldos" className="btn-sec">Conferência de saldo</Link>
             <Link href="/financeiro/conciliacao/regras" className="btn-sec">Regras e aviso diário</Link>
             <Link href="/financeiro/mao-de-obra" className="btn-sec">Mão de obra</Link>
