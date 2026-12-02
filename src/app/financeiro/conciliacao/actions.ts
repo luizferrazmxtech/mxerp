@@ -5,7 +5,7 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { conciliarLinhasTx, conciliarTx, desfazerTx, importarExtrato, lancarAvulsoTx, lerExtrato } from "@/lib/financeiro/extrato";
 import { sincronizarInter } from "@/lib/financeiro/inter";
-import { aprenderRegra, buscarRamos, ehDinheiro, ehPix, limparAnaliseConciliacao, tirarDaAnaliseGuardada } from "@/lib/financeiro/conciliacao";
+import { analisarExtrato, aprenderRegra, buscarRamos, ehDinheiro, ehPix, limparAnaliseConciliacao, tirarDaAnaliseGuardada } from "@/lib/financeiro/conciliacao";
 import { normalizar } from "@/lib/migracao/planilha";
 import { sincronizarBoletos } from "@/lib/financeiro/boletos";
 
@@ -156,7 +156,7 @@ export async function buscarContasAbertas(tipo: "PAGAR" | "RECEBER", busca: stri
     }),
     // Pix de venda do PDV já sai "Recebida" e ainda falta ligar ao extrato (últimos 60 dias)
     tipo === "RECEBER" ? prisma.lancamento.findMany({
-      where: { tipo: "RECEBER", pagoEm: { gte: new Date(Date.now() - 60 * 86400000) }, transacaoId: null, transferenciaId: null, idLegado: null, origemTipo: { in: ["VENDA", "OS"] }, formaPagamentoId: { not: null } },
+      where: { tipo: "RECEBER", pagoEm: { gte: new Date(Date.now() - 60 * 86400000) }, transacaoId: null, transferenciaId: null, origemTipo: { in: ["VENDA", "OS"] }, formaPagamentoId: { not: null } },
       include: { pessoa: { select: { nome: true, fantasia: true, documento: true } }, formaPagamento: { select: { tPag: true, nome: true } } },
       orderBy: { pagoEm: "desc" }, take: 500,
     }).then((r) => r.filter((l) => l.formaPagamento && (ehPix(l.formaPagamento) || ehDinheiro(l.formaPagamento)))
@@ -181,4 +181,25 @@ export async function buscarContasAbertas(tipo: "PAGAR" | "RECEBER", busca: stri
     lancamentoId: l.id, descricao: l.descricao, pessoa: l.pessoa ? [l.pessoa.nome, l.pessoa.fantasia].filter(Boolean).join(" / ") : null,
     valor: Number(l.valor), vencimento: l.vencimento.toISOString().slice(0, 10), centroCustoId: l.centroCustoId,
   }));
+}
+
+/**
+ * Refaz a análise de todas as linhas pendentes com as regras atuais (ex.: Pix × venda no Pix do mesmo valor e dia)
+ * e diz o que mudou. A análise é a mesma da tela; o botão só joga fora a que estava guardada.
+ */
+export async function reavaliarSugestoes(): Promise<Estado> {
+  await exigirUsuario(["ADMIN", "GERENTE"]);
+  try {
+    const antes = await analisarExtrato();
+    const sugAntes = new Map(antes.filter((l) => l.acao !== "REVISAR").map((l) => [l.transacaoId, l.lancamentoId ?? l.categoriaId ?? ""]));
+    limparAnaliseConciliacao();
+    const depois = await analisarExtrato();
+    const sug = depois.filter((l) => l.acao !== "REVISAR");
+    const novas = sug.filter((l) => !sugAntes.has(l.transacaoId)).length;
+    const trocadas = sug.filter((l) => sugAntes.has(l.transacaoId) && sugAntes.get(l.transacaoId) !== (l.lancamentoId ?? l.categoriaId ?? "")).length;
+    const baixar = sug.filter((l) => l.acao === "BAIXAR").length;
+    const pix = sug.filter((l) => l.acao === "BAIXAR" && l.motivos.some((m) => /^venda (às|no Pix)|^conta no Pix/.test(m))).length;
+    revalidatePath("/financeiro/conciliacao");
+    return { ok: true, mensagem: `${depois.length} linhas pendentes reavaliadas: ${sug.length} com sugestão (${baixar} para baixar conta, ${pix} delas Pix × venda), ${depois.length - sug.length} a revisar. ${novas} sugestões novas${trocadas ? ` e ${trocadas} trocadas` : ""} desde a última análise.` };
+  } catch (e) { return falha(e); }
 }

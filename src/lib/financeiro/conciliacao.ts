@@ -478,7 +478,7 @@ const horaSP = (d: Date | null | undefined) => (d ? new Date(d.getTime() - 3 * 3
 const nivelDe = (c: number): Nivel => (c >= 80 ? "alta" : c >= 60 ? "media" : "baixa");
 
 /** Pontua um par extrato × conta em aberto (0 a 99) e diz por quê. Null quando o valor não serve. */
-export function pontuar(t: TransacaoAnalise, l: AbertoAnalise, h: Historico, f: string): { confianca: number; motivos: string[]; nome: boolean; horario?: boolean; mesmoDia?: boolean } | null {
+export function pontuar(t: TransacaoAnalise, l: AbertoAnalise, h: Historico, f: string): { confianca: number; motivos: string[]; nome: boolean; horario?: boolean; mesmoDia?: boolean; pix?: boolean; minutos?: number } | null {
   const tipo = t.valor < 0 ? "PAGAR" : "RECEBER";
   if (l.tipo !== tipo) return null;
   const v = Math.abs(t.valor);
@@ -508,10 +508,16 @@ export function pontuar(t: TransacaoAnalise, l: AbertoAnalise, h: Historico, f: 
   // mesmo dia (Brasília): a venda às vezes é lançada bem depois do Pix (ou antes, no orçamento) — Luiz, 26/11
   const mesmoDiaSP = !!mv && !!t.dataHora && horaDiaSP(mv.quando) === horaDiaSP(t.dataHora) && mv.minutos <= 12 * 60;
   const horario = perto && l.formaPix !== false;
-  const mesmoDia = !perto && mesmoDiaSP && l.formaPix !== false;
+  // conta da venda/OS sem horário conhecido, mas na forma Pix e vencendo no dia do Pix (venda à vista no Pix)
+  const diaPix = !ident && !mv && !l.jaRecebido && dif <= 0.009 && t.valor > 0 && l.tipo === "RECEBER" && l.formaPix === true && dias === 0;
+  const mesmoDia = (!perto && mesmoDiaSP && l.formaPix !== false) || diaPix;
+  // forma Pix + mesmo valor + mesmo dia é a venda (regra do Luiz, 02/12): sugestão forte, mais forte quanto mais perto
+  const pix = (horario || mesmoDia) && l.formaPix === true;
   const outraForma = l.formaPix === false ? ` registrada em ${l.formaNome || "outra forma de pagamento"}` : "";
   let teto = 99;
   if (horario) ident = `venda às ${horaSP(mv!.quando)} (Pix às ${horaSP(t.dataHora)})`;
+  else if (diaPix) { ident = `conta no Pix com vencimento no dia do Pix (${horaSP(t.dataHora) ?? "sem horário"})`; teto = 85; }
+  else if (mesmoDia && pix) { ident = `venda no Pix no mesmo dia às ${horaSP(mv!.quando)} (Pix às ${horaSP(t.dataHora)}, ${minutosTexto(mv!.minutos)})`; teto = 92 - Math.min(6, Math.floor(mv!.minutos / 120)); }
   else if (mesmoDia) { ident = `venda no mesmo dia às ${horaSP(mv!.quando)} (Pix às ${horaSP(t.dataHora)}, ${minutosTexto(mv!.minutos)})`; teto = 70; }
   // venda do balcão lançada em dinheiro, mas o Pix do mesmo valor chegou na mesma hora: sugere, pedindo para conferir
   else if (perto && l.jaRecebido) { ident = `venda às ${horaSP(mv!.quando)}${outraForma} (Pix às ${horaSP(t.dataHora)}): confira a forma de pagamento`; teto = 60; }
@@ -520,7 +526,7 @@ export function pontuar(t: TransacaoAnalise, l: AbertoAnalise, h: Historico, f: 
   else if (l.jaRecebido) return null;
   const nome = !!ident;
   if (ident === "nosso número do boleto" || ident === "CPF/CNPJ confere") p += 45;
-  else if (mesmoDia) p += 20;
+  else if (mesmoDia && !pix) p += 20;
   else if (ident) p += 35;
 
   const ad = Math.abs(dias);
@@ -533,7 +539,7 @@ export function pontuar(t: TransacaoAnalise, l: AbertoAnalise, h: Historico, f: 
 
   // sem identificar quem pagou/recebeu, a conta só aparece na lista para escolha manual, nunca como sugestão
   if (!ident) { p = Math.min(p, 30); motivos.push(tipo === "RECEBER" ? "pagador não confere com o cliente" : "favorecido não confere com o fornecedor"); }
-  return { confianca: Math.min(teto, p), motivos, nome, horario, mesmoDia };
+  return { confianca: Math.min(teto, p), motivos, nome, horario, mesmoDia, pix, minutos: mv?.minutos };
 }
 
 /** Cliente/fornecedor cadastrado e as categorias das contas dele no sistema (compras, vendas, despesas lançadas). */
@@ -592,6 +598,7 @@ export function analisar(
     const lista: Candidato[] = [];
     const peloHorario: Candidato[] = [];
     const doMesmoDia: Candidato[] = [];
+    const comPix = new Set<Candidato>();
     for (const l of abertos) {
       const r = pontuar(t, l, h, f);
       if (!r) continue;
@@ -599,11 +606,21 @@ export function analisar(
       lista.push(c);
       if (r.horario) peloHorario.push(c);
       if (r.mesmoDia) doMesmoDia.push(c);
+      if (r.pix) comPix.add(c);
+    }
+    // várias vendas do mesmo valor perto do Pix: se só UMA está na forma Pix, é ela (as outras viram escolha manual)
+    const pixHorario = peloHorario.filter((c) => comPix.has(c));
+    if (peloHorario.length > 1 && pixHorario.length === 1) {
+      for (const c of peloHorario) if (c !== pixHorario[0]) { c.confianca = Math.min(c.confianca, 55); c.motivos.push("outra venda do mesmo valor no horário está no Pix"); }
+      peloHorario.splice(0, peloHorario.length, pixHorario[0]);
     }
     // duas vendas do mesmo valor perto do mesmo Pix: não dá para saber qual foi, fica para escolha manual
     if (peloHorario.length > 1) for (const c of peloHorario) { c.confianca = Math.min(c.confianca, 55); c.motivos.push("outra venda do mesmo valor no mesmo horário"); }
-    // pelo dia só vale se for a única venda do mesmo valor no dia (e nenhuma no horário)
-    if (doMesmoDia.length > 1 || (doMesmoDia.length && peloHorario.length)) for (const c of doMesmoDia) { c.confianca = Math.min(c.confianca, 30); c.motivos.push("outra venda do mesmo valor no mesmo dia"); }
+    // pelo dia só vale se for a única venda do mesmo valor no dia (e nenhuma no horário); a única no Pix também vale
+    const pixDia = doMesmoDia.filter((c) => comPix.has(c));
+    const unicaPixDia = !peloHorario.length && doMesmoDia.length > 1 && pixDia.length === 1 ? pixDia[0] : null;
+    if (doMesmoDia.length > 1 || (doMesmoDia.length && peloHorario.length))
+      for (const c of doMesmoDia) if (c !== unicaPixDia) { c.confianca = Math.min(c.confianca, unicaPixDia ? 30 : 55); c.motivos.push(unicaPixDia ? "outra venda do mesmo valor no dia está no Pix" : "outra venda do mesmo valor no mesmo dia"); }
     // empate: a de vencimento mais perto da data da linha (não a mais antiga)
     const perto = (c: Candidato) => Math.abs(new Date(`${c.vencimento}T00:00:00Z`).getTime() - t.data.getTime());
     lista.sort((a, b) => b.confianca - a.confianca || perto(a) - perto(b));
@@ -928,7 +945,8 @@ async function refazerAnalise(filtro: { contaBancariaId?: string }) {
       // venda do PDV no Pix já sai "Recebida": entra para casar pelo horário com o Pix do extrato (venda 9278, 01/12)
       ...(await prisma.lancamento.findMany({
         where: {
-          tipo: "RECEBER", pagoEm: { gte: min, lte: max }, transacaoId: null, transferenciaId: null, idLegado: null,
+          // as do Gestão Click também: venda no Pix já recebida lá, cujo Pix do Inter ficou pendente aqui
+          tipo: "RECEBER", pagoEm: { gte: min, lte: max }, transacaoId: null, transferenciaId: null,
           origemTipo: { in: ["VENDA", "OS"] }, origemId: { not: null }, formaPagamentoId: { not: null },
         },
         include: { pessoa: { select: { nome: true, fantasia: true, documento: true } }, boletos: { select: { nossoNumero: true, txid: true } }, formaPagamento: { select: { tPag: true, nome: true } } },
@@ -960,16 +978,19 @@ async function refazerAnalise(filtro: { contaBancariaId?: string }) {
     somar(e.categorias, l.categoriaId);
     porPessoa.set(k, e);
   }
-  // momento das vendas/OS feitas no MXERP (as importadas do Gestão Click têm a hora da importação, não servem)
-  const idsDe = (tipo: string) => [...new Set(abertos.filter((l) => !l.idLegado && l.origemTipo === tipo && l.origemId).map((l) => l.origemId!))];
+  // momento das vendas/OS. As do Gestão Click também servem: a migração grava o "cadastrado em" do GC no createdAt da
+  // venda e a hora de cada mudança de situação no histórico (só o lançamento da conta tem a hora da importação).
+  // Antes ficavam de fora e todo Pix de venda do GC ficava "Sem sugestão" (vendas 8689 e 8644, 02/12).
+  const idsDe = (tipo: string) => [...new Set(abertos.filter((l) => l.origemTipo === tipo && l.origemId).map((l) => l.origemId!))];
+  const naoMigracao = { NOT: { descricao: { startsWith: "Migrad" } } };
   const [docs, vendas, oss] = await Promise.all([
     documentosDosFavorecidos([...ts, ...conciliadas]),
-    prisma.venda.findMany({ where: { id: { in: idsDe("VENDA") }, idLegado: null }, select: { id: true, createdAt: true, data: true } }),
-    prisma.ordemServico.findMany({ where: { id: { in: idsDe("OS") }, idLegado: null }, select: { id: true, createdAt: true, saida: true } }),
+    prisma.venda.findMany({ where: { id: { in: idsDe("VENDA") } }, select: { id: true, createdAt: true, data: true, historico: { where: naoMigracao, select: { createdAt: true }, take: 20 } } }),
+    prisma.ordemServico.findMany({ where: { id: { in: idsDe("OS") } }, select: { id: true, createdAt: true, saida: true, historico: { where: naoMigracao, select: { createdAt: true }, take: 20 } } }),
   ]);
   const momentosDoc = new Map<string, Date[]>([
-    ...vendas.map((v): [string, Date[]] => [`VENDA|${v.id}`, [v.createdAt, v.data]]),
-    ...oss.map((o): [string, Date[]] => [`OS|${o.id}`, [o.createdAt, ...(o.saida ? [o.saida] : [])]]),
+    ...vendas.map((v): [string, Date[]] => [`VENDA|${v.id}`, [v.createdAt, v.data, ...v.historico.map((x) => x.createdAt)]]),
+    ...oss.map((o): [string, Date[]] => [`OS|${o.id}`, [o.createdAt, ...(o.saida ? [o.saida] : []), ...o.historico.map((x) => x.createdAt)]]),
   ]);
   const ramos = new Map<string, RamoFavorecido>();
   for (const [f, d] of docs) if (d.documento || d.cnae) ramos.set(f, { cnae: d.cnae ?? "", documento: d.documento });
@@ -983,7 +1004,7 @@ async function refazerAnalise(filtro: { contaBancariaId?: string }) {
       pessoa: l.pessoa ? [l.pessoa.nome, l.pessoa.fantasia].filter(Boolean).join(" / ") : null, pessoaId: l.pessoaId, categoriaId: l.categoriaId, centroCustoId: l.centroCustoId,
       pessoaNomes: l.pessoa ? [l.pessoa.nome, l.pessoa.fantasia].filter((x): x is string => !!x) : [], pessoaDocumento: l.pessoa?.documento ?? null,
       boletos: l.boletos.flatMap((b) => [b.nossoNumero, b.txid]).filter((x): x is string => !!x),
-      momentos: l.idLegado || !l.origemId ? [] : [l.createdAt, ...(momentosDoc.get(`${l.origemTipo}|${l.origemId}`) ?? [])],
+      momentos: !l.origemId ? [] : [...(l.idLegado ? [] : [l.createdAt]), ...(momentosDoc.get(`${l.origemTipo}|${l.origemId}`) ?? [])],
       formaPix: l.formaPagamento ? ehPix(l.formaPagamento) : null,
       jaRecebido: l.jaRecebido,
       formaNome: l.formaPagamento?.nome ?? null,
