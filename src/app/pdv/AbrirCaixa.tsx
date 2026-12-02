@@ -7,7 +7,7 @@ import Icone from "@/components/Icone";
 import { abrirCaixaAcao, type ResultadoSimples } from "./actions";
 
 /** Tela de abertura do caixa, como no Gestão Click: valor inicial e opção de lançar no financeiro. */
-export default function AbrirCaixa() {
+export default function AbrirCaixa({ empresa }: { empresa: { id: string; nome: string; cnpj: string } | null }) {
   const [r, , pendente, formAcao] = useFormAcao<ResultadoSimples>(abrirCaixaAcao, null);
   const [valor, setValor] = useState("0,00");
   const ref = useRef<HTMLInputElement>(null);
@@ -26,6 +26,19 @@ export default function AbrirCaixa() {
             <h1 className="flex items-center gap-1.5 text-[17px] font-light"><Icone nome="pdv" size={15} /> Abra o <b className="font-semibold">caixa</b> para começar a vender</h1>
             <p className="text-[11px] text-slate-500">Informe o dinheiro disponível no caixa antes da primeira venda.</p>
           </div>
+          {empresa && (
+            <div className="border-b border-amber-300 bg-amber-50 px-4 py-3">
+              <input type="hidden" name="empresaId" value={empresa.id} />
+              <span className="text-[11px] uppercase tracking-wide text-amber-800">Empresa do caixa</span>
+              <div className="text-[20px] font-bold leading-tight text-slate-900">{empresa.nome}</div>
+              <div className="text-[12px] text-slate-600">CNPJ {empresa.cnpj}</div>
+              <label className="mt-2 flex items-start gap-2 text-[13px] font-semibold text-amber-900">
+                <input type="checkbox" name="confirmaEmpresa" required className="mt-0.5 h-4 w-4 accent-marca" />
+                Confirmo que as vendas deste caixa são da {empresa.nome}
+              </label>
+              <span className="mt-1 block text-[11px] text-slate-600">Empresa errada? <Link href="/vendas" className="underline">Saia do PDV</Link> e troque no cartão da empresa, no topo do menu, antes de abrir.</span>
+            </div>
+          )}
           <div className="p-4">
             <span className="rotulo">Valor da abertura</span>
             <div className="flex">

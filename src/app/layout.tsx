@@ -9,6 +9,7 @@ import { sair } from "./login/actions";
 import { lojasDoUsuario, lojaAtual, nomeLoja } from "@/lib/empresa/atual";
 import { trocarLoja } from "./empresas/actions";
 import { licencaAtual } from "@/lib/licenca/licenca";
+import { prisma } from "@/lib/db";
 import FaixaLicenca from "@/components/licenca/FaixaLicenca";
 
 export const metadata: Metadata = {
@@ -26,6 +27,9 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   const [empresa, lojas] = usuario ? await Promise.all([lojaAtual(), lojasDoUsuario()]) : [null, []];
   const licenca = usuario ? await licencaAtual() : null;
   const acoes = usuario ? await acoesLiberadas(usuario.papel, ["relatorios.ver"]) : undefined;
+  // empresa sem venda balcão: Balcão e Caixas saem do menu (Caixas fica enquanto houver caixa aberto para fechar)
+  const balcao = empresa?.vendaBalcao ?? true;
+  const caixaAberto = !balcao && (await prisma.caixaPdv.count({ where: { fechadoEm: null } })) > 0;
   return (
     <html lang="pt-BR">
       <head>
@@ -39,7 +43,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <main>{children}</main>
         ) : (
           <AppShell
-            menu={menuDoPapel(usuario.papel, acoes)}
+            menu={menuDoPapel(usuario.papel, acoes, { balcao, caixaAberto })}
             usuario={{ nome: usuario.nome, papel: PAPEL[usuario.papel] ?? usuario.papel }}
             empresa={{ nome: empresa ? nomeLoja(empresa) : "MXTECH", cnpj: empresa ? cnpjFmt(empresa.cnpj) : null }}
             lojas={lojas.map((l) => ({ id: l.id, nome: nomeLoja(l), cnpj: cnpjFmt(l.cnpj), atual: l.id === empresa?.id }))}

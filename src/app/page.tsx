@@ -139,7 +139,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
       {/* o que precisa de atenção (melhoria sobre o Gestão Click) */}
       {!numeros && (
         <div className="mb-3 grid grid-cols-2 gap-3 sm:grid-cols-4 lg:grid-cols-6">
-          {ATALHOS.filter((a) => podeAcessar(papel, a.href.split("?")[0])).map((a) => (
+          {ATALHOS.filter((a) => podeAcessar(papel, a.href.split("?")[0]) && (a.href !== "/pdv" || (empresa?.vendaBalcao ?? true))).map((a) => (
             <Link key={a.href} href={a.href} className="cartao flex items-center gap-2 p-3 text-[13px] font-semibold text-slate-700 hover:border-slate-300">
               <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded bg-marca/10 text-marca"><Icone nome={a.icone} size={15} /></span>
               {a.rotulo}

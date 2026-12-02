@@ -37,3 +37,10 @@ export async function empresaDoDocumento(empresaId: string | null | undefined): 
 }
 
 export const nomeLoja = (e: { nomeFantasia: string | null; razaoSocial: string }) => e.nomeFantasia || e.razaoSocial;
+
+/** A loja atual faz venda balcão (PDV/caixas)? Sem empresa cadastrada, sim. */
+export async function balcaoLiberado(): Promise<boolean> {
+  return (await lojaAtual())?.vendaBalcao ?? true;
+}
+
+export const MSG_SEM_BALCAO = "Esta empresa não faz venda balcão. Troque para a empresa certa no topo do menu.";
