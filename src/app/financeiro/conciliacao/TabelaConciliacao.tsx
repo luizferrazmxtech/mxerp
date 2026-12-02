@@ -1,7 +1,7 @@
 "use client";
 
 import Link from "next/link";
-import { Fragment, useEffect, useMemo, useState, useTransition } from "react";
+import { Fragment, useEffect, useMemo, useState } from "react";
 import Icone from "@/components/Icone";
 import type { LinhaAnalise, Nivel, Urgencia } from "@/lib/financeiro/conciliacao";
 import { buscarRamosAcao, confirmarLote, ignorarLote, informarCnpjFavorecido, juntarLinhas, type ContaAberta, type ItemLote } from "./actions";
@@ -35,7 +35,11 @@ const POR_PAGINA = 100;
  * e o navegador travava ao trocar de aba); o resto vem pelo link "Carregar mais".
  */
 /** `foco`: linha vinda do "abrir" da aba Geral; já aparece aberta, destacada e rolada para a vista. */
-export default function TabelaConciliacao({ linhas, categorias, centros, altas, total, maisHref, foco }: { linhas: LinhaAnalise[]; categorias: Cat[]; centros: { id: string; nome: string }[]; altas: number; total?: number; maisHref?: string; foco?: string }) {
+export default function TabelaConciliacao({ linhas: recebidas, categorias, centros, altas, total, maisHref, foco }: { linhas: LinhaAnalise[]; categorias: Cat[]; centros: { id: string; nome: string }[]; altas: number; total?: number; maisHref?: string; foco?: string }) {
+  // linhas já resolvidas somem na hora, sem esperar a tela inteira recarregar; quando a lista nova chega, recomeça
+  const [resolvidas, setResolvidas] = useState<Set<string>>(new Set());
+  useEffect(() => { setResolvidas(new Set()); }, [recebidas]);
+  const linhas = useMemo(() => (resolvidas.size ? recebidas.filter((l) => !resolvidas.has(l.transacaoId)) : recebidas), [recebidas, resolvidas]);
   const inicial = useMemo(() => Object.fromEntries(linhas.map((l) => [l.transacaoId, { acao: l.acao, lancamentoId: l.lancamentoId, categoriaId: l.categoriaId, centroCustoId: l.centroCustoId } as Escolha])), [linhas]);
   const [escolhas, setEscolhas] = useState<Record<string, Escolha>>(inicial);
   const [marcadas, setMarcadas] = useState<Set<string>>(new Set());
@@ -48,7 +52,7 @@ export default function TabelaConciliacao({ linhas, categorias, centros, altas, 
     return () => cancelAnimationFrame(id);
   }, [foco]);
   const [msg, setMsg] = useState<{ ok: boolean; mensagem: string } | null>(null);
-  const [pendente, start] = useTransition();
+  const [pendente, setPendente] = useState(false);
   const [linhaPendente, setLinhaPendente] = useState<string | null>(null);
   const [cnpjs, setCnpjs] = useState<Record<string, string>>({});
   const [variasAberta, setVariasAberta] = useState<string | null>(null);
@@ -86,15 +90,30 @@ export default function TabelaConciliacao({ linhas, categorias, centros, altas, 
   const mesmoTipo = linhasMarcadas.length >= 2 && linhasMarcadas.every((l) => l.tipo === linhasMarcadas[0].tipo);
   const somaMarcadas = Math.round(linhasMarcadas.reduce((s, l) => s + Math.abs(l.valor), 0) * 100) / 100;
 
-  function rodar(fn: () => Promise<{ ok: boolean; mensagem: string } | null>, linha?: string) {
+  /**
+   * Roda a ação e libera os botões assim que ela responde. Antes ficava numa transição que só terminava quando a tela
+   * inteira recarregava (a análise do extrato), e o botão ficava em "Conciliando…" com a conta já baixada (Luiz, 01/12).
+   */
+  async function rodar(fn: () => Promise<{ ok: boolean; mensagem: string; feitos?: string[] } | null>, linha?: string) {
     setLinhaPendente(linha ?? null);
-    start(async () => {
-      const r = await fn();
+    setPendente(true);
+    let espera: ReturnType<typeof setTimeout> | undefined;
+    try {
+      const demorou = new Promise<{ ok: boolean; mensagem: string }>((ok) => {
+        espera = setTimeout(() => ok({ ok: false, mensagem: "O servidor está demorando para responder. Atualize a página (F5) em instantes para ver o que já foi conciliado." }), 90000);
+      });
+      const r = await Promise.race([fn(), demorou]);
       setMsg(r);
       setMarcadas(new Set());
-      setLinhaPendente(null);
+      if (r && "feitos" in r && r.feitos?.length) setResolvidas((s) => new Set([...s, ...r.feitos!]));
       if (r?.ok) { setJuntar(false); setContaJuntar([]); setDeixarRestante(false); setVariasAberta(null); }
-    });
+    } catch (e) {
+      setMsg({ ok: false, mensagem: e instanceof Error ? e.message : "Falha ao falar com o servidor. Atualize a página e tente de novo." });
+    } finally {
+      clearTimeout(espera);
+      setPendente(false);
+      setLinhaPendente(null);
+    }
   }
 
   if (!linhas.length) return <p className="cartao p-4 text-sm text-slate-600">Nada pendente com este filtro.</p>;
