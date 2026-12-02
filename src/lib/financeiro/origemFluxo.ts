@@ -22,6 +22,11 @@ export async function linksDeOrigem(linhas: Linha[], papel: PapelUsuario): Promi
 
   const links = new Map<string, LinkOrigem>();
   for (const l of linhas) {
+    // previsão da carteira de fornecedor (ainda não é conta): abre a tela da carteira
+    if (l.origemTipo === "PREVISAO_CARTEIRA") {
+      links.set(l.id, { href: "/financeiro/carteira", rotulo: "Ver carteira de fornecedores", icone: "carrinho", documento: true });
+      continue;
+    }
     const d = achadas.get(l.id) ?? l;
     let o: { href: string; rotulo: string; icone: string } | null = origemConta({ id: l.id, origemTipo: d.origemTipo, origemId: d.origemId });
     if (!o && d.origemTipo === "DEVOLUCAO" && d.origemId) {

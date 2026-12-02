@@ -140,6 +140,7 @@ export const MENU: ItemMenu[] = [
     rotulo: "Financeiro", icone: "financeiro", filhos: [
       { rotulo: "Contas a receber", href: "/financeiro?tipo=RECEBER", icone: "receber" },
       { rotulo: "Contas a pagar", href: "/financeiro?tipo=PAGAR", icone: "pagar" },
+      { rotulo: "Carteira de fornecedores", href: "/financeiro/carteira", icone: "carrinho" },
       { rotulo: "Fluxo de caixa", href: "/financeiro/fluxo", icone: "grafico" },
       { rotulo: "Conciliação bancária", href: "/financeiro/conciliacao", icone: "conciliacao" },
       { rotulo: "Boletos pagos sem conta", href: "/financeiro/avisos-boletos", icone: "alerta" },
