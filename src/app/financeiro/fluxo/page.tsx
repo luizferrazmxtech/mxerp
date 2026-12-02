@@ -2,7 +2,7 @@ import Link from "next/link";
 import { prisma } from "@/lib/db";
 import { diaSP, periodoDia, rotuloMesCurto } from "@/lib/datas";
 import { fluxoCaixa, fluxoMensal, type LinhaFluxo } from "@/lib/financeiro/fluxo";
-import { brl, data } from "@/lib/ui/format";
+import { brl, dia } from "@/lib/ui/format";
 import { Pagina } from "@/components/ui/Pagina";
 import { GraficoColunas } from "@/components/inicio/Graficos";
 import SeletorPeriodo from "@/components/ui/SeletorPeriodo";
@@ -16,7 +16,7 @@ export const metadata = { title: "Fluxo de caixa" };
 const ABAS = [["saldo", "Saldo"], ["diario", "Diário"], ["mensal", "Estatísticas"]] as const;
 const SEMANA = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
 
-function Cartao({ rotulo, valor, cor = "", dica }: { rotulo: string; valor: number; cor?: string; dica?: string }) {
+function Cartao({ rotulo, valor, cor = "", dica }: { rotulo: string; valor: number; cor?: string; dica?: React.ReactNode }) {
   return (
     <div className="cartao p-4">
       <div className="text-xs text-slate-500">{rotulo}</div>
@@ -33,7 +33,7 @@ function Extrato({ linhas, links }: { linhas: LinhaFluxo[]; links: Map<string, L
       <tbody>
         {linhas.map((l) => (
           <tr key={l.id + l.realizado} className={l.tipo === "RECEBER" ? "[&>td]:!bg-emerald-50/60" : "[&>td]:!bg-rose-50/60"}>
-            <td>{data(l.data)}</td>
+            <td>{dia(l.data)}</td>
             <td>
               {(() => {
                 const o = links.get(l.id);
@@ -82,6 +82,12 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
     return `/financeiro/fluxo?${p}`;
   };
   const totalMov = f.recebido + f.pago;
+  // "a receber"/"a pagar" do período abrem a lista de contas em aberto com o mesmo período, conta e centro
+  const contasEmAberto = (tipo: "RECEBER" | "PAGAR") => {
+    const p = new URLSearchParams({ tipo, f: "abertos", periodo: sp.periodo ?? "mes" });
+    for (const k of ["pde", "pate", "conta", "centro"] as const) if (sp[k]) p.set(k, sp[k]!);
+    return `/financeiro?${p}`;
+  };
 
   return (
     <Pagina titulo="Fluxo de caixa" icone="dre" trilha={[{ rotulo: "Financeiro", href: "/financeiro" }, { rotulo: "Fluxo de caixa" }]}>
@@ -104,8 +110,8 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
 
       <div className="mb-3 grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
         <Cartao rotulo={filtro.centroCustoId ? "Saldo anterior (centro)" : "Saldo anterior"} valor={f.saldoAnterior} />
-        <Cartao rotulo="Recebimentos" valor={f.recebido} cor="text-emerald-700" dica={`${totalMov ? Math.round((f.recebido / totalMov) * 100) : 0}% do movimento · a receber ${brl(f.aReceber)}`} />
-        <Cartao rotulo="Pagamentos" valor={f.pago} cor="text-red-600" dica={`a pagar ${brl(f.aPagar)}`} />
+        <Cartao rotulo="Recebimentos" valor={f.recebido} cor="text-emerald-700" dica={<>{totalMov ? Math.round((f.recebido / totalMov) * 100) : 0}% do movimento · <Link href={contasEmAberto("RECEBER")} className="underline hover:text-slate-900" title="Ver as contas a receber em aberto do período">a receber {brl(f.aReceber)}</Link></>} />
+        <Cartao rotulo="Pagamentos" valor={f.pago} cor="text-red-600" dica={<Link href={contasEmAberto("PAGAR")} className="underline hover:text-slate-900" title="Ver as contas a pagar em aberto do período">a pagar {brl(f.aPagar)}</Link>} />
         <Cartao rotulo="Saldo" valor={f.saldo} dica="saldo anterior + recebido − pago" />
         <Cartao rotulo="Saldo previsto" valor={f.saldoPrevisto} dica="saldo + a receber − a pagar no período" />
       </div>
@@ -135,7 +141,7 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
             {f.dias.filter((d) => d.linhas.length).map((d) => (
               <div key={d.dia.toISOString()} className="cartao overflow-x-auto">
                 <div className="flex flex-wrap items-center gap-3 border-b bg-[#f7f7f7] px-3 py-2 text-[13px]">
-                  <b>{data(d.dia)}</b><span className="text-slate-500">{SEMANA[d.dia.getUTCDay()]} · {d.linhas.length} lançamento{d.linhas.length > 1 ? "s" : ""}</span>
+                  <b>{dia(d.dia)}</b><span className="text-slate-500">{SEMANA[d.dia.getUTCDay()]} · {d.linhas.length} lançamento{d.linhas.length > 1 ? "s" : ""}</span>
                   <span className="ml-auto">Saldo no fim do dia: <b className={d.previsto < 0 ? "text-red-600" : ""}>{brl(d.dia <= hoje ? d.saldo : d.previsto)}</b>{d.dia > hoje && <span className="text-slate-500"> (previsto)</span>}</span>
                 </div>
                 <Extrato linhas={d.linhas} links={links} />

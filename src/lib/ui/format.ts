@@ -11,6 +11,13 @@ export const qtd = (v: Num) =>
 export const data = (d: Date | string | null | undefined) =>
   d ? new Date(d).toLocaleDateString("pt-BR") : "—";
 
+/**
+ * Dia de uma coluna @db.Date (o Prisma devolve meia-noite UTC). Não depende do fuso do servidor: com TZ de
+ * São Paulo, `data` mostraria o dia anterior (01/12 virava 30/11).
+ */
+export const dia = (d: Date | string | null | undefined) =>
+  d ? new Date(d).toLocaleDateString("pt-BR", { timeZone: "UTC" }) : "—";
+
 export const dataHora = (d: Date | string | null | undefined) =>
   d ? new Date(d).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }) : "—";
 
