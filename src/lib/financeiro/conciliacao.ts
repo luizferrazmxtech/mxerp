@@ -421,6 +421,10 @@ export function ramoDoCnae(cnae: string) {
 export function ehPix(f: { tPag: string; nome: string }) {
   return f.tPag === "17" || f.tPag === "20" || /\bpix\b/i.test(f.nome);
 }
+/** Dinheiro (tPag 01): no balcão, às vezes o cliente paga no Pix e a venda fica registrada como dinheiro. */
+export function ehDinheiro(f: { tPag: string; nome: string }) {
+  return f.tPag === "01" || /\bdinheiro\b/i.test(f.nome);
+}
 
 export type TransacaoAnalise = {
   id: string; data: Date; valor: number; descricao: string; documento?: string | null; conta: string; contaBancariaId: string;
@@ -446,6 +450,8 @@ export type AbertoAnalise = {
    * horário da venda, e a conciliação só amarra a linha, sem baixar de novo.
    */
   jaRecebido?: boolean;
+  /** nome da forma de pagamento da venda (para explicar quando não é Pix) */
+  formaNome?: string | null;
 };
 
 /** Diferença máxima entre o horário do Pix no extrato e o da venda para casar pelo horário. */
@@ -466,11 +472,13 @@ export type RamoFavorecido = { cnae: string; documento: string | null };
 
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 // Brasília é UTC-3 o ano todo desde 2019 (sem horário de verão); toLocaleTimeString era o que mais pesava na análise
+const horaDiaSP = (d: Date) => new Date(d.getTime() - 3 * 3600000).toISOString().slice(0, 10);
+const minutosTexto = (m: number) => (m < 60 ? `${Math.round(m)} min` : `${Math.floor(m / 60)}h${String(Math.round(m % 60)).padStart(2, "0")}`);
 const horaSP = (d: Date | null | undefined) => (d ? new Date(d.getTime() - 3 * 3600000).toISOString().slice(11, 16) : null);
 const nivelDe = (c: number): Nivel => (c >= 80 ? "alta" : c >= 60 ? "media" : "baixa");
 
 /** Pontua um par extrato × conta em aberto (0 a 99) e diz por quê. Null quando o valor não serve. */
-export function pontuar(t: TransacaoAnalise, l: AbertoAnalise, h: Historico, f: string): { confianca: number; motivos: string[]; nome: boolean; horario?: boolean } | null {
+export function pontuar(t: TransacaoAnalise, l: AbertoAnalise, h: Historico, f: string): { confianca: number; motivos: string[]; nome: boolean; horario?: boolean; mesmoDia?: boolean } | null {
   const tipo = t.valor < 0 ? "PAGAR" : "RECEBER";
   if (l.tipo !== tipo) return null;
   const v = Math.abs(t.valor);
@@ -496,13 +504,23 @@ export function pontuar(t: TransacaoAnalise, l: AbertoAnalise, h: Historico, f: 
   // venda no balcão/PDV paga no Pix: quem paga muitas vezes não é o cliente da venda (consumidor final, parente),
   // mas o Pix do mesmo valor minutos depois da venda identifica a conta
   const mv = !ident && dif <= 0.009 ? momentoDaVenda(t, l) : null;
-  const horario = !!mv && mv.minutos <= MINUTOS_PIX_VENDA && l.formaPix !== false;
-  if (horario) ident = `venda às ${horaSP(mv.quando)} (Pix às ${horaSP(t.dataHora)})`;
+  const perto = !!mv && mv.minutos <= MINUTOS_PIX_VENDA;
+  // mesmo dia (Brasília): a venda às vezes é lançada bem depois do Pix (ou antes, no orçamento) — Luiz, 26/11
+  const mesmoDiaSP = !!mv && !!t.dataHora && horaDiaSP(mv.quando) === horaDiaSP(t.dataHora) && mv.minutos <= 12 * 60;
+  const horario = perto && l.formaPix !== false;
+  const mesmoDia = !perto && mesmoDiaSP && l.formaPix !== false;
+  const outraForma = l.formaPix === false ? ` registrada em ${l.formaNome || "outra forma de pagamento"}` : "";
+  let teto = 99;
+  if (horario) ident = `venda às ${horaSP(mv!.quando)} (Pix às ${horaSP(t.dataHora)})`;
+  else if (mesmoDia) { ident = `venda no mesmo dia às ${horaSP(mv!.quando)} (Pix às ${horaSP(t.dataHora)}, ${minutosTexto(mv!.minutos)})`; teto = 70; }
+  // venda do balcão lançada em dinheiro, mas o Pix do mesmo valor chegou na mesma hora: sugere, pedindo para conferir
+  else if (perto && l.jaRecebido) { ident = `venda às ${horaSP(mv!.quando)}${outraForma} (Pix às ${horaSP(t.dataHora)}): confira a forma de pagamento`; teto = 60; }
   // perto, mas fora da regra: mostra o porquê, para dar para conferir
+  else if (mv && mv.minutos <= 24 * 60) motivos.push(`venda às ${horaSP(mv.quando)}${outraForma}, ${minutosTexto(mv.minutos)} do Pix`);
   else if (l.jaRecebido) return null;
-  else if (mv && mv.minutos <= 24 * 60) motivos.push(`venda às ${horaSP(mv.quando)}${l.formaPix === false ? " em outra forma de pagamento" : `, ${Math.round(mv.minutos)} min do Pix`}`);
   const nome = !!ident;
   if (ident === "nosso número do boleto" || ident === "CPF/CNPJ confere") p += 45;
+  else if (mesmoDia) p += 20;
   else if (ident) p += 35;
 
   const ad = Math.abs(dias);
@@ -515,7 +533,7 @@ export function pontuar(t: TransacaoAnalise, l: AbertoAnalise, h: Historico, f: 
 
   // sem identificar quem pagou/recebeu, a conta só aparece na lista para escolha manual, nunca como sugestão
   if (!ident) { p = Math.min(p, 30); motivos.push(tipo === "RECEBER" ? "pagador não confere com o cliente" : "favorecido não confere com o fornecedor"); }
-  return { confianca: Math.min(99, p), motivos, nome, horario };
+  return { confianca: Math.min(teto, p), motivos, nome, horario, mesmoDia };
 }
 
 /** Cliente/fornecedor cadastrado e as categorias das contas dele no sistema (compras, vendas, despesas lançadas). */
@@ -573,15 +591,19 @@ export function analisar(
     favs.set(t.id, f);
     const lista: Candidato[] = [];
     const peloHorario: Candidato[] = [];
+    const doMesmoDia: Candidato[] = [];
     for (const l of abertos) {
       const r = pontuar(t, l, h, f);
       if (!r) continue;
       const c: Candidato = { lancamentoId: l.id, descricao: l.descricao, pessoa: l.pessoa, valor: l.valor, vencimento: iso(l.vencimento), confianca: r.confianca, motivos: r.motivos, centroCustoId: l.centroCustoId };
       lista.push(c);
       if (r.horario) peloHorario.push(c);
+      if (r.mesmoDia) doMesmoDia.push(c);
     }
     // duas vendas do mesmo valor perto do mesmo Pix: não dá para saber qual foi, fica para escolha manual
     if (peloHorario.length > 1) for (const c of peloHorario) { c.confianca = Math.min(c.confianca, 55); c.motivos.push("outra venda do mesmo valor no mesmo horário"); }
+    // pelo dia só vale se for a única venda do mesmo valor no dia (e nenhuma no horário)
+    if (doMesmoDia.length > 1 || (doMesmoDia.length && peloHorario.length)) for (const c of doMesmoDia) { c.confianca = Math.min(c.confianca, 30); c.motivos.push("outra venda do mesmo valor no mesmo dia"); }
     // empate: a de vencimento mais perto da data da linha (não a mais antiga)
     const perto = (c: Candidato) => Math.abs(new Date(`${c.vencimento}T00:00:00Z`).getTime() - t.data.getTime());
     lista.sort((a, b) => b.confianca - a.confianca || perto(a) - perto(b));
@@ -910,7 +932,7 @@ async function refazerAnalise(filtro: { contaBancariaId?: string }) {
           origemTipo: { in: ["VENDA", "OS"] }, origemId: { not: null }, formaPagamentoId: { not: null },
         },
         include: { pessoa: { select: { nome: true, fantasia: true, documento: true } }, boletos: { select: { nossoNumero: true, txid: true } }, formaPagamento: { select: { tPag: true, nome: true } } },
-      })).filter((l) => l.formaPagamento && ehPix(l.formaPagamento)).map((l) => ({ ...l, jaRecebido: true })),
+      })).filter((l) => l.formaPagamento && (ehPix(l.formaPagamento) || ehDinheiro(l.formaPagamento))).map((l) => ({ ...l, jaRecebido: true })),
     ]),
     prisma.transacaoBancaria.findMany({
       where: { situacao: "CONCILIADA" }, orderBy: { data: "desc" }, take: 3000,
@@ -964,6 +986,7 @@ async function refazerAnalise(filtro: { contaBancariaId?: string }) {
       momentos: l.idLegado || !l.origemId ? [] : [l.createdAt, ...(momentosDoc.get(`${l.origemTipo}|${l.origemId}`) ?? [])],
       formaPix: l.formaPagamento ? ehPix(l.formaPagamento) : null,
       jaRecebido: l.jaRecebido,
+      formaNome: l.formaPagamento?.nome ?? null,
     })),
     h, categorias, diaSP(), ramos, pessoal, regras, [...porPessoa.values()],
   );
