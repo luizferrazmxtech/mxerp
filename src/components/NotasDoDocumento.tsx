@@ -5,6 +5,9 @@ import BotaoAcao from "@/components/BotaoAcao";
 import { docFmt } from "@/lib/ui/format";
 import { emitirNfse, emitirOs, emitirVenda } from "@/app/fiscal/actions";
 import { rotuloNota } from "@/lib/fiscal/numeroNota";
+import { produtosSemNcm } from "@/lib/fiscal/ncmSugestao";
+import { usuarioAtual } from "@/lib/auth/atual";
+import ProdutosSemNcm from "@/components/fiscal/ProdutosSemNcm";
 
 /** Cartão de notas fiscais de uma venda ou OS, com botões de emissão. */
 export default async function NotasDoDocumento({ origemTipo, origemId, podeEmitir, temProdutos = true, temServicos = false, empresaServicos }: {
@@ -16,6 +19,11 @@ export default async function NotasDoDocumento({ origemTipo, origemId, podeEmiti
   // a empresa que emitiu cada nota (na OS com serviços pela VFX, a NFS-e sai pela VFX e a NF-e pela MXTECH)
   const emissoras = new Map((await prisma.empresa.findMany({ where: { id: { in: [...new Set(notas.map((n) => n.empresaId).filter((x): x is string => !!x))] } }, select: { id: true, razaoSocial: true, cnpj: true } })).map((e) => [e.id, e]));
   const autorizada = (m: string[]) => notas.some((n) => n.status === "AUTORIZADA" && m.includes(n.modelo));
+  // produtos sem NCM impedem a nota de produtos: avisa antes de emitir, com link e sugestão de NCM de produto parecido
+  const notaDeProdutos = temProdutos && !autorizada(origemTipo === "OS" ? ["NFE"] : ["NFE", "NFCE"]);
+  const semNcm = notaDeProdutos ? await produtosSemNcm(origemTipo, origemId) : [];
+  const usuario = semNcm.length ? await usuarioAtual() : null;
+  const podeEditarProduto = !!usuario && ["ADMIN", "GERENTE", "OPERADOR", "TECNICO"].includes(usuario.papel);
   return (
     <section className="cartao p-4">
       <h2 className="mb-2 font-semibold">Notas fiscais</h2>
@@ -32,6 +40,9 @@ export default async function NotasDoDocumento({ origemTipo, origemId, podeEmiti
         ))}
         {!notas.length && <li className="text-slate-500">Nenhuma nota emitida.</li>}
       </ul>
+      {notaDeProdutos && (
+        <ProdutosSemNcm produtos={semNcm} documento={`/${origemTipo === "OS" ? "os" : "vendas"}/${origemId}`} podeEditar={podeEditarProduto} />
+      )}
       {podeEmitir && (
         <div className="flex flex-wrap gap-3">
           {origemTipo === "VENDA" && temServicos && !autorizada(["NFSE"]) && (

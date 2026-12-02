@@ -33,9 +33,15 @@ const ABAS = [
 ];
 const n2 = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export default function FormProduto({ inicial, op }: { inicial: InicialProduto; op: Opcoes }) {
+export default function FormProduto({ inicial, op, abaInicial, voltar }: {
+  inicial: InicialProduto; op: Opcoes;
+  /** aba aberta ao entrar (ex.: "fiscal", vindo da nota sem NCM) */
+  abaInicial?: string;
+  /** depois de salvar (ou cancelar), volta para esta tela em vez da ficha do produto */
+  voltar?: string;
+}) {
   const [d, setD] = useState(inicial);
-  const [aba, setAba] = useState("dados");
+  const [aba, setAba] = useState(abaInicial && ABAS.some((a) => a.chave === abaInicial) ? abaInicial : "dados");
   const [estado, , pendente, formAcao] = useFormAcao<Resultado>(salvarProdutoForm, null);
   const [removidas, setRemovidas] = useState<string[]>([]);
   const set = <K extends keyof InicialProduto>(k: K, v: InicialProduto[K]) => setD((x) => ({ ...x, [k]: v }));
@@ -46,6 +52,7 @@ export default function FormProduto({ inicial, op }: { inicial: InicialProduto; 
   return (
     <form {...formAcao}>
       <input type="hidden" name="dados" value={JSON.stringify(d)} />
+      {voltar && <input type="hidden" name="voltar" value={voltar} />}
       <input type="hidden" name="ordemFotos" value={d.fotos.join(",")} />
       {removidas.map((r) => <input key={r} type="hidden" name="removerFoto" value={r} />)}
       <div className="grid gap-4 lg:grid-cols-[230px_1fr]">
@@ -302,7 +309,7 @@ export default function FormProduto({ inicial, op }: { inicial: InicialProduto; 
       <div className="sticky bottom-0 z-10 -mx-4 mt-4 border-t border-slate-200 bg-white px-4 py-3 shadow-[0_-2px_6px_rgba(0,0,0,0.04)] md:-mx-5 md:px-5">
         {estado && !estado.ok && <div className="mb-2 rounded bg-red-50 px-3 py-2 text-[13px] text-red-700">{estado.mensagem}</div>}
         <div className="flex items-center gap-3">
-          <Link href={d.id ? `/produtos/${d.id}` : "/produtos"} className="btn-sec">Cancelar</Link>
+          <Link href={voltar ?? (d.id ? `/produtos/${d.id}` : "/produtos")} className="btn-sec">Cancelar</Link>
           <button className="btn ml-auto px-5" disabled={pendente}>{pendente ? "Salvando…" : d.id ? "Salvar" : "Cadastrar"}</button>
         </div>
       </div>

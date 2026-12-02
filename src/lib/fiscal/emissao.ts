@@ -96,7 +96,7 @@ function itensDe(itens: ItemOrigem[], interestadual: boolean): ItemNota[] {
   const avulsos = itens.filter((i) => i.descricao);
   if (avulsos.length) throw new FiscalError(`Item avulso não tem NCM nem dados fiscais (${avulsos.map((i) => i.descricao).join(", ")}): troque por um produto cadastrado para emitir a nota`);
   const semNcm = itens.filter((i) => !i.produto.ncm || i.produto.ncm.replace(/\D/g, "").length !== 8);
-  if (semNcm.length) throw new FiscalError(`Produtos sem NCM válido: ${semNcm.map((i) => i.produto.codigo).join(", ")}`);
+  if (semNcm.length) throw new FiscalError(`Produtos sem NCM válido: ${semNcm.map((i) => `${i.produto.codigo} (${i.produto.nome})`).join(", ")}`);
   return itens.map((i) => ({
     codigo: i.produto.codigo, gtin: i.produto.gtin, descricao: i.produto.nome, ncm: i.produto.ncm!, cest: i.produto.cest,
     cfop: (interestadual ? i.produto.cfopExterno ?? "6102" : i.produto.cfopInterno ?? "5102"),
