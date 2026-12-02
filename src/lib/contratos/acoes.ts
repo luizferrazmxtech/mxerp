@@ -7,7 +7,7 @@ import { exigirUsuario } from "@/lib/auth/atual";
 import { prisma } from "@/lib/db";
 import { enviarEmail, salvarConfigEmail } from "@/lib/email/email";
 import { configContratos, salvarConfigContratos } from "./config";
-import { alterarSituacaoContrato, enviarCobranca, type Canal, excluirContrato, gerarCobrancaAgora, gerarVendaDaCobranca, processarContratos, salvarContrato, textoResumo } from "./contratos";
+import { alterarSituacaoContrato, enviarCobranca, type Canal, excluirContrato, gerarCobrancaAgora, gerarVendaDaCobranca, processarContratos, salvarContrato, tentarEnvioDeNovo, tentarNotaDeNovo, textoResumo } from "./contratos";
 import type { DadosContrato } from "./tipos";
 
 export type Resultado = { ok: boolean; mensagem: string } | null;
@@ -87,6 +87,31 @@ export async function reenviarAcao(cobrancaId: string, tipo: "BOLETO" | "LEMBRET
     revalidatePath("/contratos", "layout");
     return erro(e);
   }
+}
+
+/** "Tentar de novo" da lista de contratos com erro: o envio da cobrança (só pelos canais que falharam). */
+export async function tentarEnvioDeNovoAcao(cobrancaId: string) {
+  const u = await exigirUsuario(GER);
+  try {
+    const s = await tentarEnvioDeNovo(cobrancaId, u.nome);
+    revalidatePath("/contratos", "layout");
+    if (s === "AGUARDANDO") return { ok: false, mensagem: "O boleto ainda está sendo registrado no Inter. Tente de novo em alguns minutos." };
+    return { ok: true, mensagem: s === "PAGO" ? "Esta cobrança já foi paga: o erro foi retirado" : "Cobrança enviada" };
+  } catch (e) {
+    await prisma.contratoCobranca.update({ where: { id: cobrancaId }, data: { envioErro: (e instanceof Error ? e.message : String(e)).slice(0, 500) } }).catch(() => {});
+    revalidatePath("/contratos", "layout");
+    return erro(e);
+  }
+}
+
+/** "Tentar de novo" da NFS-e automática que falhou. */
+export async function tentarNotaDeNovoAcao(cobrancaId: string) {
+  await exigirUsuario(GER);
+  try {
+    const m = await tentarNotaDeNovo(cobrancaId);
+    revalidatePath("/contratos", "layout");
+    return { ok: m.startsWith("NFS-e nº"), mensagem: m || "NFS-e enviada" };
+  } catch (e) { revalidatePath("/contratos", "layout"); return erro(e); }
 }
 
 export async function salvarConfigContratosAcao(_: Resultado, form: FormData): Promise<Resultado> {

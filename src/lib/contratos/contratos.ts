@@ -215,6 +215,15 @@ async function notaDaCobranca(cobrancaId: string, deps: Deps) {
   }
 }
 
+/** "Tentar de novo" da NFS-e que falhou (na loja do contrato). Devolve o resultado anotado na cobrança. */
+export async function tentarNotaDeNovo(cobrancaId: string, deps: Deps = {}) {
+  const cob = await prisma.contratoCobranca.findUniqueOrThrow({ where: { id: cobrancaId }, select: { vendaId: true, contrato: { select: { empresaId: true } } } });
+  if (!cob.vendaId) throw new ContratoError("A cobrança ainda não gerou a venda");
+  await prisma.contratoCobranca.update({ where: { id: cobrancaId }, data: { notaTentadaEm: null } });
+  await naLoja(cob.contrato.empresaId ?? null, () => notaDaCobranca(cobrancaId, deps));
+  return (await prisma.contratoCobranca.findUniqueOrThrow({ where: { id: cobrancaId }, select: { notaMsg: true } })).notaMsg ?? "";
+}
+
 // ───────────────────────── e-mails e WhatsApp
 
 export type Canal = "EMAIL" | "WHATSAPP";
@@ -300,6 +309,16 @@ export async function enviarCobranca(cobrancaId: string, tipo: "BOLETO" | "LEMBR
   if (erros.length) throw new ContratoError(erros.join(" | "));
   await prisma.contratoCobranca.update({ where: { id: cob.id }, data: { envioErro: null } });
   return "ENVIADO" as const;
+}
+
+/**
+ * "Tentar de novo" do envio que falhou: manda a cobrança pelos canais do contrato que ainda não mandaram (não repete
+ * o canal que deu certo). Paga, ou já enviada por todos os canais, o erro deixa de valer e é limpo.
+ */
+export async function tentarEnvioDeNovo(cobrancaId: string, usuarioNome?: string, deps: Deps = {}) {
+  const s = await enviarCobranca(cobrancaId, "BOLETO", deps, { usuarioNome });
+  if (s !== "AGUARDANDO") await prisma.contratoCobranca.update({ where: { id: cobrancaId }, data: { envioErro: null } });
+  return s;
 }
 
 /** Nome antigo (só e-mail); hoje manda por todos os canais do contrato. */

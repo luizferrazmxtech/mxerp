@@ -135,7 +135,7 @@ describe("contratos", () => {
     expect(cx.enviados[0]).toMatchObject({ para: "financeiro@jtecobio.com", de: '"MXTECH" <cobranca@mxtech.inf.br>' });
     expect(cx.enviados[0].texto).toContain("07790.00116 1");
     expect(cx.enviados[0].texto).toContain("900,00");
-    expect(cx.enviados[0].anexos?.[0].nome).toMatch(/^boleto-.*\.pdf$/);
+    expect(cx.enviados[0].anexos?.[0].nome).toMatch(/^BOLETO - .*\.pdf$/);
 
     // o próximo vencimento andou um mês; rodar de novo não duplica nada
     const depois = await prisma.contrato.findUniqueOrThrow({ where: { id: c.id } });
@@ -161,7 +161,7 @@ describe("contratos", () => {
     expect(zap[0]).toMatchObject({ numero: "5511987654321", token: "tok-123", url: "https://mxchat.teste/backend/api/messages/send" });
     expect(zap[0].texto).toContain("*R$ 900,00*");
     expect(zap[0].texto).toContain("07790.00116 1");
-    expect(zap[0].arquivo?.nome).toMatch(/^boleto-.*\.pdf$/);
+    expect(zap[0].arquivo?.nome).toMatch(/^BOLETO - .*\.pdf$/);
     const cob = await prisma.contratoCobranca.findFirstOrThrow({ where: { contratoId: c.id } });
     expect(cob.boletoWhatsEm).not.toBeNull();
     expect(cob.boletoEnviadoEm).toBeNull();
@@ -260,6 +260,48 @@ describe("contratos", () => {
     await ct.salvarContrato({ ...d, numero: "1", diaVencimento: String(c.diaVencimento), proximoVencimento: iso((await prisma.contrato.findUniqueOrThrow({ where: { id: c.id } })).proximoVencimento) }, u, c.id);
     expect((await ct.processarContratos(deps)).boletosEnviados).toBe(1);
     expect(cx.enviados[0].para).toBe("contas@jtecobio.com");
+  });
+
+  it("lista de contratos com erro: mostra o motivo, o tentar de novo resolve e só aparece a empresa atual", async () => {
+    const er = await import("@/lib/contratos/erros");
+    const { naLoja } = await import("@/lib/empresa/loja");
+    const inter = interFalso(); const cx = caixaDeSaida();
+    const deps = { cliente: inter.cliente(), transporte: cx.transporte, hoje };
+    await prisma.pessoa.update({ where: { id: cli }, data: { email: null } });
+    const c = await ct.salvarContrato(dados({ emitirNota: true }), u);
+    await ct.processarContratos(deps);
+    // o contrato passa a ser da empresa A
+    const a = await prisma.empresa.create({ data: { razaoSocial: "MXTECH TESTE LTDA", cnpj: "12345678000195" } });
+    const b = await prisma.empresa.create({ data: { razaoSocial: "VFX INFO SERVICE LTDA", cnpj: "36130603000155" } });
+    await prisma.$executeRawUnsafe(`UPDATE "Contrato" SET "empresaId" = $1`, a.id);
+
+    const lista = await naLoja(a.id, () => er.errosDosContratos());
+    expect([...lista.keys()]).toEqual([c.id]);
+    expect(lista.get(c.id)!.map((x) => [x.tipo, x.motivo])).toEqual([["ENVIO", "Cliente sem e-mail"], ["NFSE", "NFS-e não emitida"]]);
+    // a outra empresa não vê o erro deste contrato
+    expect((await naLoja(b.id, () => er.errosDosContratos())).size).toBe(0);
+
+    // corrigido o e-mail, o "Tentar de novo" manda a cobrança e o erro some
+    const cob = lista.get(c.id)![0].cobrancaId;
+    await prisma.contrato.update({ where: { id: c.id }, data: { emailCobranca: "contas@jtecobio.com" } });
+    expect(await ct.tentarEnvioDeNovo(cob, "Luiz", deps)).toBe("ENVIADO");
+    expect(cx.enviados.at(-1)?.para).toBe("contas@jtecobio.com");
+    expect((await naLoja(a.id, () => er.errosDosContratos())).get(c.id)!.map((x) => x.tipo)).toEqual(["NFSE"]);
+
+    // erro de envio de cobrança já paga não conta mais
+    await prisma.contratoCobranca.update({ where: { id: cob }, data: { envioErro: "Falha SMTP" } });
+    const vendaId = (await prisma.contratoCobranca.findUniqueOrThrow({ where: { id: cob } })).vendaId!;
+    await prisma.lancamento.updateMany({ where: { origemTipo: "VENDA", origemId: vendaId }, data: { pagoEm: new Date() } });
+    expect((await naLoja(a.id, () => er.errosDosContratos())).get(c.id)!.map((x) => x.tipo)).toEqual(["NFSE"]);
+  });
+
+  it("motivo do erro em poucas palavras", async () => {
+    const { motivoDoErro } = await import("@/lib/contratos/erros");
+    expect(motivoDoErro("ENVIO", "O cliente X não tem celular: preencha no cadastro")).toBe("Cliente sem WhatsApp");
+    expect(motivoDoErro("ENVIO", "Boleto não emitido: CPF inválido")).toBe("Boleto não emitido no Inter");
+    expect(motivoDoErro("ENVIO", "550 5.1.1 Recipient address rejected")).toBe("E-mail do cliente recusado");
+    expect(motivoDoErro("ENVIO", "WhatsApp: MXChat fora do ar")).toBe("WhatsApp não enviado");
+    expect(motivoDoErro("VENDA", "A geração foi interrompida: confira")).toBe("Geração da venda interrompida");
   });
 
   it("valida o cadastro", async () => {
