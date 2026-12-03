@@ -27,6 +27,8 @@ import { rotuloNota } from "@/lib/fiscal/numeroNota";
 import { podeAcessar } from "@/lib/auth/permissoes";
 import { situacoesFinanceiras } from "@/lib/financeiro/situacaoDocumento";
 import CelulaFinanceiro from "@/components/financeiro/CelulaFinanceiro";
+import { empresaDosServicos } from "@/lib/os/faturamento";
+import { linkNaEmpresa } from "@/lib/empresa/abrirNaEmpresa";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Ordens de serviços" };
@@ -116,11 +118,15 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
   const opcoesSit = situacoes.map((s) => ({ id: s.id, nome: s.nome, aviso: avisoSituacaoOs(s) }));
   const tecnicos = usuarios.filter((x) => x.tecnico || x.papel === "TECNICO");
 
+  // contas a receber da OS no financeiro (as dos serviços faturados por outra empresa ficam na empresa deles)
+  const financeiroDaOs = (id: string) => `/financeiro?tipo=RECEBER&periodo=todos&doc=${id}`;
   const menuLinha = (o: (typeof lista)[number]) => (
     <Suspenso direita classe="btn-icone" botao={<Icone nome="opcoes" size={13} />}>
       {kanban && <LinkSuspenso href={`/os/${o.id}`} icone="ver">Visualizar</LinkSuspenso>}
       {kanban && <LinkSuspenso href={`/os/${o.id}/editar`} icone="editar">Editar</LinkSuspenso>}
       <a href={`/cobranca/os/${o.token}`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="dinheiro" size={15} /> Link de cobrança</a>
+      {verFinanceiro && <LinkSuspenso href={financeiroDaOs(o.id)} icone="financeiro">Ver financeiro</LinkSuspenso>}
+      {verFinanceiro && empresaDosServicos(o) && <a href={linkNaEmpresa(empresaDosServicos(o)!, financeiroDaOs(o.id))} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100" title={`Contas dos serviços, faturados pela ${nomeEmpresa.get(empresaDosServicos(o)!) ?? "outra empresa"} (troca para essa empresa)`}><Icone nome="financeiro" size={15} /> Ver financeiro dos serviços</a>}
       <LinkSuspenso href={urlCom(base, sp, { situacao: o.id })} icone="atualizar">Alterar situação</LinkSuspenso>
       <a href={`/os/${o.id}/imprimir`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="imprimir" size={15} /> Imprimir</a>
       <LinkSuspenso href={`/os/${o.id}?compartilhar=1`} icone="compartilhar">Compartilhar</LinkSuspenso>
@@ -168,7 +174,7 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
                 ? <><span className="pilula mr-1 border-sky-300 bg-sky-50 text-sky-700">Visita</span><span className="text-slate-600" title={o.descricaoVisita ?? ""}>{resumoVisita(o.descricaoVisita)}</span></>
                 : o.equipamentos.map((e) => e.equipamento).join(", ")}</td>}
               {tem("situacao") && <td><div className="flex flex-wrap gap-1">{pilula(o)}{comFalta.has(o.id) && <span className="pilula border-red-300 bg-red-50 text-red-700">Peça em falta</span>}</div></td>}
-              {tem("financeiro") && <td><CelulaFinanceiro s={financeiro.get(o.id)} href={verFinanceiro ? `/financeiro?tipo=RECEBER&periodo=todos&doc=${o.id}` : undefined} /></td>}
+              {tem("financeiro") && <td><CelulaFinanceiro s={financeiro.get(o.id)} href={verFinanceiro ? financeiroDaOs(o.id) : undefined} /></td>}
               {tem("valor") && <td className="text-right">{num2(o.total)}</td>}
               {tem("loja") && <td className="text-[12px] uppercase">{loja()}</td>}
               <td><div className="flex justify-end gap-1">

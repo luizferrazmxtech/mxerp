@@ -35,6 +35,7 @@ import FormAnotacaoOrc from "@/components/orcamentos/FormAnotacaoOrc";
 import BoletoParcela from "@/components/BoletoParcela";
 import { atualizarEmProcessamento, baseLinks, boletosDisponiveis } from "@/lib/financeiro/boletos";
 import { divisaoOs, empresaDosServicos, servicosPorParcela } from "@/lib/os/faturamento";
+import { linkNaEmpresa } from "@/lib/empresa/abrirNaEmpresa";
 import { foneBonito, whatsappAtivo } from "@/lib/whatsapp/mxchat";
 import { mensagemOs } from "@/lib/whatsapp/os";
 import EnviarWhatsappOs from "@/components/whatsapp/EnviarWhatsappOs";
@@ -162,6 +163,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
             <LinkSuspenso href={`${base}/separacao`} icone="locais">Lista de separação</LinkSuspenso>
             {o.produtos.length > 0 && <LinkSuspenso href={`${base}?carro=1`} icone="frete">Itens no carro</LinkSuspenso>}
             {verFinanceiro && <LinkSuspenso href={`/financeiro?tipo=RECEBER&periodo=todos&doc=${o.id}`} icone="financeiro">Ver no financeiro</LinkSuspenso>}
+            {verFinanceiro && servicosFora && <a href={linkNaEmpresa(servicosFora, `/financeiro?tipo=RECEBER&periodo=todos&doc=${o.id}`)} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100" title={`Troca para a ${empresaServicos} e abre as contas dos serviços`}><Icone nome="financeiro" size={15} /> Ver financeiro dos serviços</a>}
             <BotaoExcluir acao={excluirOsEVoltarAcao.bind(null, id)} pergunta={`Excluir a OS nº ${o.numero}? As peças voltam ao estoque e as contas a receber em aberto são apagadas.`} rotulo="Excluir OS" />
           </Suspenso>
           <Suspenso direita classe="btn bg-emerald-600 hover:bg-emerald-700" botao={<><Icone nome="compartilhar" size={15} /> Compartilhar <Icone nome="abaixo" size={13} /></>}>

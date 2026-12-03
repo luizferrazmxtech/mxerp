@@ -112,7 +112,7 @@ export async function cancelarRecebimentos(tx: Tx, origemTipo: OrigemDocumento, 
   const agrupada = await tx.lancamentoAgrupado.findFirst({ where: { origemTipo, origemId }, select: { lancamento: { select: { descricao: true } } } });
   if (agrupada) throw new Error(`A conta a receber deste documento foi agrupada no título "${agrupada.lancamento.descricao}" do financeiro: desagrupe o título antes (Financeiro › abra o título › Desagrupar)`);
   const pagos = await tx.lancamento.count({ where: { origemTipo, origemId, pagoEm: { not: null } } });
-  if (pagos && !forcar) throw new Error("Há parcelas já recebidas. Estorne o recebimento antes de cancelar.");
+  if (pagos && !forcar) throw new Error("Há parcelas já recebidas. Estorne o recebimento antes de cancelar (menu ⋮ › Ver financeiro › ⋮ da conta › Estornar baixa).");
   await tx.lancamento.deleteMany({ where: { origemTipo, origemId } });
 }
 
