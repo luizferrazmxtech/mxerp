@@ -27,6 +27,7 @@ import FormItensCarro from "@/components/os/FormItensCarro";
 import DicaSaldo from "@/components/estoque/DicaSaldo";
 import { carrosDasEquipes, livreNosCarros } from "@/lib/estoque/carro";
 import { duracao, resumoTrabalho } from "@/lib/os/trabalho";
+import { km, linkPonto, linkRota, resumoDeslocamento } from "@/lib/os/deslocamento";
 import { pode } from "@/lib/auth/permissoesAcao";
 import EditarTempoOs from "@/components/os/EditarTempoOs";
 import { fotosDoHistorico } from "@/lib/os/historicoFotos";
@@ -73,7 +74,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
   });
   if (!o) notFound();
   await atualizarEmProcessamento((await prisma.lancamento.findMany({ where: { origemTipo: "OS", origemId: id }, select: { id: true } })).map((l) => l.id));
-  const [situacoes, criador, empresa, anexos, anotacoes, campos, modelo, lancamentos, reservas, orcamento, tecnicos, carros, trabalho] = await Promise.all([
+  const [situacoes, criador, empresa, anexos, anotacoes, campos, modelo, lancamentos, reservas, orcamento, tecnicos, carros, trabalho, deslocamento] = await Promise.all([
     prisma.situacaoOsConfig.findMany({ orderBy: { ordem: "asc" } }),
     o.criadoPorId ? prisma.usuario.findUnique({ where: { id: o.criadoPorId }, select: { nome: true } }) : null,
     empresaDoDocumento(o.empresaId),
@@ -87,6 +88,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
     prisma.usuario.findMany({ where: { id: { in: o.tecnicoIds } }, select: { id: true, nome: true } }),
     carrosDasEquipes(),
     resumoTrabalho(id),
+    resumoDeslocamento(id),
   ]);
   const livreCarro = sp.carro ? await livreNosCarros(o.produtos.map((p) => p.produtoId), carros.map((c) => c.localId)) : new Map<string, number>();
   const h = await headers();
@@ -218,7 +220,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
             </dl>
             <div className="mt-2 border-t pt-2 text-[11px] text-slate-500">Atualizado em {dataSP(o.updatedAt)} {horaSP(o.updatedAt)}</div>
           </div>
-          {(trabalho.estado !== "NAO_INICIADO" || corrigeTempo) && (
+          {(trabalho.estado !== "NAO_INICIADO" || corrigeTempo || deslocamento.trechos.length > 0) && (
             <div className="cartao p-4 text-[13px]">
               <div className="mb-1 flex items-center font-semibold">Mão de obra
                 <span className={`ml-auto text-[12px] ${{ TRABALHANDO: "text-emerald-700", PAUSADO: "text-amber-700", FINALIZADO: "text-sky-700", NAO_INICIADO: "" }[trabalho.estado]}`}>
@@ -234,6 +236,28 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
                   </li>
                 ))}
               </ul>
+              {deslocamento.trechos.length > 0 && (
+                <div className="mt-3 border-t pt-2">
+                  <div className="flex items-center font-semibold">Deslocamento
+                    <span className="ml-auto tabular-nums">{duracao(deslocamento.fechadoMs + (deslocamento.abertoDesde ? Date.now() - new Date(deslocamento.abertoDesde).getTime() : 0))}{deslocamento.km > 0 ? ` · ${km(deslocamento.km)}` : ""}</span>
+                  </div>
+                  {deslocamento.emPercurso && <div className="text-[12px] text-sky-700">Em percurso agora</div>}
+                  <ul className="mt-1 space-y-1 text-[12px] text-slate-600">
+                    {deslocamento.trechos.map((t) => (
+                      <li key={t.id} className="flex justify-between gap-2">
+                        <span>{dataSP(new Date(t.inicio))} {horaSP(new Date(t.inicio))}–{t.fim ? horaSP(new Date(t.fim)) : "agora"} <span className="text-slate-400">{t.iniciadoPor}{t.motivo ? ` · ${t.motivo}` : ""}</span>
+                          {t.origem && t.destino ? <> · <a className="text-sky-700 underline" href={linkRota(t.origem, t.destino)} target="_blank" rel="noreferrer">rota</a></>
+                            : t.origem ? <> · <a className="text-sky-700 underline" href={linkPonto(t.origem)} target="_blank" rel="noreferrer">saída</a></>
+                            : t.destino ? <> · <a className="text-sky-700 underline" href={linkPonto(t.destino)} target="_blank" rel="noreferrer">chegada</a></>
+                            : <span className="text-slate-400"> · sem localização</span>}
+                        </span>
+                        <b className="whitespace-nowrap">{duracao((t.fim ? new Date(t.fim).getTime() : Date.now()) - new Date(t.inicio).getTime())}{t.distanciaKm != null ? ` · ${km(t.distanciaKm)}` : ""}</b>
+                      </li>
+                    ))}
+                  </ul>
+                  {deslocamento.km > 0 && <div className="mt-1 text-[11px] text-slate-400">Distância em linha reta entre a saída e a chegada; o link &quot;rota&quot; mostra o caminho pela rua.</div>}
+                </div>
+              )}
               {corrigeTempo && <EditarTempoOs key={trabalho.trechos.map((t) => `${t.id}${t.inicio}${t.fim}`).join()} osId={id} trechos={trabalho.trechos} />}
             </div>
           )}
@@ -434,6 +458,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
               {trabalho.estado !== "NAO_INICIADO" && (
                 <div className="mb-4 flex flex-wrap items-center gap-x-4 gap-y-1 rounded border border-slate-200 bg-slate-50 px-3 py-2 text-[13px]">
                   <span><b>Mão de obra:</b> {duracao(trabalho.fechadoMs + (trabalho.abertoDesde ? Date.now() - new Date(trabalho.abertoDesde).getTime() : 0))}</span>
+                  {deslocamento.trechos.length > 0 && <span><b>Deslocamento:</b> {duracao(deslocamento.fechadoMs + (deslocamento.abertoDesde ? Date.now() - new Date(deslocamento.abertoDesde).getTime() : 0))}{deslocamento.km > 0 ? ` · ${km(deslocamento.km)}` : ""}</span>}
                   <span className="text-slate-500">{trabalho.trechos.length} {trabalho.trechos.length === 1 ? "trecho" : "trechos"} · {{ TRABALHANDO: "trabalhando agora", PAUSADO: "pausado", FINALIZADO: "finalizado", NAO_INICIADO: "" }[trabalho.estado]}</span>
                   {fotosInstalacao.length > 0 && <span className="text-slate-500">{fotosInstalacao.length} {fotosInstalacao.length === 1 ? "foto" : "fotos"} da instalação</span>}
                 </div>

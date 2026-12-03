@@ -5,6 +5,7 @@ import { empresaDoDocumento } from "@/lib/empresa/atual";
 import { descontoItem, somaDescontos } from "@/lib/ui/desconto";
 import { brl, dataSP, docFmt, horaSP, qtd } from "@/lib/ui/format";
 import { duracao, resumoTrabalho } from "@/lib/os/trabalho";
+import { km, resumoDeslocamento } from "@/lib/os/deslocamento";
 import { fotosDoHistorico } from "@/lib/os/historicoFotos";
 import { rotuloPrioridade } from "@/lib/os/tipos";
 import { rotuloNota } from "@/lib/fiscal/numeroNota";
@@ -47,9 +48,11 @@ export default async function DocumentoOs({ id, token, cobranca, modo: modoPedid
     prisma.usuario.findMany({ where: { id: { in: os.tecnicoIds } }, select: { nome: true } }),
   ]);
   const completa = modo !== "simples";
-  const [trabalho, fotos] = await Promise.all([
+  const [trabalho, fotos, deslocamento] = await Promise.all([
     resumoTrabalho(os.id),
     prisma.anexo.findMany({ where: { entidade: "OS_FOTO", entidadeId: os.id, ...(completa ? {} : { tipo: { in: IMAGENS } }) }, select: { id: true, nome: true, createdAt: true, referencia: true }, orderBy: { createdAt: "asc" } }),
+    // deslocamento é administrativo: só na impressão completa
+    completa ? resumoDeslocamento(os.id) : null,
   ]);
   // notas da OS (a do cliente só vê as autorizadas), com a empresa que emitiu cada uma
   const notas = await prisma.notaFiscal.findMany({ where: { origemTipo: "OS", origemId: os.id, ...(completa ? {} : { status: "AUTORIZADA" }) }, orderBy: { createdAt: "asc" }, select: { id: true, modelo: true, serie: true, numero: true, numeroNfse: true, status: true, valorTotal: true, emitidaEm: true, chave: true, empresaId: true } });
@@ -248,6 +251,21 @@ export default async function DocumentoOs({ id, token, cobranca, modo: modoPedid
               <tr key={i} className="border-b border-slate-200">
                 <td className="py-1">{quando(t.inicio)}</td><td>{t.fim ? quando(t.fim) : "em andamento"}</td>
                 <td>{t.iniciadoPor}{t.encerradoPor && t.encerradoPor !== t.iniciadoPor ? ` / ${t.encerradoPor}` : ""}</td><td>{t.motivo ?? "—"}</td>
+                <td className="text-right">{duracao((t.fim ? new Date(t.fim).getTime() : Date.now()) - new Date(t.inicio).getTime())}</td>
+              </tr>))}</tbody>
+          </table>
+        </>
+      )}
+
+      {completa && deslocamento && deslocamento.trechos.length > 0 && (
+        <>
+          <div className={titulo}>Deslocamento · {duracao(deslocamento.fechadoMs + (deslocamento.abertoDesde ? Date.now() - new Date(deslocamento.abertoDesde).getTime() : 0))}{deslocamento.km > 0 ? ` · ${km(deslocamento.km)} em linha reta` : ""}</div>
+          <table className="w-full border-collapse">
+            <thead><tr className="border-b border-slate-300 text-left text-[11px]"><th className="py-1">Saída</th><th>Chegada</th><th>Quem</th><th>Distância</th><th className="w-20 text-right">Tempo</th></tr></thead>
+            <tbody>{deslocamento.trechos.map((t) => (
+              <tr key={t.id} className="border-b border-slate-200">
+                <td className="py-1">{quando(t.inicio)}</td><td>{t.fim ? quando(t.fim) : "em percurso"}</td>
+                <td>{t.iniciadoPor}</td><td>{t.distanciaKm != null ? km(t.distanciaKm) : "—"}</td>
                 <td className="text-right">{duracao((t.fim ? new Date(t.fim).getTime() : Date.now()) - new Date(t.inicio).getTime())}</td>
               </tr>))}</tbody>
           </table>

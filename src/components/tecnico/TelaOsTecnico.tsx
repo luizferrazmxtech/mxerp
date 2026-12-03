@@ -4,8 +4,9 @@ import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Icone from "@/components/Icone";
 import EscolherFoto from "@/components/tecnico/EscolherFoto";
-import { anotarAcao, enviarFotoAcao, excluirFotoAcao, finalizarTrabalhoAcao, iniciarTrabalhoAcao, lancarItemAcao, marcarInstaladoAcao, origemItemAcao, pausarTrabalhoAcao, removerItemAcao, situacaoTecnicoAcao, type RespostaTecnico } from "@/lib/os/acoesTecnico";
+import { anotarAcao, cancelarPercursoAcao, encerrarPercursoAcao, iniciarPercursoAcao, enviarFotoAcao, excluirFotoAcao, finalizarTrabalhoAcao, iniciarTrabalhoAcao, lancarItemAcao, marcarInstaladoAcao, origemItemAcao, pausarTrabalhoAcao, removerItemAcao, situacaoTecnicoAcao, type RespostaTecnico } from "@/lib/os/acoesTecnico";
 import type { ResumoTrabalho } from "@/lib/os/trabalho";
+import type { Posicao, ResumoDeslocamento } from "@/lib/os/deslocamento";
 
 export type FotoTecnico = { id: string; nome: string; minha: boolean };
 export type ItemTecnico = {
@@ -41,6 +42,8 @@ export default function TelaOsTecnico(props: {
   meuEstoque: { nome: string; livre: Record<string, number> } | null;
   /** tempo de mão de obra; null = sem permissão */
   trabalho?: ResumoTrabalho | null;
+  /** deslocamento até o cliente (vem junto com o tempo de mão de obra) */
+  deslocamento?: ResumoDeslocamento | null;
   /** situação sugerida depois de finalizar (ex.: "Finalizado") */
   situacaoFinal?: string;
 }) {
@@ -102,9 +105,10 @@ export default function TelaOsTecnico(props: {
       )}
 
       {props.trabalho && (
-        <PainelTrabalho t={props.trabalho} ocupado={ocupado} faltam={total - feitos}
-          iniciar={() => rodar(() => iniciarTrabalhoAcao(osId))}
-          pausar={(m) => rodar(() => pausarTrabalhoAcao(osId, m))}
+        <PainelTrabalho t={props.trabalho} d={props.deslocamento ?? null} ocupado={ocupado} faltam={total - feitos}
+          iniciar={() => rodar(async () => iniciarTrabalhoAcao(osId, props.deslocamento?.emPercurso ? await localizacao() : null))}
+          pausar={(m) => rodar(() => m === "Deslocamento" ? localizacao().then((p) => iniciarPercursoAcao(osId, p)) : pausarTrabalhoAcao(osId, m))}
+          percurso={(acao) => rodar(async () => acao === "iniciar" ? iniciarPercursoAcao(osId, await localizacao()) : acao === "chegar" ? encerrarPercursoAcao(osId, await localizacao()) : cancelarPercursoAcao(osId))}
           finalizar={() => rodar(() => finalizarTrabalhoAcao(osId), () => { if (props.situacaoFinal) setSit(props.situacaoFinal); })} />
       )}
 
@@ -237,6 +241,22 @@ export default function TelaOsTecnico(props: {
 
 const MOTIVOS_PAUSA = ["Almoço / intervalo", "Buscar material", "Aguardando cliente", "Deslocamento", "Outro"];
 
+/**
+ * Localização do celular pelo navegador (GPS), só no toque do botão. Se o técnico negar, o aparelho não tiver
+ * GPS ou demorar mais de 12 s, segue sem ela (o tempo é registrado do mesmo jeito). Exige HTTPS.
+ */
+function localizacao(): Promise<Posicao | null> {
+  if (typeof navigator === "undefined" || !navigator.geolocation) return Promise.resolve(null);
+  return new Promise((ok) => {
+    const desiste = setTimeout(() => ok(null), 13000);
+    navigator.geolocation.getCurrentPosition(
+      (p) => { clearTimeout(desiste); ok({ lat: p.coords.latitude, lng: p.coords.longitude, precisao: p.coords.accuracy }); },
+      () => { clearTimeout(desiste); ok(null); },
+      { enableHighAccuracy: true, timeout: 12000, maximumAge: 30000 },
+    );
+  });
+}
+
 const relogio = (ms: number) => {
   const t = Math.max(0, Math.floor(ms / 1000));
   return `${Math.floor(t / 3600)}:${String(Math.floor((t % 3600) / 60)).padStart(2, "0")}:${String(t % 60).padStart(2, "0")}`;
@@ -244,24 +264,56 @@ const relogio = (ms: number) => {
 const hora = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 
 /** Iniciar / Pausar / Retomar / Finalizar, com o relógio da mão de obra correndo. */
-function PainelTrabalho({ t, ocupado, faltam, iniciar, pausar, finalizar }: {
-  t: ResumoTrabalho; ocupado: boolean; faltam: number; iniciar: () => void; pausar: (motivo: string) => void; finalizar: () => void;
+function PainelTrabalho({ t, d, ocupado, faltam, iniciar, pausar, finalizar, percurso }: {
+  t: ResumoTrabalho; d: ResumoDeslocamento | null; ocupado: boolean; faltam: number; iniciar: () => void; pausar: (motivo: string) => void; finalizar: () => void;
+  percurso: (acao: "iniciar" | "chegar" | "cancelar") => void;
 }) {
   const [agora, setAgora] = useState(() => Date.now());
   const [pausando, setPausando] = useState(false);
   const [confirmando, setConfirmando] = useState(false);
+  const emPercurso = !!d?.emPercurso;
   useEffect(() => {
-    if (!t.abertoDesde) return;
+    if (!t.abertoDesde && !d?.abertoDesde) return;
     const i = setInterval(() => setAgora(Date.now()), 1000);
     return () => clearInterval(i);
-  }, [t.abertoDesde]);
+  }, [t.abertoDesde, d?.abertoDesde]);
   const total = t.fechadoMs + (t.abertoDesde ? Math.max(0, agora - new Date(t.abertoDesde).getTime()) : 0);
+  const totalPercurso = (d?.fechadoMs ?? 0) + (d?.abertoDesde ? Math.max(0, agora - new Date(d.abertoDesde).getTime()) : 0);
   const rotulo = { NAO_INICIADO: "Não iniciado", TRABALHANDO: "Trabalhando", PAUSADO: "Pausado", FINALIZADO: "Finalizado" }[t.estado];
   const cor = { NAO_INICIADO: "text-slate-500", TRABALHANDO: "text-emerald-700", PAUSADO: "text-amber-700", FINALIZADO: "text-sky-700" }[t.estado];
   const ultimaPausa = [...t.trechos].reverse().find((x) => x.fim);
 
   return (
     <section className="mb-3 rounded-lg border bg-white p-3">
+      {emPercurso && d?.abertoDesde ? (
+        <div className="mb-3 rounded-lg border border-sky-200 bg-sky-50 p-3">
+          <div className="flex items-center gap-3">
+            <div className="min-w-0 flex-1">
+              <div className="text-[12px] font-semibold uppercase text-sky-800">Em percurso</div>
+              <div className="text-[28px] font-semibold tabular-nums leading-tight text-sky-900">{relogio(agora - new Date(d.abertoDesde).getTime())}</div>
+              <div className="text-[13px] text-slate-600">saiu às {hora(d.abertoDesde)}</div>
+            </div>
+            <button className="btn h-12 bg-emerald-600 px-4 text-[15px] hover:bg-emerald-700" disabled={ocupado} onClick={iniciar}>
+              {t.estado === "FINALIZADO" ? "Cheguei · retomar" : "Cheguei · iniciar trabalho"}
+            </button>
+          </div>
+          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-[13px]">
+            <button className="text-sky-800 underline" disabled={ocupado} onClick={() => percurso("chegar")}>Cheguei, sem iniciar o trabalho</button>
+            <button className="text-slate-500 underline" disabled={ocupado} onClick={() => percurso("cancelar")}>Cancelar (iniciei sem querer)</button>
+          </div>
+        </div>
+      ) : t.estado !== "TRABALHANDO" && (
+        <div className="mb-3 flex items-center gap-3 border-b pb-3">
+          <div className="min-w-0 flex-1 text-[13px] text-slate-600">
+            {d && d.trechos.length > 0
+              ? <>Deslocamento: <b className="tabular-nums">{relogio(totalPercurso)}</b>{d.km > 0 ? ` · ${d.km.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} km` : ""}</>
+              : t.estado === "NAO_INICIADO" ? "Vai até o cliente? Marque a saída para contar o deslocamento." : "Vai sair para outro lugar?"}
+          </div>
+          <button className="btn h-11 bg-sky-600 px-4 text-[15px] hover:bg-sky-700" disabled={ocupado} onClick={() => percurso("iniciar")}>
+            <Icone nome="endereco" size={16} /> Iniciar percurso
+          </button>
+        </div>
+      )}
       <div className="flex items-center gap-3">
         <div className="min-w-0 flex-1">
           <div className="text-[12px] font-semibold uppercase text-slate-500">Mão de obra</div>
@@ -272,14 +324,14 @@ function PainelTrabalho({ t, ocupado, faltam, iniciar, pausar, finalizar }: {
             {t.estado === "PAUSADO" && ultimaPausa?.motivo && <span className="font-normal text-slate-500"> · {ultimaPausa.motivo}</span>}
           </div>
         </div>
-        {t.estado === "NAO_INICIADO" && <button className="btn h-12 bg-emerald-600 px-5 text-[15px] hover:bg-emerald-700" disabled={ocupado} onClick={iniciar}>Iniciar trabalho</button>}
+        {t.estado === "NAO_INICIADO" && !emPercurso && <button className="btn h-12 bg-emerald-600 px-5 text-[15px] hover:bg-emerald-700" disabled={ocupado} onClick={iniciar}>Iniciar trabalho</button>}
         {t.estado === "TRABALHANDO" && (
           <div className="flex gap-2">
             <button className="btn-sec h-12 px-4 text-[15px]" disabled={ocupado} onClick={() => { setPausando(true); setConfirmando(false); }}>Pausar</button>
             <button className="btn h-12 px-4 text-[15px]" disabled={ocupado} onClick={() => { setConfirmando(true); setPausando(false); }}>Finalizar</button>
           </div>
         )}
-        {(t.estado === "PAUSADO" || t.estado === "FINALIZADO") && (
+        {(t.estado === "PAUSADO" || t.estado === "FINALIZADO") && !emPercurso && (
           <div className="flex gap-2">
             <button className="btn h-12 bg-emerald-600 px-4 text-[15px] hover:bg-emerald-700" disabled={ocupado} onClick={iniciar}>Retomar</button>
             {t.estado === "PAUSADO" && <button className="btn-sec h-12 px-4 text-[15px]" disabled={ocupado} onClick={() => setConfirmando(true)}>Finalizar</button>}
@@ -291,7 +343,7 @@ function PainelTrabalho({ t, ocupado, faltam, iniciar, pausar, finalizar }: {
         <div className="mt-3 border-t pt-3">
           <div className="mb-2 text-[13px] text-slate-600">Por que vai pausar?</div>
           <div className="flex flex-wrap gap-2">
-            {MOTIVOS_PAUSA.map((m) => <button key={m} className="btn-sec h-10 px-3 text-[14px]" disabled={ocupado} onClick={() => { setPausando(false); pausar(m); }}>{m}</button>)}
+            {MOTIVOS_PAUSA.map((m) => <button key={m} className="btn-sec h-10 px-3 text-[14px]" disabled={ocupado} onClick={() => { setPausando(false); pausar(m); }}>{m === "Deslocamento" ? "Deslocamento (inicia percurso)" : m}</button>)}
             <button className="h-10 px-3 text-[14px] text-slate-500" onClick={() => setPausando(false)}>Cancelar</button>
           </div>
         </div>

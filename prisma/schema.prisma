@@ -850,6 +850,7 @@ model OrdemServico {
   parcelas             OsParcela[]
   chamados             Chamado[]
   trabalho             OsTrabalho[]
+  deslocamentos        OsDeslocamento[]
   /// o técnico apertou "Finalizar trabalho" (tempo de mão de obra fechado); "Retomar" limpa
   trabalhoFinalizadoEm DateTime?
 
@@ -989,6 +990,31 @@ model OsTrabalho {
   iniciadoPor   String
   iniciadoPorId String?
   encerradoPor  String?
+
+  @@index([osId])
+}
+
+/// Percurso do técnico até o cliente (separado da mão de obra). A localização do celular é opcional
+/// (o técnico pode negar a permissão): sem ela fica só o tempo.
+model OsDeslocamento {
+  id              String       @id @default(cuid())
+  osId            String
+  os              OrdemServico @relation(fields: [osId], references: [id], onDelete: Cascade)
+  inicio          DateTime     @default(now())
+  fim             DateTime?
+  iniciadoPor     String
+  iniciadoPorId   String?
+  encerradoPor    String?
+  origemLat       Float?
+  origemLng       Float?
+  origemPrecisao  Float?
+  destinoLat      Float?
+  destinoLng      Float?
+  destinoPrecisao Float?
+  /// distância em linha reta entre a saída e a chegada, em km
+  distanciaKm     Float?
+  /// "Chegou no cliente", "Cancelado" ou o motivo de encerrar
+  motivo          String?
 
   @@index([osId])
 }

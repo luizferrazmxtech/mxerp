@@ -175,6 +175,7 @@ export async function juntarOrdens(idsEntrada: string[], u: Usuario, opts: { per
     }
     await tx.anexo.updateMany({ where: { entidade: { in: ["OS", "OS_FOTO"] }, entidadeId: { in: ids } }, data: { entidadeId: nova.id } });
     await tx.osTrabalho.updateMany({ where: { osId: { in: ids } }, data: { osId: nova.id } });
+    await tx.osDeslocamento.updateMany({ where: { osId: { in: ids } }, data: { osId: nova.id } });
     await tx.chamado.updateMany({ where: { osId: { in: ids } }, data: { osId: nova.id } });
 
     // cancela as originais (libera reservas/estoque e apaga as contas em aberto) e aponta para a nova
