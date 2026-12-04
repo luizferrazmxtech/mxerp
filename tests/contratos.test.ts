@@ -245,6 +245,16 @@ describe("contratos", () => {
     // não tenta de novo sozinha (cada tentativa gasta um número de DPS)
     await ct.processarContratos({ cliente: inter.cliente(), transporte: cx.transporte, hoje });
     expect((await prisma.contratoCobranca.findFirstOrThrow()).notaTentadaEm).toEqual(cob.notaTentadaEm);
+    // histórico de envios: a cobrança por e-mail (ok) e a NFS-e (erro)
+    const envios = await prisma.contratoEnvio.findMany({ orderBy: { createdAt: "asc" } });
+    expect(envios.map((e) => [e.tipo, e.canal, e.ok, e.automatico])).toEqual(expect.arrayContaining([["NFSE", null, false, true], ["BOLETO", "EMAIL", true, true]]));
+    expect(envios.find((e) => e.tipo === "BOLETO")!.para).toBe(cx.enviados[0].para);
+    // "Tentar de novo" com o mesmo erro não repete a linha; o horário do agendador aparece em palavras
+    await ct.tentarNotaDeNovo(cob.id, {}, "Luiz");
+    expect(await prisma.contratoEnvio.count({ where: { tipo: "NFSE" } })).toBe(1);
+    expect(ct.proximaRodada(new Date("2026-12-04T13:00:00Z"))).toBe("sai em até 1 hora");
+    expect(ct.proximaRodada(new Date("2026-12-04T02:00:00Z"))).toBe("sai amanhã a partir das 8h");
+    expect(ct.proximaRodada(new Date("2026-12-04T08:00:00Z"))).toBe("sai a partir das 8h");
   });
 
   it("NFS-e automática ligada num contrato antigo: não emite cobrança vencida há mais de 30 dias; nota já emitida não é erro", async () => {

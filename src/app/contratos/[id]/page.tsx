@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { ROTULO_BOLETO } from "@/lib/financeiro/boletos";
 import { excluirContratoAcao, gerarCobrancaAgoraAcao, reenviarAcao, situacaoContratoAcao, tentarDeNovoAcao, tentarNotaDeNovoAcao } from "@/lib/contratos/acoes";
-import { JANELA_NOTA_DIAS } from "@/lib/contratos/contratos";
+import { JANELA_NOTA_DIAS, proximaRodada } from "@/lib/contratos/contratos";
 import { numeroDaNota } from "@/lib/fiscal/numeroNota";
 import { rotuloPeriodicidade, situacaoContrato, type PeriodicidadeContrato } from "@/lib/contratos/tipos";
 import { cor } from "@/lib/orcamentos/tipos";
@@ -32,6 +32,7 @@ export default async function VerContrato({ params }: { params: Promise<{ id: st
       cliente: true, vendedor: { select: { nome: true } }, formaPagamento: { select: { nome: true, boletoInter: true } },
       servicos: { orderBy: { ordem: "asc" }, include: { servico: { select: { nome: true, codigo: true } } } },
       cobrancas: { orderBy: { vencimento: "desc" } }, historico: { orderBy: { createdAt: "desc" }, take: 50 },
+      envios: { orderBy: { createdAt: "desc" }, take: 100 },
     },
   });
   if (!c) notFound();
@@ -43,6 +44,7 @@ export default async function VerContrato({ params }: { params: Promise<{ id: st
   ]);
   const nota = new Map(notas.map((x) => [x.origemId!, x]));
   const limiteNota = Date.now() - JANELA_NOTA_DIAS * 86400000;
+  const rodada = proximaRodada();
   const venda = new Map(vendas.map((v) => [v.id, v.numero]));
   const lanc = new Map(lancs.map((l) => [l.origemId!, l]));
   const s = situacaoContrato(c.situacao); const k = cor(s.cor);
@@ -164,7 +166,7 @@ export default async function VerContrato({ params }: { params: Promise<{ id: st
                             return (
                               <span className="flex flex-col items-start gap-1">
                                 {falhou ? <span className="text-red-700">{x.notaMsg}</span>
-                                  : aguarda ? <span className="text-slate-500" title="O agendador roda de hora em hora">aguardando (sai em até 1 hora)</span>
+                                  : aguarda ? <span className="text-slate-500" title="O agendador roda de hora em hora, das 8h às 20h">aguardando ({rodada})</span>
                                   : <span className="text-slate-500">{x.notaMsg ?? "—"}</span>}
                                 {(falhou || aguarda || (!x.notaMsg && c.emitirNota)) && <BotaoResultado acao={tentarNotaDeNovoAcao.bind(null, x.id)} icone="fiscal" confirmar={`Emitir agora a NFS-e da venda nº ${venda.get(x.vendaId)} pela empresa do contrato?`} className="btn-sec !py-1 text-[12px]">{falhou ? "Tentar de novo" : "Emitir agora"}</BotaoResultado>}
                               </span>
@@ -199,6 +201,27 @@ export default async function VerContrato({ params }: { params: Promise<{ id: st
               <ListaMensagens mensagens={mensagens} />
             </Bloco>
           )}
+
+          <Bloco icone="envios" titulo={<>Histórico de <b>envios</b></>} subtitulo="Cada cobrança, lembrete e NFS-e: quando, por onde, para quem e se deu certo." corpo="p-0">
+            <div className="overflow-x-auto">
+              <table className="tabela">
+                <thead><tr><th>Quando</th><th>Cobrança</th><th>O quê</th><th>Por</th><th>Para</th><th>Resultado</th></tr></thead>
+                <tbody>
+                  {c.envios.map((e) => (
+                    <tr key={e.id} className="align-top text-[12px]">
+                      <td className="whitespace-nowrap">{dataHora(e.createdAt)}</td>
+                      <td>{e.referencia ?? "—"}</td>
+                      <td>{e.tipo === "BOLETO" ? "Cobrança" : e.tipo === "LEMBRETE" ? "Lembrete" : "NFS-e"}</td>
+                      <td>{e.canal === "EMAIL" ? "E-mail" : e.canal === "WHATSAPP" ? "WhatsApp" : "—"}<span className="block text-slate-500">{e.automatico ? "automático" : e.usuarioNome ?? "manual"}</span></td>
+                      <td className="break-all">{e.para ?? "—"}</td>
+                      <td>{e.ok ? <span className="text-emerald-700">{e.mensagem ?? "Enviado"}</span> : <span className="text-red-700">{e.mensagem ?? "Erro"}</span>}</td>
+                    </tr>
+                  ))}
+                  {!c.envios.length && <tr><td colSpan={6} className="py-4 text-center text-slate-500">Nenhum envio ainda.{c.situacao === "ATIVO" ? ` O agendador roda de hora em hora, das 8h às 20h; próxima rodada ${rodada.replace("sai ", "")}.` : ""}</td></tr>}
+                </tbody>
+              </table>
+            </div>
+          </Bloco>
 
           <Bloco icone="relogio" titulo={<>Histórico</>} corpo="p-0">
             <ul className="divide-y text-[13px]">

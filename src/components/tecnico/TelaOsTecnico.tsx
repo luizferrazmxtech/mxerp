@@ -46,6 +46,8 @@ export default function TelaOsTecnico(props: {
   deslocamento?: ResumoDeslocamento | null;
   /** situação sugerida depois de finalizar (ex.: "Finalizado") */
   situacaoFinal?: string;
+  /** OS de visita técnica no local: só ela tem percurso (equipamento na bancada não tem deslocamento) */
+  visita?: boolean;
 }) {
   const { osId, itens, editavel, podeItens, podeFotos } = props;
   const router = useRouter();
@@ -105,7 +107,7 @@ export default function TelaOsTecnico(props: {
       )}
 
       {props.trabalho && (
-        <PainelTrabalho t={props.trabalho} d={props.deslocamento ?? null} ocupado={ocupado} faltam={total - feitos}
+        <PainelTrabalho t={props.trabalho} d={props.deslocamento ?? null} visita={!!props.visita} ocupado={ocupado} faltam={total - feitos}
           iniciar={() => rodar(async () => iniciarTrabalhoAcao(osId, props.deslocamento?.emPercurso ? await localizacao() : null))}
           pausar={(m) => rodar(() => m === "Deslocamento" ? localizacao().then((p) => iniciarPercursoAcao(osId, p)) : pausarTrabalhoAcao(osId, m))}
           percurso={(acao) => rodar(async () => acao === "iniciar" ? iniciarPercursoAcao(osId, await localizacao()) : acao === "chegar" ? encerrarPercursoAcao(osId, await localizacao()) : cancelarPercursoAcao(osId))}
@@ -264,8 +266,8 @@ const relogio = (ms: number) => {
 const hora = (iso: string) => new Date(iso).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit", timeZone: "America/Sao_Paulo" });
 
 /** Iniciar / Pausar / Retomar / Finalizar, com o relógio da mão de obra correndo. */
-function PainelTrabalho({ t, d, ocupado, faltam, iniciar, pausar, finalizar, percurso }: {
-  t: ResumoTrabalho; d: ResumoDeslocamento | null; ocupado: boolean; faltam: number; iniciar: () => void; pausar: (motivo: string) => void; finalizar: () => void;
+function PainelTrabalho({ t, d, visita, ocupado, faltam, iniciar, pausar, finalizar, percurso }: {
+  t: ResumoTrabalho; d: ResumoDeslocamento | null; visita: boolean; ocupado: boolean; faltam: number; iniciar: () => void; pausar: (motivo: string) => void; finalizar: () => void;
   percurso: (acao: "iniciar" | "chegar" | "cancelar") => void;
 }) {
   const [agora, setAgora] = useState(() => Date.now());
@@ -302,16 +304,18 @@ function PainelTrabalho({ t, d, ocupado, faltam, iniciar, pausar, finalizar, per
             <button className="text-slate-500 underline" disabled={ocupado} onClick={() => percurso("cancelar")}>Cancelar (iniciei sem querer)</button>
           </div>
         </div>
-      ) : t.estado !== "TRABALHANDO" && (
+      ) : t.estado !== "TRABALHANDO" && (visita || (d && d.trechos.length > 0)) && (
         <div className="mb-3 flex items-center gap-3 border-b pb-3">
           <div className="min-w-0 flex-1 text-[13px] text-slate-600">
             {d && d.trechos.length > 0
               ? <>Deslocamento: <b className="tabular-nums">{relogio(totalPercurso)}</b>{d.km > 0 ? ` · ${d.km.toLocaleString("pt-BR", { maximumFractionDigits: 1 })} km` : ""}</>
               : t.estado === "NAO_INICIADO" ? "Vai até o cliente? Marque a saída para contar o deslocamento." : "Vai sair para outro lugar?"}
           </div>
-          <button className="btn h-11 bg-sky-600 px-4 text-[15px] hover:bg-sky-700" disabled={ocupado} onClick={() => percurso("iniciar")}>
-            <Icone nome="endereco" size={16} /> Iniciar percurso
-          </button>
+          {visita && (
+            <button className="btn h-11 bg-sky-600 px-4 text-[15px] hover:bg-sky-700" disabled={ocupado} onClick={() => percurso("iniciar")}>
+              <Icone nome="endereco" size={16} /> Iniciar percurso
+            </button>
+          )}
         </div>
       )}
       <div className="flex items-center gap-3">
@@ -343,7 +347,7 @@ function PainelTrabalho({ t, d, ocupado, faltam, iniciar, pausar, finalizar, per
         <div className="mt-3 border-t pt-3">
           <div className="mb-2 text-[13px] text-slate-600">Por que vai pausar?</div>
           <div className="flex flex-wrap gap-2">
-            {MOTIVOS_PAUSA.map((m) => <button key={m} className="btn-sec h-10 px-3 text-[14px]" disabled={ocupado} onClick={() => { setPausando(false); pausar(m); }}>{m === "Deslocamento" ? "Deslocamento (inicia percurso)" : m}</button>)}
+            {MOTIVOS_PAUSA.filter((m) => visita || m !== "Deslocamento").map((m) => <button key={m} className="btn-sec h-10 px-3 text-[14px]" disabled={ocupado} onClick={() => { setPausando(false); pausar(m); }}>{m === "Deslocamento" ? "Deslocamento (inicia percurso)" : m}</button>)}
             <button className="h-10 px-3 text-[14px] text-slate-500" onClick={() => setPausando(false)}>Cancelar</button>
           </div>
         </div>

@@ -26,7 +26,7 @@ beforeEach(async () => {
   ana = await usuario("ana", "TECNICO");
   beto = await usuario("beto", "TECNICO");
   const cli = await prisma.pessoa.create({ data: { nome: "Cliente", cliente: true } });
-  osId = (await prisma.ordemServico.create({ data: { numero: 9101, clienteId: cli.id, tecnicoIds: [ana.id] } })).id;
+  osId = (await prisma.ordemServico.create({ data: { numero: 9101, clienteId: cli.id, tecnicoIds: [ana.id], tipoAtendimento: "VISITA" } })).id;
 });
 
 const t0 = new Date("2026-12-03T12:00:00Z");
@@ -75,6 +75,13 @@ describe("deslocamento do técnico até o cliente", () => {
     expect(t.estado).toBe("PAUSADO");
     expect(t.trechos[0].motivo).toBe("Deslocamento");
     expect(t.fechadoMs).toBe(30 * 60000);
+  });
+
+  it("OS de equipamento para manutenção não tem percurso", async () => {
+    await prisma.ordemServico.update({ where: { id: osId }, data: { tipoAtendimento: "MANUTENCAO" } });
+    await tr.iniciarTrabalho(ana, osId, t0);
+    await expect(de.iniciarPercurso(ana, osId, null, mais(5))).rejects.toThrow(/só existe na OS de visita/);
+    expect((await tr.resumoTrabalho(osId)).estado).toBe("TRABALHANDO");
   });
 
   it("cancelar apaga o percurso aberto e só o técnico da OS mexe", async () => {

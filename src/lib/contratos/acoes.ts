@@ -106,9 +106,9 @@ export async function tentarEnvioDeNovoAcao(cobrancaId: string) {
 
 /** "Tentar de novo" da NFS-e automática que falhou. */
 export async function tentarNotaDeNovoAcao(cobrancaId: string) {
-  await exigirUsuario(GER);
+  const u = await exigirUsuario(GER);
   try {
-    const m = await tentarNotaDeNovo(cobrancaId);
+    const m = await tentarNotaDeNovo(cobrancaId, {}, u.nome);
     revalidatePath("/contratos", "layout");
     return { ok: m.startsWith("NFS-e nº"), mensagem: m || "NFS-e enviada" };
   } catch (e) { revalidatePath("/contratos", "layout"); return erro(e); }

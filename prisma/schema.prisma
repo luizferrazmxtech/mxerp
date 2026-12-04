@@ -2362,6 +2362,7 @@ model Contrato {
   servicos           ContratoServico[]
   cobrancas          ContratoCobranca[]
   historico          ContratoHistorico[]
+  envios             ContratoEnvio[]
   idLegado           String?             @unique // serviço recorrente do Gestão Click
 
   @@unique([empresaId, numero])
@@ -2415,6 +2416,25 @@ model ContratoHistorico {
   descricao   String
   usuarioNome String?
   createdAt   DateTime @default(now())
+}
+
+/// Cada tentativa de envio do contrato (cobrança/lembrete por e-mail ou WhatsApp, NFS-e automática), com o resultado.
+model ContratoEnvio {
+  id          String   @id @default(cuid())
+  contratoId  String
+  contrato    Contrato @relation(fields: [contratoId], references: [id], onDelete: Cascade)
+  cobrancaId  String?
+  referencia  String? // "12/2026"
+  tipo        String // BOLETO (cobrança) | LEMBRETE | NFSE
+  canal       String? // EMAIL | WHATSAPP (NFS-e: null)
+  para        String? // e-mail ou WhatsApp de destino
+  ok          Boolean
+  mensagem    String? // erro ou número da nota
+  automatico  Boolean  @default(true) // false = botão na tela
+  usuarioNome String?
+  createdAt   DateTime @default(now())
+
+  @@index([contratoId, createdAt])
 }
 
 /// Boleto pago no Inter sem conta a receber correspondente em aberto no sistema (precisa de alguém olhar).
