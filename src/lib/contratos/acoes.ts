@@ -141,6 +141,7 @@ export async function salvarEmailAcao(_: Resultado, form: FormData): Promise<Res
     await salvarConfigEmail({
       host: str(form.get("host")), porta: Number(str(form.get("porta"))) || 587, seguro: form.get("seguro") === "on", usuario: str(form.get("usuario")),
       senha: String(form.get("senha") ?? ""), remetente: str(form.get("remetente")), nomeRemetente: str(form.get("nomeRemetente")), copiaPara: str(form.get("copiaPara")),
+      aceitarCertificado: form.get("aceitarCertificado") === "on",
     });
     revalidatePath("/contratos/configuracoes");
     const teste = str(form.get("teste"));

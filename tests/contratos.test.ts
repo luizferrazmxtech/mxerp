@@ -247,6 +247,29 @@ describe("contratos", () => {
     expect((await prisma.contratoCobranca.findFirstOrThrow()).notaTentadaEm).toEqual(cob.notaTentadaEm);
   });
 
+  it("NFS-e automática ligada num contrato antigo: não emite cobrança vencida há mais de 30 dias; nota já emitida não é erro", async () => {
+    const inter = interFalso(); const cx = caixaDeSaida();
+    const c = await ct.salvarContrato(dados({ emitirNota: false }), u);
+    await ct.processarContratos({ cliente: inter.cliente(), transporte: cx.transporte, hoje });
+    const cob = await prisma.contratoCobranca.findFirstOrThrow();
+    await prisma.contrato.update({ where: { id: c.id }, data: { emitirNota: true } });
+    // 40 dias depois do vencimento: fica de fora
+    await ct.processarContratos({ cliente: inter.cliente(), transporte: cx.transporte, hoje: somarDias(cob.vencimento, 40) });
+    expect((await prisma.contratoCobranca.findUniqueOrThrow({ where: { id: cob.id } })).notaTentadaEm).toBeNull();
+    // NFS-e já autorizada na venda (emitida à mão): anota o número, sem erro
+    await prisma.notaFiscal.create({ data: { modelo: "NFSE", serie: 1, numero: 7, numeroNfse: 321, status: "AUTORIZADA", ambiente: "HOMOLOGACAO", origemTipo: "VENDA", origemId: cob.vendaId!, valorTotal: 10 } });
+    await ct.processarContratos({ cliente: inter.cliente(), transporte: cx.transporte, hoje });
+    expect((await prisma.contratoCobranca.findUniqueOrThrow({ where: { id: cob.id } })).notaMsg).toBe("NFS-e nº 321 autorizada");
+  });
+
+  it("e-mail: não confere o nome no certificado do SMTP (servidor próprio com certificado de outro nome)", async () => {
+    const { opcoesTls } = await import("@/lib/email/email");
+    const t = opcoesTls({ aceitarCertificado: false });
+    expect(t.checkServerIdentity()).toBeUndefined();
+    expect(t.rejectUnauthorized).toBe(true);
+    expect(opcoesTls({ aceitarCertificado: true }).rejectUnauthorized).toBe(false);
+  });
+
   it("cliente sem e-mail: avisa uma vez e manda quando o e-mail de cobrança é preenchido", async () => {
     const inter = interFalso(); const cx = caixaDeSaida();
     const deps = { cliente: inter.cliente(), transporte: cx.transporte, hoje };
