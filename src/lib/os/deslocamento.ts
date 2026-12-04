@@ -115,8 +115,7 @@ export function iniciarPercurso(u: UsuarioTecnico, osId: string, origem: Posicao
       await tx.osTrabalho.update({ where: { id: trabalhando.id }, data: { fim: agora < trabalhando.inicio ? trabalhando.inicio : agora, motivo: "Deslocamento", encerradoPor: u.nome } });
       await historico(tx, osId, u, `Trabalho pausado (Deslocamento) · trecho ${horaSP(trabalhando.inicio)}–${horaSP(agora)}`);
     }
-    const os = await tx.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { tecnicoId: true, tecnicoIds: true, tipoAtendimento: true } });
-    if (os.tipoAtendimento !== "VISITA") throw new OsError("Percurso só existe na OS de visita técnica no local: esta é de equipamento para manutenção");
+    const os = await tx.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { tecnicoId: true, tecnicoIds: true } });
     const primeiro = !(await tx.osDeslocamento.count({ where: { osId } }));
     await tx.osDeslocamento.create({ data: {
       osId, inicio: agora, iniciadoPor: u.nome, iniciadoPorId: u.id,

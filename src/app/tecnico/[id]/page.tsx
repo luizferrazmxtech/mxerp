@@ -142,7 +142,6 @@ export default async function OsDoTecnico({ params }: { params: Promise<{ id: st
         situacao={podeSituacao && !(o.situacaoCfg?.bloqueados.includes(u.papel)) ? { atual: o.situacaoId ?? "", opcoes: situacoes.map((s) => ({ id: s.id, nome: s.nome })) } : null}
         meuEstoque={meuEstoque}
         trabalho={podeItens ? trabalho : null} deslocamento={podeItens ? deslocamento : null} situacaoFinal={sitFinal}
-        visita={o.tipoAtendimento === "VISITA"}
         anotacoes={anotacoes.map((a) => ({ id: a.id, texto: a.texto, autor: a.usuarioId ? nomes.get(a.usuarioId) ?? "" : "", quando: quando(a.createdAt) }))}
       />
     </div>
