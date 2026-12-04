@@ -25,6 +25,8 @@ import BotaoExcluir from "@/components/ui/BotaoExcluir";
 import BuscaPessoa from "@/components/orcamentos/BuscaPessoa";
 import Icone from "@/components/Icone";
 import { rotuloNota } from "@/lib/fiscal/numeroNota";
+import { lojaAtualId } from "@/lib/empresa/loja";
+import { linkNaEmpresa } from "@/lib/empresa/abrirNaEmpresa";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Financeiro" };
@@ -47,7 +49,19 @@ export default async function Contas({ searchParams }: { searchParams: Promise<P
   await prisma.$transaction((tx) => garantirPadroes(tx));
   const eu = await usuarioAtual();
 
-  const filtro = whereContas(tipo, params);
+  // "Ver no financeiro" de um documento: só as contas desta empresa. O origemId é referência e passaria pelo filtro da
+  // loja, mas a conta dos serviços faturados por outra empresa (VFX) tem que ser baixada lá, com as contas bancárias
+  // e formas dela: aqui ela aparece num aviso com o link que troca de empresa.
+  const lojaDoc = sp.doc ? await lojaAtualId() : null;
+  const daLoja = lojaDoc ? { OR: [{ empresaId: lojaDoc }, { empresaId: null }] } : null;
+  const filtro = daLoja ? { AND: [whereContas(tipo, params), daLoja] } : whereContas(tipo, params);
+  const deOutras = lojaDoc
+    ? await prisma.lancamento.groupBy({ by: ["empresaId"], where: { tipo, origemId: sp.doc, empresaId: { notIn: [lojaDoc] } }, _sum: { valor: true }, _count: true })
+    : [];
+  const outrasEmpresas = deOutras.filter((g) => g.empresaId);
+  const nomesOutras = outrasEmpresas.length
+    ? new Map((await prisma.empresa.findMany({ where: { id: { in: outrasEmpresas.map((g) => g.empresaId!) } }, select: { id: true, nomeFantasia: true, razaoSocial: true } })).map((e) => [e.id, e.nomeFantasia || e.razaoSocial]))
+    : new Map<string, string>();
   const where = { AND: [filtro, whereSituacao(sp.f, hoje)] };
   const { pagina, porPagina, skip, take } = lerPagina(sp);
   const soma = (w: object) => prisma.lancamento.aggregate({ where: { AND: [filtro, w] }, _sum: { valor: true }, _count: true });
@@ -231,6 +245,12 @@ export default async function Contas({ searchParams }: { searchParams: Promise<P
           <Icone nome="alerta" size={16} /><span><b>{avisos} boleto(s) pago(s) no Inter sem conta no sistema.</b> O dinheiro entrou, mas nenhuma conta foi baixada: clique para resolver.</span>
         </Link>
       )}
+
+      {outrasEmpresas.map((g) => (
+        <a key={g.empresaId} href={linkNaEmpresa(g.empresaId!, urlCom(base, params, { p: undefined, acao: undefined }))} className="no-print mb-3 flex items-center gap-2 rounded-md border border-violet-300 bg-violet-50 px-4 py-2.5 text-[13px] text-violet-800 hover:bg-violet-100">
+          <Icone nome="financeiro" size={16} /><span><b>{plural(g._count)} deste documento ({brl(g._sum.valor)}) {g._count === 1 ? "está" : "estão"} na {nomesOutras.get(g.empresaId!) ?? "outra empresa"}</b> (serviços faturados por ela). Clique para trocar de empresa e ver ou baixar lá.</span>
+        </a>
+      ))}
 
       {sp.busca === "1" && (
         <form action={base} className="cartao no-print mb-3 p-4">
