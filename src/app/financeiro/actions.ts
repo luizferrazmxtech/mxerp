@@ -6,6 +6,8 @@ import { redirect } from "next/navigation";
 import { agruparContas, desagruparConta } from "@/lib/financeiro/agrupar";
 import { prisma } from "@/lib/db";
 import { baixarLancamento, criarLancamentos, estornarLancamento } from "@/lib/financeiro/lancamentos";
+import { trocarFormaDaConta } from "@/lib/financeiro/taxas";
+import { cartao } from "@/lib/financeiro/taxasCartao";
 import { parseDia } from "@/lib/datas";
 import { lerNumero } from "@/lib/itens/tipos";
 import { boletosDoDocumento, cancelarBoletosDoLancamento } from "@/lib/financeiro/boletos";
@@ -108,9 +110,15 @@ export async function baixarContaAcao(_: Resultado, form: FormData): Promise<Res
     await exigirAcao("financeiro.baixar");
     const conta = str(form.get("contaBancariaId"));
     if (!conta) throw new Error("Escolha a conta bancária");
+    const forma = str(form.get("formaPagamentoId"));
+    if (!forma) throw new Error("Escolha a forma de pagamento");
     const valorPago = str(form.get("valorPago")) ? num(form.get("valorPago")) : undefined;
+    const c = cartao(str(form.get("bandeira")), str(form.get("vezes")));
     await prisma.$transaction((tx) =>
-      baixarLancamento(tx, id, { data: parseDia(str(form.get("data"))), contaBancariaId: conta, juros: num(form.get("juros")), desconto: num(form.get("desconto")), valorPago }),
+      baixarLancamento(tx, id, {
+        data: parseDia(str(form.get("data"))), contaBancariaId: conta, juros: num(form.get("juros")), desconto: num(form.get("desconto")), valorPago,
+        formaPagamentoId: forma, ...c,
+      }),
     );
     // recebido à mão: o boleto em aberto é cancelado no Inter para o cliente não pagar duas vezes
     await cancelarBoletosDoLancamento(id);
@@ -126,10 +134,31 @@ export async function baixarVariasAcao(_: Resultado | null, form: FormData): Pro
     const conta = str(form.get("contaBancariaId"));
     if (!conta) throw new Error("Escolha a conta bancária");
     const data = parseDia(str(form.get("data")));
-    const abertas = await prisma.lancamento.findMany({ where: { id: { in: ids }, pagoEm: null }, select: { id: true } });
-    await prisma.$transaction(async (tx) => { for (const l of abertas) await baixarLancamento(tx, l.id, { data, contaBancariaId: conta }); });
+    // forma em branco = a de cada conta; conta sem forma obriga a escolher uma
+    const forma = str(form.get("formaPagamentoId")) || undefined;
+    const c = cartao(str(form.get("bandeira")), str(form.get("vezes")));
+    const abertas = await prisma.lancamento.findMany({ where: { id: { in: ids }, pagoEm: null }, select: { id: true, formaPagamentoId: true } });
+    const semForma = abertas.filter((l) => !l.formaPagamentoId).length;
+    if (!forma && semForma) throw new Error(`${semForma} conta(s) marcada(s) sem forma de pagamento: escolha a forma`);
+    await prisma.$transaction(async (tx) => { for (const l of abertas) await baixarLancamento(tx, l.id, { data, contaBancariaId: conta, formaPagamentoId: forma, ...c }); });
     for (const l of abertas) await cancelarBoletosDoLancamento(l.id);
   }, `${ids.length} conta(s) baixada(s)`);
+}
+
+/** Trocar a forma de pagamento de uma conta já baixada (ex.: baixada sem forma). A taxa do cartão acompanha. */
+export async function formaDaContaPagaAcao(_: Resultado, form: FormData): Promise<Resultado> {
+  const id = str(form.get("id"));
+  return tentar(async () => {
+    await exigirAcao("financeiro.baixar");
+    const forma = str(form.get("formaPagamentoId"));
+    if (!forma) throw new Error("Escolha a forma de pagamento");
+    const c = cartao(str(form.get("bandeira")), str(form.get("vezes")));
+    await prisma.$transaction(async (tx) => {
+      const l = await tx.lancamento.findUniqueOrThrow({ where: { id }, select: { pagoEm: true } });
+      if (!l.pagoEm) throw new Error("Esta conta ainda está em aberto: escolha a forma na baixa");
+      await trocarFormaDaConta(tx, id, forma, c);
+    });
+  }, "Forma de pagamento alterada", `/financeiro/lancamentos/${id}`);
 }
 
 export async function estornarContaAcao(id: string): Promise<{ ok: boolean; mensagem: string }> {

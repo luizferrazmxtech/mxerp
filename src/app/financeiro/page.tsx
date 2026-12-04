@@ -9,6 +9,8 @@ import { diaSP, periodoDia } from "@/lib/datas";
 import { brl, num2 } from "@/lib/ui/format";
 import { origemPelaDescricao } from "@/lib/financeiro/origem";
 import { boletoAbrivel, contaAvulsa, iconeForma, ordemContas, origemConta, situacaoConta, whereContas, whereSituacao, type ParamsContas } from "@/lib/financeiro/lista";
+import CampoFormaBaixa from "@/components/financeiro/CampoFormaBaixa";
+import { opcoesFormaBaixa } from "@/lib/financeiro/taxas";
 import { agruparContasAcao, baixarVariasAcao, estornarContaAcao, excluirContaAcao, excluirVariasAcao } from "./actions";
 import { rotulosDocumentos } from "@/lib/financeiro/agrupar";
 import { usuarioAtual } from "@/lib/auth/atual";
@@ -74,6 +76,8 @@ export default async function Contas({ searchParams }: { searchParams: Promise<P
     pagar ? 0 : avisosPendentes(),
     sp.cli ? prisma.pessoa.findUnique({ where: { id: sp.cli }, select: { id: true, nome: true } }) : null,
   ]);
+
+  const formasBaixa = sp.acao === "baixar" ? await opcoesFormaBaixa() : [];
 
   // conta do Gestão Click ainda sem o documento ligado: acha a venda/OS/compra pelo número da descrição
   const achadas = await origemPelaDescricao(lista);
@@ -294,10 +298,11 @@ export default async function Contas({ searchParams }: { searchParams: Promise<P
 
       {modo === "baixar" ? (
         <FormSelecao acao={baixarVariasAcao} titulo={pagar ? "Pagar várias contas" : "Receber várias contas"} botao="Baixar marcadas" voltar={sem}
-          confirmar="Baixar as contas marcadas pelo valor de cada uma, na data e conta escolhidas?"
+          confirmar="Baixar as contas marcadas pelo valor de cada uma, na data, conta e forma escolhidas?"
           campos={<>
             <label className="text-[12px]">Data<input type="date" name="data" defaultValue={iso(hoje)} className="campo" required /></label>
             <label className="text-[12px]">Conta bancária<select name="contaBancariaId" className="campo" required><option value="">Escolha</option>{contas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select></label>
+            <CampoFormaBaixa formas={formasBaixa} lote />
           </>}>{tabela}</FormSelecao>
       ) : modo === "agrupar" && podeAgrupar ? (
         <FormSelecao acao={agruparContasAcao} titulo="Agrupar contas a receber" botao="Agrupar marcadas" voltar={sem}

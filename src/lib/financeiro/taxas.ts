@@ -1,5 +1,5 @@
 import { Prisma, type FormaPagamento, type Lancamento } from "@prisma/client";
-import type { Tx } from "@/lib/db";
+import { prisma, type Tx } from "@/lib/db";
 import { LOJA_ATUAL } from "@/lib/empresa/loja";
 import { categoria } from "./padroes";
 import { calcularTaxa, pct, tipoCartao, temTabela, type CalculoTaxa } from "./taxasCartao";
@@ -89,4 +89,29 @@ export async function taxaDaParcela(tx: Tx, receb: Lancamento, p: { bandeira?: s
     l = await tx.lancamento.update({ where: { id: receb.id }, data: { vencimento: v, observacao: [calc.rotulo, receb.observacao].filter(Boolean).join(" · ") || null } });
   } else if (calc.rotulo) l = await tx.lancamento.update({ where: { id: receb.id }, data: { observacao: [calc.rotulo, receb.observacao].filter(Boolean).join(" · ") } });
   await lancarTaxa(tx, l, forma, calc);
+}
+
+/**
+ * Troca a forma de pagamento de uma conta (na baixa ou depois dela). Na conta a receber, a taxa da forma antiga sai
+ * (menos a já conciliada no extrato) e a da forma nova entra, já paga se a conta estiver recebida. Mesma forma: nada muda.
+ */
+export async function trocarFormaDaConta(tx: Tx, id: string, formaPagamentoId: string | null, cartaoInfo: { bandeira?: string | null; vezes?: number | null } = {}) {
+  const l = await tx.lancamento.findUniqueOrThrow({ where: { id } });
+  if ((l.formaPagamentoId ?? null) === (formaPagamentoId ?? null)) return l;
+  const r = await tx.lancamento.update({ where: { id }, data: { formaPagamentoId } });
+  if (r.tipo !== "RECEBER") return r;
+  await tx.lancamento.deleteMany({ where: { taxaDeId: id, transacaoId: null } });
+  if (!formaPagamentoId) return r;
+  const forma = await tx.formaPagamento.findUnique({ where: { id: formaPagamentoId } });
+  if (forma && cobraTaxa(forma)) await lancarTaxa(tx, r, forma, calculoDaForma(forma, Number(r.valor), cartaoInfo.bandeira, cartaoInfo.vezes));
+  return r;
+}
+
+/** Formas para o campo da baixa: as ativas (e a da conta, mesmo inativa); cartão só pede bandeira se tiver tabela. */
+export async function opcoesFormaBaixa(atual?: string | null) {
+  const formas = await prisma.formaPagamento.findMany({
+    where: atual ? { OR: [{ ativa: true }, { id: atual }] } : { ativa: true }, orderBy: { nome: "asc" },
+    select: { id: true, nome: true, tPag: true, taxas: true },
+  });
+  return formas.map((f) => ({ id: f.id, nome: f.nome, cartao: usaTabela(f) ? tipoCartao(f.tPag) : null }));
 }

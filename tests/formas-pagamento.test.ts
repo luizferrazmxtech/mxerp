@@ -11,6 +11,7 @@ const vendas = await import("@/lib/vendas/vendas");
 const ped = await import("@/lib/vendas/pedidos");
 const { garantirPadroes } = await import("@/lib/financeiro/padroes");
 const { baixarLancamento, estornarLancamento } = await import("@/lib/financeiro/lancamentos");
+const { trocarFormaDaConta } = await import("@/lib/financeiro/taxas");
 const { TAXAS_PAGSEGURO, calcularTaxa, colunaParcelamento, lerTabela, maxVezes, cartao } = await import("@/lib/financeiro/taxasCartao");
 type Dados = import("@/lib/orcamentos/tipos").DadosOrcamento;
 
@@ -136,5 +137,44 @@ describe("taxas do cartão", () => {
 
     await ped.alterarSituacaoPedido(v.id, "sv_cancelada", u);
     expect(await prisma.lancamento.count({ where: { id: { in: [rec.id, taxa.id] } } })).toBe(0);
+  });
+});
+
+describe("forma de pagamento na baixa", () => {
+  const conta = async () => {
+    const cat = await prisma.categoriaFinanceira.findFirstOrThrow({ where: { tipo: "RECEBER" } });
+    return prisma.lancamento.create({ data: { tipo: "RECEBER", descricao: "Venda de nº 7488", categoriaId: cat.id, valor: 100, vencimento: new Date("2026-06-20"), competencia: new Date("2026-06-20") } });
+  };
+
+  it("baixa sem forma grava a forma escolhida; no cartão lança a taxa já paga", async () => {
+    const l = await conta();
+    await prisma.$transaction((tx) => baixarLancamento(tx, l.id, { data: new Date("2026-06-20"), contaBancariaId: contaPs, formaPagamentoId: credito, bandeira: "Visa", vezes: 1 }));
+    const r = await prisma.lancamento.findUniqueOrThrow({ where: { id: l.id } });
+    expect(r.formaPagamentoId).toBe(credito);
+    const taxas = await prisma.lancamento.findMany({ where: { taxaDeId: l.id } });
+    expect(taxas).toHaveLength(1);
+    expect(Number(taxas[0].valor)).toBe(3.05);
+    expect(taxas[0].pagoEm).not.toBeNull();
+    expect(await saldo(contaPs)).toBe(96.95);
+  });
+
+  it("conta já baixada sem forma: informar depois grava a forma; trocar para dinheiro tira a taxa", async () => {
+    const l = await conta();
+    await prisma.$transaction((tx) => baixarLancamento(tx, l.id, { data: new Date("2026-06-20"), contaBancariaId: contaPs }));
+    expect((await prisma.lancamento.findUniqueOrThrow({ where: { id: l.id } })).formaPagamentoId).toBeNull();
+    await prisma.$transaction((tx) => trocarFormaDaConta(tx, l.id, debito, { bandeira: "Visa" }));
+    expect(Number((await prisma.lancamento.findFirstOrThrow({ where: { taxaDeId: l.id } })).valor)).toBe(1.55);
+    const dinheiro = (await prisma.formaPagamento.findFirstOrThrow({ where: { tPag: "01" } })).id;
+    await prisma.$transaction((tx) => trocarFormaDaConta(tx, l.id, dinheiro));
+    expect(await prisma.lancamento.count({ where: { taxaDeId: l.id } })).toBe(0);
+    expect((await prisma.lancamento.findUniqueOrThrow({ where: { id: l.id } })).formaPagamentoId).toBe(dinheiro);
+  });
+
+  it("baixa mantendo a mesma forma não duplica a taxa", async () => {
+    const l = await conta();
+    await prisma.$transaction((tx) => trocarFormaDaConta(tx, l.id, credito, { bandeira: "Visa" }));
+    await prisma.$transaction((tx) => baixarLancamento(tx, l.id, { data: new Date("2026-06-20"), contaBancariaId: contaPs, formaPagamentoId: credito }));
+    expect(await prisma.lancamento.count({ where: { taxaDeId: l.id } })).toBe(1);
+    expect(await prisma.lancamento.count({ where: { taxaDeId: l.id, pagoEm: null } })).toBe(0);
   });
 });

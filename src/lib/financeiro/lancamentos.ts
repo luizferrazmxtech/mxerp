@@ -3,7 +3,7 @@ import type { Tx } from "@/lib/db";
 import { garantirPadroes } from "./padroes";
 import { diaSP, somarDias } from "@/lib/datas";
 import { LOJA_ATUAL, sqlDaEstrutura } from "@/lib/empresa/loja";
-import { baixarTaxas, calculoDaForma, estornarTaxas, lancarTaxa, usaTabela } from "./taxas";
+import { baixarTaxas, calculoDaForma, estornarTaxas, lancarTaxa, trocarFormaDaConta, usaTabela } from "./taxas";
 
 /** `parcelas`: nº de vezes; `bandeira`: só cartão (calcula a taxa pela tabela da forma). */
 export type Pagamento = { formaPagamentoId: string; valor: number; parcelas?: number; bandeira?: string | null };
@@ -177,10 +177,15 @@ export async function criarLancamentos(
 export async function baixarLancamento(
   tx: Tx,
   id: string,
-  args: { data: Date; contaBancariaId: string; juros?: number; desconto?: number; valorPago?: number },
+  args: {
+    data: Date; contaBancariaId: string; juros?: number; desconto?: number; valorPago?: number;
+    /** forma usada no pagamento (undefined = mantém a da conta); a taxa do cartão acompanha a troca */
+    formaPagamentoId?: string | null; bandeira?: string | null; vezes?: number | null;
+  },
 ) {
-  const l = await tx.lancamento.findUniqueOrThrow({ where: { id } });
+  let l = await tx.lancamento.findUniqueOrThrow({ where: { id } });
   if (l.pagoEm) throw new Error("Lançamento já baixado");
+  if (args.formaPagamentoId !== undefined) l = await trocarFormaDaConta(tx, id, args.formaPagamentoId, { bandeira: args.bandeira, vezes: args.vezes });
   const juros = args.juros ?? 0;
   const desconto = args.desconto ?? 0;
   const valorPago = args.valorPago ?? Number(l.valor) + juros - desconto;
