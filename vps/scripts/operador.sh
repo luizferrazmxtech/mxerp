@@ -2,6 +2,8 @@
 # Operador: pega na Central (tabela "Tarefa" do banco central) os pedidos pendentes, um de cada vez,
 # executa com o ./vps/mxerp.sh e grava o resultado. Roda no serviço "operador" (tem acesso ao docker).
 set -uo pipefail
+# avisa o ./vps/mxerp.sh que está rodando dentro do contêiner do operador (não pode recriar os serviços)
+export MXERP_OPERADOR=1
 cd "${RAIZ:-$(dirname "$(dirname "$(dirname "$(readlink -f "$0")")")")}"
 
 sql() { psql -h "${PGHOST:-db}" -U postgres -d central -v ON_ERROR_STOP=1 -qAt "$@"; }
