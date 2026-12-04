@@ -136,6 +136,16 @@ construir() {
   docker image inspect mxerp-operador:atual >/dev/null 2>&1 || docker build -t mxerp-operador:atual "$VPS/operador"
 }
 
+# Depois de um build que deu certo: apaga o cache de build e as imagens sem nome. Em 04/12 o cache tinha 55 GB
+# e o disco da VPS estava em 81%. Não mexe em volumes (bancos, certificados do Caddy) nem nas imagens com nome
+# (mxerp:atual, mxerp:anterior para voltar, central e operador).
+limpar_docker() {
+  [ "${MXERP_SEM_BUILD:-}" = 1 ] && return 0
+  docker builder prune -af >/dev/null 2>&1 || true
+  docker image prune -f >/dev/null 2>&1 || true
+  df -h / | tail -1 | awk '{print "Disco depois da limpeza: "$3" usados de "$2" ("$5")"}'
+}
+
 # Central MXTECH: banco "central", sistema de revenda e o operador que executa os pedidos dela na VPS
 garantir_central() {
   grep -q '^RAIZ=' "$VPS/.env" || echo "RAIZ=$RAIZ" >> "$VPS/.env"
@@ -298,6 +308,7 @@ cmd_atualizar() {
   cmd_backup || falhar "A cópia falhou: não atualizo."
   git -C "$RAIZ" pull --ff-only
   construir
+  limpar_docker
   garantir_central
   gerar
   dc up -d --remove-orphans db caddy backup agendador central
@@ -312,7 +323,7 @@ cmd_atualizar() {
       exit 1
     fi
   done
-  docker image prune -f >/dev/null
+  limpar_docker
   verde "Todos atualizados."
 }
 
