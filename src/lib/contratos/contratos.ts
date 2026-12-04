@@ -200,34 +200,63 @@ async function gerarVendaNaLoja(cobrancaId: string, deps: Deps) {
   }
 }
 
+/** O agendador da VPS roda de hora em hora, das 8h às 20h (horário de Brasília). */
+export const HORARIO_AGENDADOR = { de: 8, ate: 20 };
+/** Quando o agendador passa de novo, em palavras (para "aguardando"). */
+export function proximaRodada(agora = new Date()) {
+  const h = Number(agora.toLocaleString("en-US", { timeZone: "America/Sao_Paulo", hour: "numeric", hourCycle: "h23" }));
+  if (h >= HORARIO_AGENDADOR.de && h < HORARIO_AGENDADOR.ate) return "sai em até 1 hora";
+  return h >= HORARIO_AGENDADOR.ate ? `sai amanhã a partir das ${HORARIO_AGENDADOR.de}h` : `sai a partir das ${HORARIO_AGENDADOR.de}h`;
+}
+
 /** A NFS-e automática só sai sozinha para cobranças com vencimento de até tantos dias atrás. */
 export const JANELA_NOTA_DIAS = 30;
 
 /** NFS-e automática da venda gerada (uma tentativa; se recusar, fica o aviso e o botão na venda). */
-async function notaDaCobranca(cobrancaId: string, deps: Deps) {
+async function notaDaCobranca(cobrancaId: string, deps: Deps, usuarioNome?: string) {
   const cob = await prisma.contratoCobranca.findUniqueOrThrow({ where: { id: cobrancaId } });
   if (!cob.vendaId || cob.notaTentadaEm) return;
   await prisma.contratoCobranca.update({ where: { id: cob.id }, data: { notaTentadaEm: new Date() } });
   // NFS-e já emitida à mão na venda: só anota (não é erro)
   const ja = await prisma.notaFiscal.findFirst({ where: { origemTipo: "VENDA", origemId: cob.vendaId, modelo: "NFSE", status: "AUTORIZADA" } });
-  if (ja) { await prisma.contratoCobranca.update({ where: { id: cob.id }, data: { notaMsg: `NFS-e nº ${numeroDaNota(ja)} autorizada` } }); return; }
+  const envio = { contratoId: cob.contratoId, cobrancaId: cob.id, referencia: cob.referencia, tipo: "NFSE" as const, usuarioNome };
+  if (ja) {
+    await prisma.contratoCobranca.update({ where: { id: cob.id }, data: { notaMsg: `NFS-e nº ${numeroDaNota(ja)} autorizada` } });
+    await registrarEnvio({ ...envio, ok: true, mensagem: `NFS-e nº ${numeroDaNota(ja)} já emitida na venda` });
+    return;
+  }
   try {
     const nota = await emitirNfseVenda(cob.vendaId, deps.nfse);
     const m = nota.status === "AUTORIZADA" ? `NFS-e nº ${numeroDaNota(nota)} autorizada` : `NFS-e (DPS ${nota.numero}): ${nota.motivo ?? nota.status}`;
     await prisma.contratoCobranca.update({ where: { id: cob.id }, data: { notaMsg: m.slice(0, 500) } });
     await prisma.vendaHistorico.create({ data: { vendaId: cob.vendaId, descricao: m.slice(0, 500) } });
+    await registrarEnvio({ ...envio, ok: nota.status === "AUTORIZADA", mensagem: m });
   } catch (e) {
     await prisma.contratoCobranca.update({ where: { id: cob.id }, data: { notaMsg: `NFS-e não emitida: ${msg(e)}` } });
+    await registrarEnvio({ ...envio, ok: false, mensagem: `NFS-e não emitida: ${msg(e)}` });
   }
 }
 
 /** "Tentar de novo" da NFS-e que falhou (na loja do contrato). Devolve o resultado anotado na cobrança. */
-export async function tentarNotaDeNovo(cobrancaId: string, deps: Deps = {}) {
+export async function tentarNotaDeNovo(cobrancaId: string, deps: Deps = {}, usuarioNome?: string) {
   const cob = await prisma.contratoCobranca.findUniqueOrThrow({ where: { id: cobrancaId }, select: { vendaId: true, contrato: { select: { empresaId: true } } } });
   if (!cob.vendaId) throw new ContratoError("A cobrança ainda não gerou a venda");
   await prisma.contratoCobranca.update({ where: { id: cobrancaId }, data: { notaTentadaEm: null } });
-  await naLoja(cob.contrato.empresaId ?? null, () => notaDaCobranca(cobrancaId, deps));
+  await naLoja(cob.contrato.empresaId ?? null, () => notaDaCobranca(cobrancaId, deps, usuarioNome));
   return (await prisma.contratoCobranca.findUniqueOrThrow({ where: { id: cobrancaId }, select: { notaMsg: true } })).notaMsg ?? "";
+}
+
+// ───────────────────────── histórico de envios
+
+type Envio = { contratoId: string; cobrancaId: string; referencia: string; tipo: "BOLETO" | "LEMBRETE" | "NFSE"; canal?: Canal | null; para?: string | null; ok: boolean; mensagem?: string | null; usuarioNome?: string | null };
+/** Anota a tentativa no histórico de envios. O mesmo erro seguido (o agendador tenta de hora em hora) não é repetido. */
+export async function registrarEnvio(e: Envio) {
+  const mensagem = e.mensagem?.slice(0, 500) ?? null;
+  if (!e.ok) {
+    const ultimo = await prisma.contratoEnvio.findFirst({ where: { cobrancaId: e.cobrancaId, tipo: e.tipo, canal: e.canal ?? null }, orderBy: { createdAt: "desc" } });
+    if (ultimo && !ultimo.ok && ultimo.mensagem === mensagem) return;
+  }
+  await prisma.contratoEnvio.create({ data: { ...e, canal: e.canal ?? null, para: e.para?.slice(0, 200) ?? null, mensagem, automatico: !e.usuarioNome, usuarioNome: e.usuarioNome ?? null } });
 }
 
 // ───────────────────────── e-mails e WhatsApp
@@ -288,10 +317,11 @@ export async function enviarCobranca(cobrancaId: string, tipo: "BOLETO" | "LEMBR
   const nome = tipo === "BOLETO" ? "Cobrança" : "Lembrete de pagamento";
   const erros: string[] = [];
   for (const canal of canais) {
+    let para: string | null = null;
     try {
-      let para: string;
       if (canal === "EMAIL") {
         const email = c.emailCobranca ?? c.cliente.email;
+        para = email;
         if (!email) throw new ContratoError(`O cliente ${c.cliente.nome} não tem e-mail: preencha no cadastro ou no campo "E-mail de cobrança" do contrato`);
         const assunto = preencher(tipo === "BOLETO" ? cfg.assuntoBoleto : cfg.assuntoLembrete, valores);
         const texto = preencher(tipo === "BOLETO" ? cfg.textoBoleto : cfg.textoLembrete, valores);
@@ -299,6 +329,7 @@ export async function enviarCobranca(cobrancaId: string, tipo: "BOLETO" | "LEMBR
         para = email;
       } else {
         const numero = c.whatsappCobranca ?? numeroDaPessoa(c.cliente);
+        para = numero ? `WhatsApp ${numero}` : null;
         if (!numero) throw new ContratoError(`O cliente ${c.cliente.nome} não tem celular: preencha no cadastro ou no campo "WhatsApp de cobrança" do contrato`);
         const texto = preencher(tipo === "BOLETO" ? cfg.whatsBoleto : cfg.whatsLembrete, valores);
         const m = await enviarWhatsapp({ numero, texto, arquivo: tipo === "BOLETO" && pdf ? pdf : undefined, entidade: "CONTRATO", entidadeId: c.id, pessoaId: c.clienteId, automatica: !opts.usuarioNome, usuarioNome: opts.usuarioNome }, { transporte: deps.transporteWhatsapp });
@@ -308,7 +339,9 @@ export async function enviarCobranca(cobrancaId: string, tipo: "BOLETO" | "LEMBR
         prisma.contratoCobranca.update({ where: { id: cob.id }, data: { [COLUNA[tipo][canal]]: new Date() } }),
         prisma.contratoHistorico.create({ data: { contratoId: c.id, descricao: `${nome} ${cob.referencia} enviado para ${para}`, usuarioNome: opts.usuarioNome ?? null } }),
       ]);
+      await registrarEnvio({ contratoId: c.id, cobrancaId: cob.id, referencia: cob.referencia, tipo, canal, para, ok: true, usuarioNome: opts.usuarioNome });
     } catch (e) {
+      await registrarEnvio({ contratoId: c.id, cobrancaId: cob.id, referencia: cob.referencia, tipo, canal, para, ok: false, mensagem: msg(e), usuarioNome: opts.usuarioNome });
       erros.push(canais.length > 1 ? `${canal === "EMAIL" ? "E-mail" : "WhatsApp"}: ${msg(e)}` : msg(e));
     }
   }
