@@ -9,6 +9,7 @@ import { definirOrigemItens } from "./itensCarro";
 import { carroDoTecnico } from "@/lib/estoque/carro";
 import { alterarSituacaoOrdem } from "./ordens";
 import { duracao, iniciarTrabalho, pararTrabalho } from "./trabalho";
+import { cancelarPercurso, encerrarPercurso, iniciarPercurso, km, posicaoValida } from "./deslocamento";
 import { pode } from "@/lib/auth/permissoesAcao";
 import { anexarFoto, anotarTecnico, excluirFoto, lancarItemTecnico, marcarInstalado, podeMexerNaOs, removerItemTecnico } from "./tecnico";
 
@@ -94,10 +95,10 @@ export async function situacaoTecnicoAcao(osId: string, situacaoId: string): Pro
 const SIT_ANDAMENTO = /andamento|execu[cç][aã]o|executando/i;
 
 /** Iniciar/Retomar. No primeiro início, se a OS está na situação inicial e existe "Em andamento", já passa para ela. */
-export async function iniciarTrabalhoAcao(osId: string): Promise<RespostaTecnico> {
+export async function iniciarTrabalhoAcao(osId: string, chegada?: unknown): Promise<RespostaTecnico> {
   const u = await exigirAcao("os.tecnicoItens");
   try {
-    const { primeiro } = await iniciarTrabalho(u, osId);
+    const { primeiro, percurso } = await iniciarTrabalho(u, osId, new Date(), posicaoValida(chegada));
     let extra = "";
     if (primeiro) {
       const os = await prisma.ordemServico.findUnique({ where: { id: osId }, select: { situacaoCfg: { select: { padrao: true } } } });
@@ -110,7 +111,7 @@ export async function iniciarTrabalhoAcao(osId: string): Promise<RespostaTecnico
       }
     }
     atualizar(osId);
-    return { ok: true, mensagem: `${primeiro ? "Trabalho iniciado" : "Trabalho retomado"}: o tempo está contando.${extra}` };
+    return { ok: true, mensagem: `${percurso ? `${percurso}. ` : ""}${primeiro ? "Trabalho iniciado" : "Trabalho retomado"}: o tempo está contando.${extra}` };
   } catch (e) { return erro(e); }
 }
 
@@ -130,4 +131,33 @@ export async function finalizarTrabalhoAcao(osId: string): Promise<RespostaTecni
     atualizar(osId);
     return { ok: true, mensagem: `Trabalho finalizado: ${duracao(r.fechadoMs)} de mão de obra. Agora mude a situação da OS.` };
   } catch (e) { return erro(e); }
+}
+
+// ---------- deslocamento até o cliente
+
+/** Iniciar percurso: o relógio do deslocamento corre separado da mão de obra (pausa o trabalho, se estava correndo). */
+export async function iniciarPercursoAcao(osId: string, origem?: unknown): Promise<RespostaTecnico> {
+  const u = await exigirAcao("os.tecnicoItens");
+  try {
+    const p = posicaoValida(origem);
+    const r = await iniciarPercurso(u, osId, p);
+    atualizar(osId);
+    return { ok: true, mensagem: `${r.pausouTrabalho ? "Trabalho pausado. " : ""}Percurso iniciado: o tempo de deslocamento está contando.${p ? "" : " (sem localização do celular)"}` };
+  } catch (e) { return erro(e); }
+}
+
+export async function encerrarPercursoAcao(osId: string, destino?: unknown): Promise<RespostaTecnico> {
+  const u = await exigirAcao("os.tecnicoItens");
+  try {
+    const r = await encerrarPercurso(u, osId, posicaoValida(destino));
+    atualizar(osId);
+    const ultimo = r.trechos[r.trechos.length - 1];
+    const ms = ultimo?.fim ? new Date(ultimo.fim).getTime() - new Date(ultimo.inicio).getTime() : 0;
+    return { ok: true, mensagem: `Percurso encerrado: ${duracao(ms)}${ultimo?.distanciaKm != null ? ` · ${km(ultimo.distanciaKm)}` : ""}.` };
+  } catch (e) { return erro(e); }
+}
+
+export async function cancelarPercursoAcao(osId: string): Promise<RespostaTecnico> {
+  const u = await exigirAcao("os.tecnicoItens");
+  try { await cancelarPercurso(u, osId); atualizar(osId); return { ok: true, mensagem: "Percurso cancelado." }; } catch (e) { return erro(e); }
 }

@@ -8,6 +8,7 @@ import { estadoEstoque } from "@/lib/os/os";
 import { ehGerencia, podeMexerNaOs } from "@/lib/os/tecnico";
 import { carroDoTecnico, saldoDoCarro } from "@/lib/estoque/carro";
 import { resumoTrabalho } from "@/lib/os/trabalho";
+import { resumoDeslocamento } from "@/lib/os/deslocamento";
 import { cor } from "@/lib/orcamentos/tipos";
 import { rotuloPrioridade } from "@/lib/os/tipos";
 import Icone from "@/components/Icone";
@@ -43,7 +44,7 @@ export default async function OsDoTecnico({ params }: { params: Promise<{ id: st
       </div>
     );
   }
-  const [reservas, fotos, anotacoes, situacoes, podeItens, podeFotos, podeSituacao, meuLocal, trabalho] = await Promise.all([
+  const [reservas, fotos, anotacoes, situacoes, podeItens, podeFotos, podeSituacao, meuLocal, trabalho, deslocamento] = await Promise.all([
     prisma.reserva.findMany({ where: { origemTipo: "OS", origemId: id, status: { in: ["ATIVA", "BAIXADA"] } }, include: { local: { select: { codigo: true } } } }),
     prisma.anexo.findMany({ where: { entidade: "OS_FOTO", entidadeId: id }, select: { id: true, nome: true, referencia: true, usuarioId: true, createdAt: true }, orderBy: { createdAt: "asc" } }),
     prisma.anotacao.findMany({ where: { entidade: "OS", entidadeId: id }, orderBy: { createdAt: "desc" }, take: 20 }),
@@ -51,6 +52,7 @@ export default async function OsDoTecnico({ params }: { params: Promise<{ id: st
     pode(u.papel, "os.tecnicoItens"), pode(u.papel, "os.tecnicoFotos"), pode(u.papel, "os.situacao"),
     carroDoTecnico(prisma, u.id, id),
     resumoTrabalho(id),
+    resumoDeslocamento(id),
   ]);
   // depois de finalizar, já sugere a situação de concluída (o técnico confirma em "Mudar situação")
   const sitFinal = situacoes.find((s) => /finaliz|conclu|executad|encerrad/i.test(s.nome) && s.id !== o.situacaoId)?.id;
@@ -139,7 +141,7 @@ export default async function OsDoTecnico({ params }: { params: Promise<{ id: st
         podeItens={podeItens} podeFotos={podeFotos}
         situacao={podeSituacao && !(o.situacaoCfg?.bloqueados.includes(u.papel)) ? { atual: o.situacaoId ?? "", opcoes: situacoes.map((s) => ({ id: s.id, nome: s.nome })) } : null}
         meuEstoque={meuEstoque}
-        trabalho={podeItens ? trabalho : null} situacaoFinal={sitFinal}
+        trabalho={podeItens ? trabalho : null} deslocamento={podeItens ? deslocamento : null} situacaoFinal={sitFinal}
         anotacoes={anotacoes.map((a) => ({ id: a.id, texto: a.texto, autor: a.usuarioId ? nomes.get(a.usuarioId) ?? "" : "", quando: quando(a.createdAt) }))}
       />
     </div>

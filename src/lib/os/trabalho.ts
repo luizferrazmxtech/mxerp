@@ -2,6 +2,7 @@ import { prisma, type Tx } from "@/lib/db";
 import { OsError } from "@/lib/os/ordens";
 import { dataSP, horaSP } from "@/lib/ui/format";
 import { podeMexerNaOs, type UsuarioTecnico } from "@/lib/os/tecnico";
+import { fecharPercursoTx, type Posicao } from "@/lib/os/deslocamento";
 
 /**
  * Tempo de mão de obra da OS: o técnico aperta Iniciar, Pausar (com motivo), Retomar e Finalizar.
@@ -53,10 +54,14 @@ async function travar(tx: Tx, u: UsuarioTecnico, osId: string) {
 const historico = (tx: Tx, osId: string, u: UsuarioTecnico, descricao: string) =>
   tx.osHistorico.create({ data: { osId, descricao, usuarioNome: u.nome, usuarioId: u.id } });
 
-/** Iniciar ou retomar: abre um trecho. Retomar depois de finalizado reabre o tempo. */
-export function iniciarTrabalho(u: UsuarioTecnico, osId: string, agora = new Date()) {
+/**
+ * Iniciar ou retomar: abre um trecho. Retomar depois de finalizado reabre o tempo.
+ * Se o técnico estava em percurso, chegou: o deslocamento fecha (com a localização de chegada, se veio).
+ */
+export function iniciarTrabalho(u: UsuarioTecnico, osId: string, agora = new Date(), chegada: Posicao | null = null) {
   return prisma.$transaction(async (tx) => {
     if (await travar(tx, u, osId)) throw new OsError("O trabalho já está em andamento");
+    const percurso = await fecharPercursoTx(tx, u, osId, chegada, "Chegou no cliente", agora);
     const antes = await tx.osTrabalho.count({ where: { osId } });
     const os = await tx.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { tecnicoId: true, tecnicoIds: true } });
     await tx.osTrabalho.create({ data: { osId, inicio: agora, iniciadoPor: u.nome, iniciadoPorId: u.id } });
@@ -65,7 +70,7 @@ export function iniciarTrabalho(u: UsuarioTecnico, osId: string, agora = new Dat
     await tx.ordemServico.update({ where: { id: osId }, data: { trabalhoFinalizadoEm: null, ...(semTecnico ? { tecnicoId: u.id, tecnicoIds: [u.id] } : {}) } });
     await historico(tx, osId, u, antes ? "Trabalho retomado" : "Trabalho iniciado");
     if (semTecnico) await historico(tx, osId, u, `Técnico definido: ${u.nome} (iniciou o trabalho)`);
-    return { primeiro: !antes };
+    return { primeiro: !antes, percurso };
   });
 }
 
