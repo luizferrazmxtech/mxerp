@@ -7,7 +7,7 @@ import { atualizarEmProcessamento, baseLinks, boletosDisponiveis } from "@/lib/f
 import { boletoAbrivel, contaAvulsa, iconeForma, origemConta, situacaoConta } from "@/lib/financeiro/lista";
 import { ATIVOS } from "@/lib/financeiro/boletos";
 import { origemPelaDescricao } from "@/lib/financeiro/origem";
-import { baixarContaAcao, desagruparContaAcao, estornarContaAcao, excluirContaAcao } from "../../actions";
+import { baixarContaAcao, desagruparContaAcao, formaDaContaPagaAcao, estornarContaAcao, excluirContaAcao } from "../../actions";
 import { rotulosDocumentos } from "@/lib/financeiro/agrupar";
 import { Bloco, Campo, Pagina } from "@/components/ui/Pagina";
 import FormAcao from "@/components/financeiro/FormAcao";
@@ -16,6 +16,8 @@ import BotaoAcao from "@/components/ui/BotaoAcao";
 import BotaoExcluir from "@/components/ui/BotaoExcluir";
 import Icone from "@/components/Icone";
 import ResumoOrigem from "@/components/financeiro/ResumoOrigem";
+import CampoFormaBaixa from "@/components/financeiro/CampoFormaBaixa";
+import { opcoesFormaBaixa } from "@/lib/financeiro/taxas";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Conta" };
@@ -53,9 +55,9 @@ export default async function VerConta({ params }: { params: Promise<{ id: strin
   const orig = origemConta({ id: l.id, ...d });
   const pdf = boletoAbrivel(l.boletos.find((b) => ATIVOS.includes(b.situacao)));
   const ic = iconeForma(l.formaPagamento);
-  const [contas, interAtivo, base] = await Promise.all([
+  const [contas, interAtivo, base, formas] = await Promise.all([
     prisma.contaBancaria.findMany({ where: { ativa: true }, orderBy: { nome: "asc" }, select: { id: true, nome: true } }),
-    boletosDisponiveis(), baseLinks(),
+    boletosDisponiveis(), baseLinks(), opcoesFormaBaixa(l.formaPagamentoId),
   ]);
   const lista = `/financeiro?tipo=${l.tipo}`;
   // título agrupado: as contas que ele juntou, com a venda/OS de cada uma
@@ -133,6 +135,14 @@ export default async function VerConta({ params }: { params: Promise<{ id: strin
                 {Number(l.juros) > 0 && <Linha rotulo="Juros / multa">{brl(l.juros)}</Linha>}
                 {Number(l.desconto) > 0 && <Linha rotulo="Desconto">{brl(l.desconto)}</Linha>}
                 <Linha rotulo="Conta bancária">{l.contaBancaria?.nome ?? "—"}</Linha>
+                <Linha rotulo="Forma de pagamento">{l.formaPagamento?.nome ?? <span className="text-[#a8323e]">não informada</span>}</Linha>
+                <details className="mt-2 text-[13px]" open={!l.formaPagamentoId}>
+                  <summary className="cursor-pointer text-[#6c757d]">{l.formaPagamentoId ? "Trocar a forma de pagamento" : "Informar a forma de pagamento"}</summary>
+                  <FormAcao acao={formaDaContaPagaAcao} limpar={false} className="mt-2 grid gap-3" botao="Salvar forma" classeBotao="btn">
+                    <input type="hidden" name="id" value={l.id} />
+                    <CampoFormaBaixa formas={formas} inicial={l.formaPagamentoId} />
+                  </FormAcao>
+                </details>
                 {l.transacao && <Linha rotulo="Conciliação">baixada pelo extrato ({dia(l.transacao.data)} · {l.transacao.descricao})</Linha>}
                 {l.transferenciaId && <Linha rotulo="Origem"><Link href="/financeiro/transferencias" className="sublinhado">Transferência entre contas</Link></Linha>}
               </div>
@@ -144,6 +154,7 @@ export default async function VerConta({ params }: { params: Promise<{ id: strin
                   <Campo rotulo="Conta bancária" obrigatorio>
                     <select name="contaBancariaId" required defaultValue={l.contaBancariaId ?? ""} className="campo"><option value="">Escolha</option>{contas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select>
                   </Campo>
+                  <div className="grid gap-3 sm:col-span-2"><CampoFormaBaixa formas={formas} inicial={l.formaPagamentoId} /></div>
                   <Campo rotulo="Juros / multa"><input name="juros" inputMode="decimal" placeholder="0,00" className="campo" /></Campo>
                   <Campo rotulo="Desconto"><input name="desconto" inputMode="decimal" placeholder="0,00" className="campo" /></Campo>
                   <p className="text-[12px] text-[#6c757d] sm:col-span-2">Valor da conta: <b>{brl(l.valor)}</b>. O valor pago é o valor + juros − desconto.</p>
