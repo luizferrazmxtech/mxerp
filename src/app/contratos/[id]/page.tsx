@@ -2,7 +2,9 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { ROTULO_BOLETO } from "@/lib/financeiro/boletos";
-import { excluirContratoAcao, gerarCobrancaAgoraAcao, reenviarAcao, situacaoContratoAcao, tentarDeNovoAcao } from "@/lib/contratos/acoes";
+import { excluirContratoAcao, gerarCobrancaAgoraAcao, reenviarAcao, situacaoContratoAcao, tentarDeNovoAcao, tentarNotaDeNovoAcao } from "@/lib/contratos/acoes";
+import { JANELA_NOTA_DIAS } from "@/lib/contratos/contratos";
+import { numeroDaNota } from "@/lib/fiscal/numeroNota";
 import { rotuloPeriodicidade, situacaoContrato, type PeriodicidadeContrato } from "@/lib/contratos/tipos";
 import { cor } from "@/lib/orcamentos/tipos";
 import { Bloco, Pagina } from "@/components/ui/Pagina";
@@ -34,10 +36,13 @@ export default async function VerContrato({ params }: { params: Promise<{ id: st
   });
   if (!c) notFound();
   const vendaIds = c.cobrancas.map((x) => x.vendaId).filter((x): x is string => !!x);
-  const [vendas, lancs] = await Promise.all([
+  const [vendas, lancs, notas] = await Promise.all([
     prisma.venda.findMany({ where: { id: { in: vendaIds } }, select: { id: true, numero: true } }),
     prisma.lancamento.findMany({ where: { origemTipo: "VENDA", origemId: { in: vendaIds } }, select: { origemId: true, pagoEm: true, boletos: { orderBy: { createdAt: "desc" }, take: 1, select: { situacao: true, erro: true } } } }),
+    prisma.notaFiscal.findMany({ where: { origemTipo: "VENDA", origemId: { in: vendaIds }, modelo: "NFSE", status: "AUTORIZADA" }, select: { id: true, origemId: true, modelo: true, numero: true, numeroNfse: true } }),
   ]);
+  const nota = new Map(notas.map((x) => [x.origemId!, x]));
+  const limiteNota = Date.now() - JANELA_NOTA_DIAS * 86400000;
   const venda = new Map(vendas.map((v) => [v.id, v.numero]));
   const lanc = new Map(lancs.map((l) => [l.origemId!, l]));
   const s = situacaoContrato(c.situacao); const k = cor(s.cor);
@@ -149,7 +154,23 @@ export default async function VerContrato({ params }: { params: Promise<{ id: st
                           {x.envioErro && <span className="block text-red-700">{x.envioErro}</span>}
                           {!x.boletoEnviadoEm && !x.boletoWhatsEm && !x.lembreteEnviadoEm && !x.lembreteWhatsEm && !x.envioErro && <span className="text-slate-500">—</span>}
                         </td>
-                        <td className="text-[12px]">{x.notaMsg ?? (c.emitirNota && x.vendaId ? "aguardando" : "—")}</td>
+                        <td className="text-[12px]">
+                          {(() => {
+                            const nf = x.vendaId ? nota.get(x.vendaId) : undefined;
+                            if (nf) return <Link href={`/fiscal/${nf.id}`} className="text-marca hover:underline">NFS-e nº {numeroDaNota(nf)}</Link>;
+                            if (!x.vendaId) return "—";
+                            const falhou = !!x.notaMsg && !x.notaMsg.startsWith("NFS-e nº");
+                            const aguarda = !x.notaMsg && c.emitirNota && !x.notaTentadaEm && x.vencimento.getTime() >= limiteNota;
+                            return (
+                              <span className="flex flex-col items-start gap-1">
+                                {falhou ? <span className="text-red-700">{x.notaMsg}</span>
+                                  : aguarda ? <span className="text-slate-500" title="O agendador roda de hora em hora">aguardando (sai em até 1 hora)</span>
+                                  : <span className="text-slate-500">{x.notaMsg ?? "—"}</span>}
+                                {(falhou || aguarda || (!x.notaMsg && c.emitirNota)) && <BotaoResultado acao={tentarNotaDeNovoAcao.bind(null, x.id)} icone="fiscal" confirmar={`Emitir agora a NFS-e da venda nº ${venda.get(x.vendaId)} pela empresa do contrato?`} className="btn-sec !py-1 text-[12px]">{falhou ? "Tentar de novo" : "Emitir agora"}</BotaoResultado>}
+                              </span>
+                            );
+                          })()}
+                        </td>
                         <td className="whitespace-nowrap text-[12px]">
                           {!x.vendaId && x.situacao === "ERRO" && <BotaoResultado acao={tentarDeNovoAcao.bind(null, x.id)} className="btn-sec !py-1 text-[12px]">Tentar de novo</BotaoResultado>}
                           {x.vendaId && !l?.pagoEm && (() => {

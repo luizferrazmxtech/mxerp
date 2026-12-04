@@ -66,6 +66,8 @@ export function FormEmail({ c, admin }: { c: ConfigEmailTela | null; admin: bool
           <Campo rotulo="Nome do remetente" className="md:col-span-2"><input name="nomeRemetente" defaultValue={c?.nomeRemetente ?? ""} placeholder="MXTECH" className="campo" /></Campo>
           <Campo rotulo="Cópia oculta de todos os envios (opcional)" className="md:col-span-2"><input name="copiaPara" defaultValue={c?.copiaPara ?? ""} className="campo" /></Campo>
           <Campo rotulo="Mandar um e-mail de teste para (opcional)" className="md:col-span-2"><input name="teste" className="campo" /></Campo>
+          <label className="flex items-start gap-2 text-[13px] md:col-span-4"><input type="checkbox" name="aceitarCertificado" defaultChecked={c?.aceitarCertificado ?? false} className="mt-1" />
+            <span>Aceitar o certificado do servidor mesmo autoassinado ou vencido <span className="block text-[12px] text-slate-500">O nome no certificado não é conferido (servidor próprio com o certificado de outro nome funciona sem marcar). Marque só se o teste der erro de certificado.</span></span></label>
         </fieldset>
         {!admin && <p className="mt-2 text-[12px] text-slate-500">Só o administrador altera o e-mail de envio.</p>}
       </Bloco>

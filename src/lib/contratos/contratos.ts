@@ -200,11 +200,17 @@ async function gerarVendaNaLoja(cobrancaId: string, deps: Deps) {
   }
 }
 
+/** A NFS-e automática só sai sozinha para cobranças com vencimento de até tantos dias atrás. */
+export const JANELA_NOTA_DIAS = 30;
+
 /** NFS-e automática da venda gerada (uma tentativa; se recusar, fica o aviso e o botão na venda). */
 async function notaDaCobranca(cobrancaId: string, deps: Deps) {
   const cob = await prisma.contratoCobranca.findUniqueOrThrow({ where: { id: cobrancaId } });
   if (!cob.vendaId || cob.notaTentadaEm) return;
   await prisma.contratoCobranca.update({ where: { id: cob.id }, data: { notaTentadaEm: new Date() } });
+  // NFS-e já emitida à mão na venda: só anota (não é erro)
+  const ja = await prisma.notaFiscal.findFirst({ where: { origemTipo: "VENDA", origemId: cob.vendaId, modelo: "NFSE", status: "AUTORIZADA" } });
+  if (ja) { await prisma.contratoCobranca.update({ where: { id: cob.id }, data: { notaMsg: `NFS-e nº ${numeroDaNota(ja)} autorizada` } }); return; }
   try {
     const nota = await emitirNfseVenda(cob.vendaId, deps.nfse);
     const m = nota.status === "AUTORIZADA" ? `NFS-e nº ${numeroDaNota(nota)} autorizada` : `NFS-e (DPS ${nota.numero}): ${nota.motivo ?? nota.status}`;
@@ -364,8 +370,13 @@ export async function processarContratos(deps: Deps = {}): Promise<ResumoContrat
   }
 
   // 3) NFS-e automática
-  const semNota = await prisma.contratoCobranca.findMany({ where: { vendaId: { not: null }, notaTentadaEm: null, contrato: { emitirNota: true } }, select: { id: true } });
-  for (const s of semNota) { await notaDaCobranca(s.id, deps); r.notas++; }
+  // na empresa (CNPJ) do contrato; só cobranças recentes: ligar a NFS-e automática num contrato antigo não emite nota
+  // das cobranças de meses atrás (essas, se precisar, pelo botão "Emitir agora")
+  const semNota = await prisma.contratoCobranca.findMany({
+    where: { vendaId: { not: null }, notaTentadaEm: null, vencimento: { gte: somarDias(hoje, -JANELA_NOTA_DIAS) }, contrato: { emitirNota: true } },
+    select: { id: true, contrato: { select: { empresaId: true } } },
+  });
+  for (const s of semNota) { await naLoja(s.contrato.empresaId ?? null, () => notaDaCobranca(s.id, deps)); r.notas++; }
 
   // 4) cobrança (boleto) e lembrete por e-mail/WhatsApp, no dia certo, só para o que não foi pago
   const abertas = await prisma.contratoCobranca.findMany({
