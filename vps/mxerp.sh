@@ -16,6 +16,12 @@ falhar() { vermelho "$*"; exit 1; }
 segredo() { openssl rand -hex "${1:-24}"; }
 
 dc() { docker compose --project-directory "$VPS" -f "$VPS/docker-compose.yml" -f "$GERADO/docker-compose.clientes.yml" "$@"; }
+# Pelo operador da Central (MXERP_OPERADOR=1) o compose roda dentro de um contêiner do próprio projeto e é de
+# outra versão que o da VPS: ele achava que todos os serviços tinham mudado e recriava tudo, inclusive o próprio
+# operador, morrendo no meio e deixando Caddy, Central e sistemas parados (04/12, ao criar o 1º cliente pela Central).
+# Lá dentro ele só cria/liga o que falta e nunca recria o que já existe.
+pela_central() { [ "${MXERP_OPERADOR:-}" = 1 ]; }
+subir() { if pela_central; then dc up -d --no-recreate "$@"; else dc up -d "$@"; fi; }
 psql_admin() { dc exec -T db psql -v ON_ERROR_STOP=1 -U postgres "$@"; }
 valor() { grep -m1 "^$2=" "$CLIENTES/$1/cliente.env" 2>/dev/null | cut -d= -f2- || true; }
 geral() { grep -m1 "^$1=" "$VPS/.env" 2>/dev/null | cut -d= -f2- || true; }
@@ -88,8 +94,25 @@ EOF
 
 aplicar() {
   gerar
-  dc up -d --remove-orphans
-  dc exec -T caddy caddy reload --config /etc/caddy/Caddyfile </dev/null >/dev/null 2>&1 || dc restart caddy
+  if pela_central; then
+    subir
+    # cliente suspenso some do compose: sem o --remove-orphans, tira o contêiner dele à mão
+    for c in $(clientes); do [ "$(valor "$c" SUSPENSO)" = "1" ] && { docker rm -f "mxerp-app-$c-1" >/dev/null 2>&1 || true; }; done; true
+  else
+    dc up -d --remove-orphans
+  fi
+  recarregar_caddy
+}
+
+# Recarrega o Caddy sem derrubar: se o Caddyfile novo tiver erro, o Caddy segue com o anterior (antes reiniciava
+# e, com erro no arquivo, tirava do ar todos os endereços).
+recarregar_caddy() {
+  if [ -z "$(dc ps -q caddy 2>/dev/null)" ]; then subir caddy; return; fi
+  local erro
+  erro=$(dc exec -T caddy caddy reload --config /etc/caddy/Caddyfile </dev/null 2>&1) && return 0
+  vermelho "O Caddy não aceitou o Caddyfile novo e continua com o anterior:"
+  echo "$erro" | tail -5 >&2
+  return 1
 }
 
 esperar_saude() {
@@ -130,7 +153,7 @@ PASTA_BACKUPS=/backups
 TZ=America/Sao_Paulo
 EOF
   chmod 600 "$CENTRAL/central.env"
-  dc up -d db
+  subir db
   until dc exec -T db pg_isready -U postgres </dev/null >/dev/null 2>&1; do sleep 2; done
   psql_admin <<EOF
 CREATE ROLE central LOGIN PASSWORD '$senha';
@@ -165,7 +188,7 @@ EOF
   mkdir -p "$CLIENTES" "$VPS/backups" "$VPS/rclone"
   gerar
   construir
-  dc up -d db
+  subir db
   until dc exec -T db pg_isready -U postgres </dev/null >/dev/null 2>&1; do sleep 2; done
   garantir_central
   if [ ! -f "$CLIENTES/mxtech/cliente.env" ]; then
@@ -211,7 +234,7 @@ CERTIFICADO_A1_SENHA=
 TZ=America/Sao_Paulo
 EOF
   chmod 600 "$CLIENTES/$c/cliente.env"
-  dc up -d db
+  subir db
   until dc exec -T db pg_isready -U postgres </dev/null >/dev/null 2>&1; do sleep 2; done
   psql_admin <<EOF
 CREATE ROLE "$c" LOGIN PASSWORD '$senha';
@@ -278,7 +301,7 @@ cmd_atualizar() {
   garantir_central
   gerar
   dc up -d --remove-orphans db caddy backup agendador central
-  dc exec -T caddy caddy reload --config /etc/caddy/Caddyfile </dev/null >/dev/null 2>&1 || true
+  recarregar_caddy || true
   for c in $(clientes); do
     [ "$(valor "$c" SUSPENSO)" = "1" ] && continue
     echo "Atualizando $c..."

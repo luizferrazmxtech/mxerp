@@ -190,3 +190,4 @@ Cria o banco do cliente, sobe o sistema dele e liga o HTTPS. A primeira tela ped
 - **Endereço não abre ou dá erro de certificado:** o DNS ainda não propagou (pode levar até 1 hora). Confira com `ping erp.mxtech.inf.br` se responde o IP da VPS.
 - **Status `unhealthy`:** `./vps/mxerp.sh logs mxtech` mostra o erro.
 - **Inter ou certificado A1 dizem que não conseguem decifrar:** a `CHAVE_SEGREDOS`/`CRON_SECRET` em `vps/clientes/mxtech/cliente.env` não é a mesma do PC. Corrija e rode `./vps/mxerp.sh aplicar`, ou salve as credenciais de novo nas telas.
+- **Tudo fora do ar (sistema e Central) depois de um pedido da Central:** rode `cd /opt/mxerp && ./vps/mxerp.sh aplicar` (sobe de novo o que estiver parado, sem apagar nada) e confira com `./vps/mxerp.sh status`.
