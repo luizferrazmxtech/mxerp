@@ -110,12 +110,14 @@ export function iniciarPercurso(u: UsuarioTecnico, osId: string, origem: Posicao
   return prisma.$transaction(async (tx) => {
     await travar(tx, u, osId);
     if (await tx.osDeslocamento.findFirst({ where: { osId, fim: null } })) throw new OsError("O percurso já está em andamento");
+    const os = await tx.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { tecnicoId: true, tecnicoIds: true, tipoAtendimento: true } });
+    // só visita técnica no local tem deslocamento; equipamento que veio para manutenção fica na loja
+    if (os.tipoAtendimento !== "VISITA") throw new OsError("Percurso só existe em OS de visita técnica no local");
     const trabalhando = await tx.osTrabalho.findFirst({ where: { osId, fim: null } });
     if (trabalhando) {
       await tx.osTrabalho.update({ where: { id: trabalhando.id }, data: { fim: agora < trabalhando.inicio ? trabalhando.inicio : agora, motivo: "Deslocamento", encerradoPor: u.nome } });
       await historico(tx, osId, u, `Trabalho pausado (Deslocamento) · trecho ${horaSP(trabalhando.inicio)}–${horaSP(agora)}`);
     }
-    const os = await tx.ordemServico.findUniqueOrThrow({ where: { id: osId }, select: { tecnicoId: true, tecnicoIds: true } });
     const primeiro = !(await tx.osDeslocamento.count({ where: { osId } }));
     await tx.osDeslocamento.create({ data: {
       osId, inicio: agora, iniciadoPor: u.nome, iniciadoPorId: u.id,
