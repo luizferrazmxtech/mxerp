@@ -1,3 +1,4 @@
+import { cache } from "react";
 import { cookies } from "next/headers";
 import type { Empresa } from "@prisma/client";
 import { prisma } from "@/lib/db";
@@ -7,14 +8,14 @@ import { COOKIE_LOJA, escolherLoja, lojasPermitidas } from "./loja";
 /** Empresa sem a imagem do logo (que só o DANFE e os impressos precisam). */
 export type EmpresaLoja = Omit<Empresa, "logo">;
 
-/** Lojas (empresas) que o usuário logado pode usar, na ordem de cadastro. */
-export async function lojasDoUsuario(): Promise<EmpresaLoja[]> {
+/** Lojas (empresas) que o usuário logado pode usar, na ordem de cadastro. Uma leitura por tela (menu, empresa atual e a tela pediam cada um a sua). */
+export const lojasDoUsuario = cache(async (): Promise<EmpresaLoja[]> => {
   const u = await usuarioAtual();
   if (!u) return [];
   const todas = await prisma.empresa.findMany({ orderBy: { createdAt: "asc" }, omit: { logo: true } });
   const ids = new Set(lojasPermitidas(todas, u.lojas ?? []).map((e) => e.id));
   return todas.filter((e) => ids.has(e.id));
-}
+});
 
 /** Empresa da loja atual (a do cookie, se permitida; senão a primeira). null se nenhuma empresa foi cadastrada. */
 export async function lojaAtual(): Promise<EmpresaLoja | null> {

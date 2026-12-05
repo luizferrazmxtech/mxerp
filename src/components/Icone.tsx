@@ -1,3 +1,9 @@
+"use client";
+
+// Componente do navegador de propósito: montado no servidor, cada ícone ia para a tela duas vezes, uma no HTML e
+// outra como desenho completo (uns 500 bytes) nos dados que acompanham a página, inclusive os dos menus fechados
+// de cada linha. Uma lista de 20 vendas levava 240 ícones, mais de 100 KB. Assim vai só o nome do ícone (45 bytes).
+// O desenho já estava no navegador: o menu lateral e os botões usam este mesmo arquivo.
 import {
   AlarmClock, ArrowLeftRight, BadgeDollarSign, Banknote, BarChart3, Box, Boxes, Calculator, CalendarClock, CalendarDays,
   ChartNoAxesColumn, ChevronDown, ChevronRight, ChevronUp, GripVertical, CircleAlert, ClipboardList, Copy, CreditCard, Eye, FileText, Gauge,

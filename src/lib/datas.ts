@@ -1,6 +1,13 @@
+// Formatadores criados uma vez: toLocaleDateString com fuso monta um novo a cada chamada (35 milionésimos de
+// segundo), e as listas chamam diaSP linha a linha. O texto que sai é o mesmo.
+const fIsoSP = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" });
+const fDiaUtc = new Intl.DateTimeFormat("pt-BR", { timeZone: "UTC" });
+/** "AAAA-MM-DD" do instante no fuso de São Paulo (data que não existe: "Invalid Date", como o toLocaleDateString). */
+export const isoSP = (d: Date) => (Number.isNaN(d.getTime()) ? "Invalid Date" : fIsoSP.format(d));
+
 /** Data "civil" de São Paulo como Date à meia-noite UTC (para colunas @db.Date). */
 export function diaSP(d: Date = new Date()): Date {
-  const s = d.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }); // AAAA-MM-DD
+  const s = isoSP(d); // AAAA-MM-DD
   return new Date(`${s}T00:00:00Z`);
 }
 
@@ -16,7 +23,7 @@ const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julh
 
 /** Mês "AAAA-MM" no fuso de São Paulo (UTC-3), com início e fim como instantes, para filtrar timestamps. */
 export function mesSP(chave?: string | null) {
-  const atual = new Date().toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" }).slice(0, 7);
+  const atual = isoSP(new Date()).slice(0, 7);
   const c = chave && /^\d{4}-\d{2}$/.test(chave) ? chave : atual;
   const [a, m] = c.split("-").map(Number);
   const prox = m === 12 ? `${a + 1}-01` : `${a}-${String(m + 1).padStart(2, "0")}`;
@@ -53,7 +60,7 @@ export function periodoDia(p?: string, de?: string, ate?: string): { de: Date; a
   const hoje = diaSP();
   const fimMes = (a: number, m: number) => new Date(Date.UTC(a, m + 1, 0));
   const a = hoje.getUTCFullYear(), m = hoje.getUTCMonth();
-  const fmt = (d: Date) => d.toLocaleDateString("pt-BR", { timeZone: "UTC" });
+  const fmt = (d: Date) => fDiaUtc.format(d);
   if (p === "todos") return null;
   if (p === "periodo" && de && /^\d{4}-\d{2}-\d{2}$/.test(de)) {
     const f = ate && /^\d{4}-\d{2}-\d{2}$/.test(ate) ? parseDia(ate) : parseDia(de);

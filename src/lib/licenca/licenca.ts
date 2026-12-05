@@ -29,13 +29,13 @@ export async function consultarCentral(f: typeof fetch = fetch): Promise<Licenca
   return (await r.json()) as Licenca;
 }
 
-/** Licença em vigor; null = sistema sem licença (livre). */
-export async function licencaAtual(opts: { forcar?: boolean; fetch?: typeof fetch } = {}): Promise<Licenca | null> {
-  if (!licencaAtiva()) return null;
-  if (!opts.forcar && cache && cache.ate > Date.now()) return cache.valor;
+/** Consulta em andamento: quem chega no meio espera a mesma resposta, em vez de cada pedido consultar a Central. */
+let consultando: Promise<Licenca | null> | null = null;
+
+async function renovar(f?: typeof fetch): Promise<Licenca | null> {
   let valor: Licenca | null;
   try {
-    valor = await consultarCentral(opts.fetch);
+    valor = await consultarCentral(f);
     await prisma.configuracao.upsert({ where: { chave: "licenca" }, create: { chave: "licenca", valor }, update: { valor } });
   } catch {
     const salvo = await prisma.configuracao.findUnique({ where: { chave: "licenca" } }).catch(() => null);
@@ -43,6 +43,25 @@ export async function licencaAtual(opts: { forcar?: boolean; fetch?: typeof fetc
   }
   cache = { valor, ate: Date.now() + (valor ? CACHE_MS : 30_000) };
   return valor;
+}
+
+/**
+ * Licença em vigor; null = sistema sem licença (livre).
+ *
+ * Todo pedido passa por aqui (entrada do sistema e gravações). Com a resposta guardada vencida, devolve a que tem e
+ * renova por trás: ninguém espera a Central (se ela estiver fora do ar, cada pedido esperava até 5 segundos, de 5 em
+ * 5 minutos). Só a primeira consulta depois de ligar o sistema, e a tela da licença (`forcar`), esperam a resposta.
+ */
+export async function licencaAtual(opts: { forcar?: boolean; fetch?: typeof fetch } = {}): Promise<Licenca | null> {
+  if (!licencaAtiva()) return null;
+  if (opts.forcar) return renovar(opts.fetch);
+  if (cache && cache.ate > Date.now()) return cache.valor;
+  if (opts.fetch) return renovar(opts.fetch); // só os testes passam o fetch: esperam a resposta dele
+  if (!consultando) {
+    const p: Promise<Licenca | null> = renovar().catch(() => cache?.valor ?? null).finally(() => { if (consultando === p) consultando = null; });
+    consultando = p;
+  }
+  return cache ? cache.valor : consultando;
 }
 
 export const limparCacheLicenca = () => { cache = null; };

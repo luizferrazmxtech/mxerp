@@ -1,4 +1,4 @@
-import { beforeAll, beforeEach, describe, expect, it } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import { execSync } from "node:child_process";
 
 const URL = "postgresql://mxerp:mxerp@localhost:5432/mxerp_test?schema=public";
@@ -43,6 +43,44 @@ describe("licença da revenda", () => {
     await expect(lic.conferirLimiteUsuarios()).rejects.toThrow(/permite 0 usuário/);
     await lic.licencaAtual({ forcar: true, fetch: responde({ maxEmpresas: 999, maxUsuarios: 999 }) });
     await expect(lic.conferirLimiteEmpresas()).resolves.toBeUndefined();
+  });
+
+  it("resposta guardada vencida: devolve a que tem na hora e renova por trás, com uma consulta só para todos", async () => {
+    ligar();
+    await lic.licencaAtual({ forcar: true, fetch: responde({ situacao: "AVISO" }) });
+    let consultas = 0, soltar!: () => void;
+    const espera = new Promise<void>((r) => { soltar = r; });
+    vi.stubGlobal("fetch", (async () => { consultas++; await espera; return Response.json({ ...base, situacao: "EM_DIA" }); }) as unknown as typeof fetch);
+    const relogio = vi.spyOn(Date, "now").mockReturnValue(Date.now() + 6 * 60_000); // passou a validade de 5 minutos
+    try {
+      // Central demorando: ninguém espera por ela, todos recebem a situação guardada
+      const respostas = await Promise.all([lic.licencaAtual(), lic.licencaAtual(), lic.licencaAtual()]);
+      expect(respostas.map((l) => l?.situacao)).toEqual(["AVISO", "AVISO", "AVISO"]);
+      expect(consultas).toBe(1);
+      soltar();
+      await vi.waitFor(async () => expect((await lic.licencaAtual())?.situacao).toBe("EM_DIA"));
+      expect(consultas).toBe(1);
+    } finally {
+      relogio.mockRestore();
+      vi.unstubAllGlobals();
+    }
+  });
+
+  it("primeira consulta depois de ligar: todos esperam a mesma resposta (uma consulta só)", async () => {
+    ligar();
+    let consultas = 0;
+    vi.stubGlobal("fetch", (async () => { consultas++; await new Promise((r) => setTimeout(r, 30)); return Response.json({ ...base, situacao: "SO_LEITURA" }); }) as unknown as typeof fetch);
+    try {
+      const respostas = await Promise.all([lic.licencaAtual(), lic.licencaAtual(), lic.licencaAtual()]);
+      expect(respostas.map((l) => l?.situacao)).toEqual(["SO_LEITURA", "SO_LEITURA", "SO_LEITURA"]);
+      expect(consultas).toBe(1);
+      // Central fora do ar na primeira consulta: vale a última situação gravada no banco
+      lic.limparCacheLicenca();
+      vi.stubGlobal("fetch", (async () => new Response("x", { status: 503 })) as unknown as typeof fetch);
+      expect((await lic.licencaAtual())?.situacao).toBe("SO_LEITURA");
+    } finally {
+      vi.unstubAllGlobals();
+    }
   });
 
   it("só leitura impede gravar, mas deixa consultar e entrar", async () => {

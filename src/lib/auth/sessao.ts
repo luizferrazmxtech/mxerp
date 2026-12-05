@@ -13,18 +13,51 @@ export async function criarSessao(usuarioId: string, ip?: string | null) {
   return token;
 }
 
+/**
+ * Cada tela pedia a mesma sessão ao banco 3 a 4 vezes (permissão de entrada, menu, empresa atual e a própria tela).
+ * A sessão lida vale por alguns segundos na memória. Sair, desativar o usuário ou alterar o cadastro dele esquece
+ * tudo na hora: src/lib/db.ts chama isto a cada gravação em Usuario ou Sessao, e por PAUSA_MS depois de uma
+ * gravação nada é guardado (a gravação pode estar numa transação ainda não confirmada, e uma leitura feita nesse
+ * meio tempo guardaria o dado antigo).
+ * Fica no globalThis para a entrada (middleware) e as telas usarem a mesma memória.
+ */
+const CACHE_SESSAO_MS = 10_000;
+const PAUSA_MS = 6_000;
+type UsuarioSessao = NonNullable<Awaited<ReturnType<typeof lerSessao>>>["usuario"];
+type MemoriaSessoes = { mapa: Map<string, { usuario: UsuarioSessao; expira: number; ate: number }>; pausaAte: number };
+const g = globalThis as unknown as { __mxSessoes?: MemoriaSessoes };
+const memoria = (g.__mxSessoes ??= { mapa: new Map(), pausaAte: 0 });
+export function limparCacheSessoes() {
+  memoria.mapa.clear();
+  memoria.pausaAte = Date.now() + PAUSA_MS;
+}
+
+const lerSessao = (tokenHash: string) => prisma.sessao.findUnique({ where: { tokenHash }, include: { usuario: { omit: { foto: true, senhaHash: false } } } });
+
 /** Usuário da sessão, ou null se o token não existe, expirou ou o usuário foi desativado. Renova a validade depois da metade. */
 export async function usuarioDoToken(token: string | undefined | null) {
   if (!token) return null;
-  const s = await prisma.sessao.findUnique({ where: { tokenHash: hash(token) }, include: { usuario: { omit: { foto: true, senhaHash: false } } } });
-  if (!s || s.expira < new Date() || !s.usuario.ativo || !s.usuario.acessoSistema) return null;
-  if (s.expira.getTime() - Date.now() < DURACAO_MS / 2)
-    await prisma.sessao.update({ where: { id: s.id }, data: { expira: new Date(Date.now() + DURACAO_MS) } });
+  const chave = hash(token);
+  const agora = Date.now();
+  const c = agora >= memoria.pausaAte ? memoria.mapa.get(chave) : undefined;
+  if (c && c.ate > agora && c.expira > agora) return c.usuario;
+  const s = await lerSessao(chave);
+  if (!s || s.expira < new Date() || !s.usuario.ativo || !s.usuario.acessoSistema) { memoria.mapa.delete(chave); return null; }
+  let expira = s.expira.getTime();
+  if (expira - Date.now() < DURACAO_MS / 2) {
+    expira = Date.now() + DURACAO_MS;
+    await prisma.sessao.update({ where: { id: s.id }, data: { expira: new Date(expira) } });
+  }
+  if (Date.now() >= memoria.pausaAte) {
+    if (memoria.mapa.size > 2000) memoria.mapa.clear();
+    memoria.mapa.set(chave, { usuario: s.usuario, expira, ate: Date.now() + CACHE_SESSAO_MS });
+  }
   return s.usuario;
 }
 
 export async function encerrarSessao(token: string | undefined | null) {
   if (token) await prisma.sessao.deleteMany({ where: { tokenHash: hash(token) } });
+  limparCacheSessoes();
 }
 
 // tentativas erradas por e-mail+ip: 5 erros bloqueiam por 15 minutos

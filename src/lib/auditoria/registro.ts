@@ -30,7 +30,8 @@ export const AUDITADOS: Record<string, { rotulo: string; titulo?: (r: Record<str
   FormaPagamento: { rotulo: "forma de pagamento", titulo: (r) => String(r.nome ?? "") },
   Empresa: { rotulo: "dados da empresa", titulo: (r) => String(r.razaoSocial ?? "") },
   IntegracaoInter: { rotulo: "integração Banco Inter" },
-  Configuracao: { rotulo: "configuração", titulo: (r) => String(r.chave ?? "") },
+  // nas empresas que não são a principal a chave é guardada com "#emp:<id>" no fim (src/lib/empresa/loja.ts)
+  Configuracao: { rotulo: "configuração", titulo: (r) => semEmpresa(r.chave) },
   SituacaoVendaConfig: { rotulo: "situação de venda", titulo: (r) => String(r.nome ?? "") },
   SituacaoOsConfig: { rotulo: "situação de OS", titulo: (r) => String(r.nome ?? "") },
   CaixaPdv: { rotulo: "caixa do PDV" },
@@ -42,6 +43,8 @@ export const AUDITADOS: Record<string, { rotulo: string; titulo?: (r: Record<str
   PermissaoPapel: { rotulo: "permissão", titulo: (r) => `${r.papel ?? ""} ${r.acao ?? ""}` },
   Chamado: { rotulo: "chamado", titulo: (r) => `nº ${r.numero}` },
 };
+
+function semEmpresa(chave: unknown) { return String(chave ?? "").split("#emp:")[0]; }
 
 const IGNORAR = new Set(["updatedAt", "createdAt", "foto", "fotoTipo", "preferencias", "xml", "bytes"]);
 const SECRETO = /senha|secret|cifrad|token|csc|chavePix|pfx|hash/i;
@@ -153,7 +156,7 @@ export function extensaoAuditoria(base: PrismaClient) {
           }
           if (operation === "updateMany" || operation === "deleteMany") {
             const pk = model === "Configuracao" ? "chave" : "id";
-            const ids = (await delegate.findMany({ where: a.where, select: { [pk]: true }, take: 50 }).catch(() => [])).map((x) => (x as Record<string, string>)[pk]);
+            const ids = (await delegate.findMany({ where: a.where, select: { [pk]: true }, take: 50 }).catch(() => [])).map((x) => (x as Record<string, string>)[pk]).map((x) => (pk === "chave" ? semEmpresa(x) : x));
             const r = await query(args) as { count: number };
             if (r.count) await gravar({ entidade: model, entidadeId: ids.length === 1 ? ids[0] : null, acao: operation === "deleteMany" ? "EXCLUIR" : "ALTERAR",
               descricao: `${operation === "deleteMany" ? "Excluiu" : "Alterou"} ${r.count} ${AUDITADOS[model].rotulo}(s)`, campos: { ids, ...(operation === "updateMany" ? { dados: diferencas(null, a.data as Record<string, unknown>) } : {}) } });
@@ -162,7 +165,7 @@ export function extensaoAuditoria(base: PrismaClient) {
           // "antes" é lido fora da transação (estado gravado); "depois" = antes + dados enviados + o que o banco devolveu
           const antes = operation === "create" ? null : await delegate.findUnique({ where: a.where }).catch(() => null);
           const r = await query(args) as Record<string, unknown>;
-          const id = (r?.id as string) ?? (antes?.id as string) ?? (r?.chave as string) ?? null;
+          const id = (r?.id as string) ?? (antes?.id as string) ?? (typeof r?.chave === "string" ? semEmpresa(r.chave) : null);
           const depois = operation === "delete" ? null : { ...(antes ?? {}), ...escalares(operation === "upsert" ? (antes ? (a as { update?: unknown }).update : (a as { create?: unknown }).create) : a.data), ...escalares(r) };
           const acao = operation === "delete" ? "EXCLUIR" : operation === "update" || (operation === "upsert" && antes) ? "ALTERAR" : "CRIAR";
           const campos = acao === "ALTERAR" ? diferencas(antes, depois) : acao === "EXCLUIR" ? diferencas(antes, null) : null;
