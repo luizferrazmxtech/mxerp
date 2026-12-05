@@ -916,6 +916,9 @@ model OsItemProduto {
   // "no carro": a peça sai deste local (o carro da equipe) em vez do estoque da loja
   localOrigemId  String?
   localOrigem    Local?       @relation("OsItemOrigem", fields: [localOrigemId], references: [id], onDelete: SetNull)
+
+  @@index([osId])
+  @@index([produtoId])
 }
 
 model OsItemServico {
@@ -936,6 +939,8 @@ model OsItemServico {
   instalado      Boolean      @default(false)
   instaladoEm    DateTime?
   instaladoPorId String?
+
+  @@index([osId])
 }
 
 /// Situação de OS configurável (Opções auxiliares › Situações), como no Gestão Click.
@@ -1028,6 +1033,8 @@ model OsHistorico {
   usuarioNome String?
   usuarioId   String?
   createdAt   DateTime     @default(now())
+
+  @@index([osId])
 }
 
 // ───────────────────────── Vendas / PDV ─────────────────────────
@@ -1212,6 +1219,7 @@ model Venda {
 
   @@unique([empresaId, numero])
   @@index([empresaId])
+  @@index([clienteId])
 }
 
 model VendaParcela {
@@ -1226,6 +1234,8 @@ model VendaParcela {
   observacao       String?
   bandeira         String? // cartão: bandeira escolhida (calcula a taxa)
   vezes            Int? // cartão de crédito: nº de vezes no cartão
+
+  @@index([vendaId])
 }
 
 model VendaHistorico {
@@ -1236,6 +1246,8 @@ model VendaHistorico {
   situacao    String?
   usuarioNome String?
   createdAt   DateTime @default(now())
+
+  @@index([vendaId])
 }
 
 enum TipoDevolucao {
@@ -1261,6 +1273,7 @@ model Devolucao {
 
   @@unique([empresaId, numero])
   @@index([empresaId])
+  @@index([vendaId])
 }
 
 model DevolucaoItem {
@@ -1272,6 +1285,8 @@ model DevolucaoItem {
   quantidade  Decimal   @db.Decimal(14, 4)
   valorUnit   Decimal   @db.Decimal(14, 2)
   total       Decimal   @db.Decimal(14, 2)
+
+  @@index([devolucaoId])
 }
 
 model ValeCompra {
@@ -1301,6 +1316,9 @@ model VendaItem {
   custoUnit   Decimal @default(0) @db.Decimal(14, 4)
   desconto    Decimal @default(0) @db.Decimal(14, 2)
   subtotal    Decimal @db.Decimal(14, 2)
+
+  @@index([vendaId])
+  @@index([produtoId])
 }
 
 model VendaItemServico {
@@ -1315,6 +1333,8 @@ model VendaItemServico {
   subtotal   Decimal @db.Decimal(14, 2)
   ordem      Int     @default(0)
   detalhes   String?
+
+  @@index([vendaId])
 }
 
 model VendaPagamento {
@@ -1326,6 +1346,8 @@ model VendaPagamento {
   valor            Decimal        @db.Decimal(14, 2)
   parcelas         Int            @default(1)
   bandeira         String?
+
+  @@index([vendaId])
 }
 
 // ───────────────────────── Compras ─────────────────────────
@@ -1387,6 +1409,7 @@ model Compra {
   @@unique([empresaId, numero])
   @@index([data])
   @@index([empresaId])
+  @@index([fornecedorId])
 }
 
 model CompraItem {
@@ -1405,6 +1428,9 @@ model CompraItem {
   detalhes      String?
   desconto      Decimal @default(0) @db.Decimal(14, 2)
   subtotal      Decimal @default(0) @db.Decimal(14, 2)
+
+  @@index([compraId])
+  @@index([produtoId])
 }
 
 model CompraItemServico {
@@ -1419,6 +1445,8 @@ model CompraItemServico {
   valorUnit  Decimal @db.Decimal(14, 2)
   desconto   Decimal @default(0) @db.Decimal(14, 2)
   subtotal   Decimal @db.Decimal(14, 2)
+
+  @@index([compraId])
 }
 
 model CompraParcela {
@@ -1444,6 +1472,8 @@ model CompraHistorico {
   usuarioNome String?
   usuarioId   String?
   createdAt   DateTime @default(now())
+
+  @@index([compraId])
 }
 
 /// Situações de compra: o que cada uma lança (estoque e/ou financeiro), como no Gestão Click.
@@ -1495,6 +1525,8 @@ model AjusteEstoqueItem {
   custoUnit  Decimal       @default(0) @db.Decimal(14, 4)
   total      Decimal       @default(0) @db.Decimal(14, 2)
   ordem      Int           @default(0)
+
+  @@index([ajusteId])
 }
 
 /// Transferência entre depósitos (as "lojas" do Gestão Click).
@@ -1524,6 +1556,8 @@ model TransferenciaEstoqueItem {
   quantidade      Decimal              @db.Decimal(14, 4)
   custoUnit       Decimal              @default(0) @db.Decimal(14, 4)
   ordem           Int                  @default(0)
+
+  @@index([transferenciaId])
 }
 
 model Inventario {
@@ -1611,6 +1645,8 @@ model CotacaoItem {
   unidade    String            @default("UN")
   ordem      Int               @default(0)
   respostas  CotacaoResposta[]
+
+  @@index([cotacaoId])
 }
 
 model CotacaoResposta {
@@ -1878,6 +1914,8 @@ model Lancamento {
   @@index([transferenciaId])
   @@index([pagoEm])
   @@index([empresaId])
+  @@index([pessoaId])
+  @@index([transacaoId])
 }
 
 /// Centro de custo (departamento, filial, projeto) para separar resultados no financeiro e na DRE.
@@ -2061,6 +2099,8 @@ model NotaEvento {
   xml       String?
   protocolo String?
   createdAt DateTime   @default(now())
+
+  @@index([notaId])
 }
 
 /// Contadores de numeração (OS, venda, compra, NF por série...).
@@ -2229,6 +2269,8 @@ model OrcamentoItem {
   valorUnit   Decimal   @db.Decimal(14, 2)
   desconto    Decimal   @default(0) @db.Decimal(14, 2)
   subtotal    Decimal   @db.Decimal(14, 2)
+
+  @@index([orcamentoId])
 }
 
 model OrcamentoServico {
@@ -2243,6 +2285,8 @@ model OrcamentoServico {
   valorUnit   Decimal   @db.Decimal(14, 2)
   desconto    Decimal   @default(0) @db.Decimal(14, 2)
   subtotal    Decimal   @db.Decimal(14, 2)
+
+  @@index([orcamentoId])
 }
 
 model OrcamentoParcela {
@@ -2255,6 +2299,8 @@ model OrcamentoParcela {
   formaPagamentoId String?
   formaPagamento   FormaPagamento? @relation(fields: [formaPagamentoId], references: [id])
   observacao       String?
+
+  @@index([orcamentoId])
 }
 
 model OrcamentoHistorico {
@@ -2265,6 +2311,8 @@ model OrcamentoHistorico {
   situacao    String?
   usuarioNome String?
   createdAt   DateTime  @default(now())
+
+  @@index([orcamentoId])
 }
 
 /// Anotações de qualquer registro (orçamento, venda, OS…).
@@ -2368,6 +2416,7 @@ model Contrato {
   @@unique([empresaId, numero])
   @@index([situacao, proximoVencimento])
   @@index([empresaId])
+  @@index([clienteId])
 }
 
 model ContratoServico {
@@ -2382,6 +2431,8 @@ model ContratoServico {
   valorUnit  Decimal  @db.Decimal(14, 2)
   desconto   Decimal  @default(0) @db.Decimal(14, 2)
   subtotal   Decimal  @db.Decimal(14, 2)
+
+  @@index([contratoId])
 }
 
 /// Uma cobrança (vencimento) do contrato e o que já foi feito com ela: venda, nota, e-mails.
@@ -2416,6 +2467,8 @@ model ContratoHistorico {
   descricao   String
   usuarioNome String?
   createdAt   DateTime @default(now())
+
+  @@index([contratoId])
 }
 
 /// Cada tentativa de envio do contrato (cobrança/lembrete por e-mail ou WhatsApp, NFS-e automática), com o resultado.
@@ -2467,6 +2520,7 @@ model AvisoBoleto {
 
   @@index([resolvidoEm])
   @@index([empresaId])
+  @@index([lancamentoId])
 }
 
 /// Permissão por ação configurada na tela (sobrepõe o padrão do catálogo em src/lib/auth/permissoesAcao.ts). ADMIN sempre pode tudo.
@@ -2529,6 +2583,7 @@ model Chamado {
   @@index([clienteId])
   @@index([responsavelId, status])
   @@index([empresaId])
+  @@index([osId])
 }
 
 /// Linha do histórico do chamado: comentário, mudança de status, troca de responsável.
