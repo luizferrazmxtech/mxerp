@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import Icone from "@/components/Icone";
 import { urlCom } from "./BarraLista";
 

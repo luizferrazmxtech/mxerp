@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/Link";
 
 /**
  * Filtro por mês da conciliação, para validar o extrato mês a mês (pedido do Luiz, 30/11).

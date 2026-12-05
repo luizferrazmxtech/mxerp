@@ -2,7 +2,7 @@
 
 import { useState } from "react";
 import { useFormAcao } from "@/components/ui/useFormAcao";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { alterarSituacaoAcao, gerarVendaAcao, type Resultado } from "@/lib/orcamentos/acoes";
 import BotaoAcao from "@/components/ui/BotaoAcao";
 

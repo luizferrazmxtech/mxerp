@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useFormAcao } from "@/components/ui/useFormAcao";
 import { cancelarVendaAcao, type Resultado } from "@/lib/vendas/acoes";
 

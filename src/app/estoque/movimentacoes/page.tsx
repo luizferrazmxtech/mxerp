@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { whereProdutos, ordemProdutos, type ParamsLista } from "@/lib/itens/filtros";
 import { estoquesDe } from "@/lib/itens/produtos";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useFormAcao } from "@/components/ui/useFormAcao";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useEffect, useState } from "react";
 import Icone from "@/components/Icone";
 import { salvarCampoExtraAcao, salvarTipoAcao, type Resultado } from "@/lib/cadastros/auxiliares";

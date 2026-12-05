@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 
 /**
  * Gráficos dos relatórios (HTML/SVG renderizados no servidor, sem biblioteca).

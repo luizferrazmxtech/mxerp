@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import FormAcao, { type Resultado } from "@/components/financeiro/FormAcao";
 import BuscaPessoa from "@/components/orcamentos/BuscaPessoa";
 import { Bloco, Campo } from "@/components/ui/Pagina";

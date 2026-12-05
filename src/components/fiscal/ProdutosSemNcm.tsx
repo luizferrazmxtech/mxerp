@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useState } from "react";
 import { useFormAcao } from "@/components/ui/useFormAcao";
 import { copiarFiscalAcao, definirNcmAcao, type Res } from "@/app/fiscal/actions";

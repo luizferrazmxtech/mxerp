@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { Situacao, Titulo, Vazio } from "@/components/portal/ui";
 import { exigirCliente } from "@/lib/portal/atual";
 import { listarOs } from "@/lib/portal/dados";

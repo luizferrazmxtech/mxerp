@@ -1,7 +1,7 @@
 "use client";
 
 import { useFormAcao } from "@/components/ui/useFormAcao";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { salvarEquipeAcao, type Resultado } from "@/lib/os/equipes";
 
 export default function FormEquipe({ e, funcionarios }: { e?: { id: string; nome: string; ativo: boolean; membros: string[] }; funcionarios: { id: string; nome: string; tecnico: boolean }[] }) {

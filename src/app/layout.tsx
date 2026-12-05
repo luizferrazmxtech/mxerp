@@ -11,6 +11,7 @@ import { trocarLoja } from "./empresas/actions";
 import { licencaAtual } from "@/lib/licenca/licenca";
 import { prisma } from "@/lib/db";
 import FaixaLicenca from "@/components/licenca/FaixaLicenca";
+import ProgressoNavegacao from "@/components/shell/ProgressoNavegacao";
 
 export const metadata: Metadata = {
   title: { default: "MXTECH · Gestão", template: "%s · MXTECH" },
@@ -39,6 +40,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
         <link href="https://fonts.googleapis.com/css2?family=Source+Sans+3:wght@300;400;600;700&display=swap" rel="stylesheet" />
       </head>
       <body>
+        <ProgressoNavegacao />
         {!usuario ? (
           <main>{children}</main>
         ) : (

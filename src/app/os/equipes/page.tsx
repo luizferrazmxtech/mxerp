@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { excluirEquipeAcao } from "@/lib/os/equipes";
 import { Pagina } from "@/components/ui/Pagina";

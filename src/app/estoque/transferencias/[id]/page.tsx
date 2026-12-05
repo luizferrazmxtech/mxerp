@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { excluirAnotacaoAcao } from "@/lib/orcamentos/acoes";

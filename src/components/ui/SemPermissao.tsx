@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 
 /** Aviso no lugar do formulário quando o perfil do usuário não pode fazer aquela ação. */
 export default function SemPermissao({ texto }: { texto: string }) {

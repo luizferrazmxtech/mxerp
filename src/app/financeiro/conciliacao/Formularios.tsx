@@ -1,7 +1,7 @@
 "use client";
 
 import { useFormAcao } from "@/components/ui/useFormAcao";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { enviarExtrato, puxarInter, reavaliarSugestoes, type Estado } from "./actions";
 
 function Msg({ e }: { e: Estado }) {

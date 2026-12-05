@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import Resumo from "@/components/ui/Resumo";
 import { ListaContas, ListaNotas, Secao, Situacao, Titulo } from "@/components/portal/ui";
 import { exigirCliente } from "@/lib/portal/atual";

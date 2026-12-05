@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { exigirArea } from "@/lib/auth/atual";
 import { configPagSeguroTela } from "@/lib/pagseguro/pagseguro";
 import { Pagina } from "@/components/ui/Pagina";

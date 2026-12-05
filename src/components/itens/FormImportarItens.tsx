@@ -1,7 +1,7 @@
 "use client";
 
 import { useFormAcao } from "@/components/ui/useFormAcao";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { importarItensAcao, type EstadoImportacao } from "@/lib/itens/importacao";
 
 export default function FormImportarItens({ tipo, nfe }: { tipo: "produtos" | "servicos"; nfe: boolean }) {

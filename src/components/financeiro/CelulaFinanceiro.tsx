@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { SituacaoFinanceira } from "@/lib/financeiro/situacaoDocumento";
 
 /** Célula "Financeiro" das listas de vendas e OS: pílula com a situação das contas a receber do documento. */

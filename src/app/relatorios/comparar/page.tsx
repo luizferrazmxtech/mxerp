@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { Pagina } from "@/components/ui/Pagina";
 import BotaoImprimir from "@/app/os/[id]/separacao/BotaoImprimir";
 import Favoritos from "@/components/relatorios/Favoritos";

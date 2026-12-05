@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { MOTIVO_AVISO } from "@/lib/financeiro/boletos";
 import { candidatasDoAviso } from "@/lib/financeiro/avisosBoleto";

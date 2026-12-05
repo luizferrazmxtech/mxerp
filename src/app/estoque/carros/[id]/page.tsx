@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { notFound } from "next/navigation";
 import { carroDaLoja, GRUPOS_ORIGEM, movimentosDoCarro, origemDoSaldo } from "@/lib/estoque/historicoCarro";
 import { saldoDoCarro } from "@/lib/estoque/carro";

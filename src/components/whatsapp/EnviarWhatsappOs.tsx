@@ -1,7 +1,7 @@
 "use client";
 
 import { useFormAcao } from "@/components/ui/useFormAcao";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { enviarWhatsappOsAcao, type Resultado } from "@/lib/whatsapp/acoes";
 import Icone from "@/components/Icone";
 

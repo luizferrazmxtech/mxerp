@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import SeletorPeriodo from "@/components/ui/SeletorPeriodo";
 import BotaoImprimir from "@/app/os/[id]/separacao/BotaoImprimir";
 import { brl } from "@/lib/ui/format";

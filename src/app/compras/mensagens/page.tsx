@@ -3,7 +3,7 @@ import { excluirMensagemCompraAcao } from "@/lib/compras/acoes";
 import { Pagina } from "@/components/ui/Pagina";
 import BarraCadastro, { AcoesLinha } from "@/components/ui/BarraCadastro";
 import BotaoExcluir from "@/components/ui/BotaoExcluir";
-import Link from "next/link";
+import Link from "@/components/Link";
 import Icone from "@/components/Icone";
 
 export const dynamic = "force-dynamic";

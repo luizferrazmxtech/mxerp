@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { excluirCentroAcao, salvarCentroAcao } from "@/lib/financeiro/acoes";
 import { Bloco, Pagina } from "@/components/ui/Pagina";

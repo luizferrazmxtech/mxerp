@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { diaSP, periodoDia, rotuloMesCurto } from "@/lib/datas";
 import { fluxoCaixa, fluxoMensal, type LinhaFluxo } from "@/lib/financeiro/fluxo";
