@@ -10,6 +10,7 @@ import { diaSP } from "@/lib/datas";
 import { cancelarBoleto, emitirBoleto, registrarWebhook, salvarInter, testarInter, atualizarBoleto } from "@/lib/inter";
 import { salvarSmtp, enviarEmail } from "@/lib/email";
 import { processar } from "@/lib/faturas";
+import { erroDocumento } from "@/lib/documentos";
 
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const num = (f: FormData, k: string) => Number(txt(f, k).replace(/\./g, "").replace(",", ".")) || 0;
@@ -43,7 +44,7 @@ const DOMINIO = /^(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,}$
 function dadosCliente(f: FormData) {
   const documento = txt(f, "documento").replace(/\D/g, "");
   return {
-    nome: txt(f, "nome"), documento, email: txt(f, "email").toLowerCase(), telefone: opc(f, "telefone"),
+    nome: txt(f, "nome"), nomeFantasia: opc(f, "nomeFantasia"), inscricaoEstadual: opc(f, "inscricaoEstadual"), documento, email: txt(f, "email").toLowerCase(), telefone: opc(f, "telefone"),
     logradouro: opc(f, "logradouro"), numero: opc(f, "numero"), complemento: opc(f, "complemento"), bairro: opc(f, "bairro"),
     cidade: opc(f, "cidade"), uf: opc(f, "uf")?.toUpperCase() ?? null, cep: opc(f, "cep")?.replace(/\D/g, "") ?? null,
     planoId: txt(f, "planoId"), valorMensal: txt(f, "valorMensal") ? num(f, "valorMensal") : null,
@@ -56,7 +57,8 @@ function dadosCliente(f: FormData) {
 
 function validar(d: ReturnType<typeof dadosCliente>) {
   if (!d.nome) return "Informe o nome";
-  if (!(d.documento.length === 11 || d.documento.length === 14)) return "CPF/CNPJ inválido";
+  const erroDoc = erroDocumento(d.documento);
+  if (erroDoc) return erroDoc;
   if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(d.email)) return "E-mail inválido";
   if (!d.planoId) return "Escolha o plano";
   return null;
@@ -69,7 +71,7 @@ export async function criarCliente(f: FormData) {
   const d = dadosCliente(f);
   const erro = !SLUG.test(slug) ? "Nome interno: só letras minúsculas e números, começando com letra (ex.: jtecobio)"
     : ["mxtech", "mxerp", "central", "postgres"].includes(slug) ? "Esse nome interno é reservado"
-    : !DOMINIO.test(dominio) ? "Endereço inválido (ex.: jtecobio.mxerp.com.br)" : validar(d);
+    : !DOMINIO.test(dominio) ? "Endereço inválido (ex.: jtecobio.mxtech.inf.br)" : validar(d);
   if (erro) voltar("/clientes/novo", { erro });
   let id = "";
   try {
