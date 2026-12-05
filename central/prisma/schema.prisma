@@ -51,6 +51,8 @@ model Cliente {
   id             String          @id @default(cuid())
   slug           String          @unique // nome do banco e do sistema na VPS
   nome           String // razão social / nome do pagador
+  nomeFantasia   String?
+  inscricaoEstadual String?
   documento      String // CPF ou CNPJ, só números
   email          String
   telefone       String?

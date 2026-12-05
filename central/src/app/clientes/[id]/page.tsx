@@ -10,6 +10,7 @@ import { noAr } from "@/lib/saude";
 import { naVps, urlSistema } from "@/lib/clienteZero";
 import { TIPOS, type TipoTarefa } from "@/lib/tarefas";
 import FormCliente from "@/components/FormCliente";
+import { clienteForm, planosForm } from "@/lib/formCliente";
 import TabelaFaturas from "@/components/TabelaFaturas";
 import { Pagina, Bloco, Pilula, Aviso, Campo, Abas, NoAr, Resumo } from "@/components/ui";
 import Icone, { type NomeIcone } from "@/components/Icone";
@@ -92,8 +93,8 @@ export default async function ClienteVer({ params, searchParams }: { params: Pro
       {aba === "dados" && !c.interno && (
         <form action={salvarCliente}>
           <input type="hidden" name="id" value={c.id} />
-          <Bloco titulo={<>Informe os <b>dados</b> de cadastro e cobrança</>}><FormCliente c={c} planos={await prisma.plano.findMany({ where: { OR: [{ ativo: true }, ...(c.planoId ? [{ id: c.planoId }] : [])] }, orderBy: { valorMensal: "asc" } })} /></Bloco>
-          <button className="btn">Salvar</button>
+          <FormCliente c={clienteForm(c)} planos={planosForm(await prisma.plano.findMany({ where: { OR: [{ ativo: true }, ...(c.planoId ? [{ id: c.planoId }] : [])] }, orderBy: { valorMensal: "asc" } }))} />
+          <div className="flex gap-2"><button className="btn">Salvar</button><Link className="btn-sec" href={`/clientes/${c.id}`}>Cancelar</Link></div>
         </form>
       )}
 
