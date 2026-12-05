@@ -1,19 +1,18 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { usuarioAtual } from "@/lib/auth/atual";
 import { pode } from "@/lib/auth/permissoesAcao";
 import { cor } from "@/lib/orcamentos/tipos";
 import { ordemOrdens, whereOrdens, type ParamsOs } from "@/lib/os/ordens";
+import { buscarOrdens, carregarQuadro } from "@/lib/os/quadro";
 import { avisoSituacaoOs, PRIORIDADES, TIPOS_ATENDIMENTO } from "@/lib/os/tipos";
-import { alterarSituacaoOsAcao, clonarOsAcao, emitirNotaOsAcao, excluirOsAcao, excluirVariasOsAcao, juntarOsAcao, nfseEmMassaAcao, situacaoOsEmMassaAcao } from "@/lib/os/acoes";
+import { alterarSituacaoOsAcao, excluirVariasOsAcao, juntarOsAcao, nfseEmMassaAcao, situacaoOsEmMassaAcao } from "@/lib/os/acoes";
 import { colunasVisiveis } from "@/lib/ui/colunas";
 import { dataSP, horaSP, num2 } from "@/lib/ui/format";
 import { Pagina } from "@/components/ui/Pagina";
 import { LinkSuspenso, urlCom } from "@/components/ui/BarraLista";
 import GerenciarColunas from "@/components/ui/GerenciarColunas";
 import Paginacao, { Ordenar, lerPagina } from "@/components/ui/Paginacao";
-import BotaoExcluir from "@/components/ui/BotaoExcluir";
-import BotaoAcao from "@/components/ui/BotaoAcao";
 import Suspenso from "@/components/ui/Suspenso";
 import FormSelecao from "@/components/ui/FormSelecao";
 import SeletorPeriodo from "@/components/ui/SeletorPeriodo";
@@ -21,6 +20,7 @@ import Icone from "@/components/Icone";
 import BuscaPessoa from "@/components/orcamentos/BuscaPessoa";
 import FormSituacao from "@/components/orcamentos/FormSituacao";
 import TrocarVisualizacao from "@/components/os/TrocarVisualizacao";
+import MenuOs, { type DadosMenuOs } from "@/components/os/MenuOs";
 import Resumo, { type Cartao } from "@/components/ui/Resumo";
 import { brl } from "@/lib/ui/format";
 import { rotuloNota } from "@/lib/fiscal/numeroNota";
@@ -56,22 +56,21 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
     where = { AND: [where, { id: { in: ids.map((r) => r.origemId) } }] };
   }
   const { pagina, porPagina, skip, take } = lerPagina(sp);
-  const [lista, total, soma, situacoes, empresas, usuarios, cliente, produto, servico] = await Promise.all([
-    prisma.ordemServico.findMany({
-      where, orderBy: ordemOrdens(sp.o), skip: kanban ? 0 : skip, take: kanban ? 1000 : take,
-      include: { cliente: { select: { id: true, nome: true, fantasia: true } }, situacaoCfg: true, tecnico: { select: { nome: true } }, equipamentos: { select: { equipamento: true }, orderBy: { ordem: "asc" } } },
-    }),
+  const situacoesP = prisma.situacaoOsConfig.findMany({ orderBy: { ordem: "asc" } });
+  const [daPagina, quadroDados, total, soma, situacoes, empresas, usuarios, cliente, produto, servico] = await Promise.all([
+    kanban ? null : buscarOrdens(where, ordemOrdens(sp.o), { skip, take }),
+    // quadro: só as OS que viram cartão (src/lib/os/quadro.ts); "?col=" é a coluna aberta por "Mostrar todas"
+    kanban ? situacoesP.then((situacoes) => carregarQuadro({ where, orderBy: ordemOrdens(sp.o), situacoes, filtrada: sp.s, aberta: sp.col })) : null,
     prisma.ordemServico.count({ where }),
     prisma.ordemServico.aggregate({ where, _sum: { total: true } }),
-    prisma.situacaoOsConfig.findMany({ orderBy: { ordem: "asc" } }),
+    situacoesP,
     prisma.empresa.findMany({ select: { id: true, nomeFantasia: true, razaoSocial: true } }),
     prisma.usuario.findMany({ where: { ativo: true }, select: { id: true, nome: true, papel: true, tecnico: true }, orderBy: { nome: "asc" } }),
     sp.cli ? prisma.pessoa.findUnique({ where: { id: sp.cli }, select: { id: true, nome: true } }) : null,
     sp.prod ? prisma.produto.findUnique({ where: { id: sp.prod }, select: { id: true, nome: true } }) : null,
     sp.serv ? prisma.servico.findUnique({ where: { id: sp.serv }, select: { id: true, nome: true } }) : null,
   ]);
-  // melhoria sobre o Gestão Click: mostra as OS com peça em falta
-  const comFalta = new Set((await prisma.reserva.findMany({ where: { origemTipo: "OS", status: "ATIVA", localId: null, origemId: { in: lista.map((o) => o.id) } }, select: { origemId: true } })).map((r) => r.origemId));
+  const lista = daPagina ?? quadroDados?.cartoes ?? [];
   const centros = (await prisma.ordemServico.findMany({ where: { centroCusto: { not: null } }, distinct: ["centroCusto"], select: { centroCusto: true } })).map((x) => x.centroCusto!);
   const visSalvas = colunasVisiveis(u?.preferencias, base, COLUNAS, ["numero", "nfse", "nfe", "cliente", "entrada", "saida", "situacao", "financeiro", "valor"]);
   // coluna NF-e (nova): quem já tinha a NFS-e na lista passa a ver a NF-e ao lado
@@ -80,12 +79,14 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
   const [nfses, porSituacao, faltaTotal] = await Promise.all([
     // notas das OS listadas, de qualquer empresa do grupo (a NFS-e dos serviços pode ter saído pela VFX): cada
     // origemId exato é referência, então a consulta não fica presa à loja atual
-    lista.length ? prisma.notaFiscal.findMany({ where: { origemTipo: "OS", OR: lista.map((o) => ({ origemId: o.id })), modelo: { in: ["NFSE", "NFE"] }, status: { in: ["AUTORIZADA", "ASSINADA", "ENVIADA"] } }, orderBy: { createdAt: "asc" }, select: { id: true, origemId: true, modelo: true, numero: true, numeroNfse: true, empresaId: true } }) : [],
+    !kanban && lista.length ? prisma.notaFiscal.findMany({ where: { origemTipo: "OS", OR: lista.map((o) => ({ origemId: o.id })), modelo: { in: ["NFSE", "NFE"] }, status: { in: ["AUTORIZADA", "ASSINADA", "ENVIADA"] } }, orderBy: { createdAt: "asc" }, select: { id: true, origemId: true, modelo: true, numero: true, numeroNfse: true, empresaId: true } }) : [],
     prisma.ordemServico.groupBy({ by: ["situacao"], where: whereOrdens({ ...sp, s: undefined }), _sum: { total: true }, _count: true }),
     // OS da empresa atual com peça em falta (a reserva não tem empresa: filtra pela OS)
     prisma.reserva.findMany({ where: { origemTipo: "OS", status: "ATIVA", localId: null }, select: { origemId: true }, distinct: ["origemId"] })
       .then((rs) => prisma.ordemServico.findMany({ where: { id: { in: rs.map((r) => r.origemId) } }, select: { id: true } })),
   ]);
+  // melhoria sobre o Gestão Click: mostra as OS com peça em falta (as mesmas do cartão "Peça em falta", sem outra consulta)
+  const comFalta = new Set(faltaTotal.map((o) => o.id));
   const notasDe = (osId: string, modelo: string) => nfses.filter((n) => n.origemId === osId && n.modelo === modelo);
   const nomeEmpresa = new Map(empresas.map((e) => [e.id, e.nomeFantasia || e.razaoSocial]));
   const celulaNotas = (o: { id: string; empresaId: string | null }, modelo: string) => {
@@ -120,23 +121,18 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
 
   // contas a receber da OS no financeiro (as dos serviços faturados por outra empresa ficam na empresa deles)
   const financeiroDaOs = (id: string) => `/financeiro?tipo=RECEBER&periodo=todos&doc=${id}`;
-  const menuLinha = (o: (typeof lista)[number]) => (
-    <Suspenso direita classe="btn-icone" botao={<Icone nome="opcoes" size={13} />}>
-      {kanban && <LinkSuspenso href={`/os/${o.id}`} icone="ver">Visualizar</LinkSuspenso>}
-      {kanban && <LinkSuspenso href={`/os/${o.id}/editar`} icone="editar">Editar</LinkSuspenso>}
-      <a href={`/cobranca/os/${o.token}`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="dinheiro" size={15} /> Link de cobrança</a>
-      {verFinanceiro && <LinkSuspenso href={financeiroDaOs(o.id)} icone="financeiro">Ver financeiro</LinkSuspenso>}
-      {verFinanceiro && empresaDosServicos(o) && <a href={linkNaEmpresa(empresaDosServicos(o)!, financeiroDaOs(o.id))} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100" title={`Contas dos serviços, faturados pela ${nomeEmpresa.get(empresaDosServicos(o)!) ?? "outra empresa"} (troca para essa empresa)`}><Icone nome="financeiro" size={15} /> Ver financeiro dos serviços</a>}
-      <LinkSuspenso href={urlCom(base, sp, { situacao: o.id })} icone="atualizar">Alterar situação</LinkSuspenso>
-      <a href={`/os/${o.id}/imprimir`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="imprimir" size={15} /> Imprimir</a>
-      <LinkSuspenso href={`/os/${o.id}?compartilhar=1`} icone="compartilhar">Compartilhar</LinkSuspenso>
-      <LinkSuspenso href={`/os/${o.id}/separacao`} icone="locais">Lista de separação</LinkSuspenso>
-      {["CONCLUIDA", "FATURADA"].includes(o.situacao) && Number(o.totalServicos) > 0 && <BotaoAcao acao={emitirNotaOsAcao.bind(null, o.id, "NFSE")} icone="notas" confirmar={`Emitir a NFS-e da OS nº ${o.numero}?`}>Emitir NFS-e</BotaoAcao>}
-      {["CONCLUIDA", "FATURADA"].includes(o.situacao) && Number(o.totalProdutos) > 0 && <BotaoAcao acao={emitirNotaOsAcao.bind(null, o.id, "NFE")} icone="notas" confirmar={`Emitir a NF-e das peças da OS nº ${o.numero}?`}>Emitir NF-e</BotaoAcao>}
-      <BotaoAcao acao={clonarOsAcao.bind(null, o.id)} icone="copiar">Gerar cópia</BotaoAcao>
-      <BotaoExcluir acao={excluirOsAcao.bind(null, o.id)} pergunta={`Excluir a OS nº ${o.numero}? As peças voltam ao estoque e as contas a receber em aberto são apagadas.`} rotulo="Excluir" />
-    </Suspenso>
-  );
+  // o menu ⋮ é montado no navegador (src/components/os/MenuOs.tsx): daqui vão só os dados de cada OS
+  const menuLinha = (o: (typeof lista)[number]) => {
+    const outra = verFinanceiro ? empresaDosServicos(o) : null;
+    const concluida = o.situacao === "CONCLUIDA" || o.situacao === "FATURADA";
+    const dados: DadosMenuOs = {
+      id: o.id, n: o.numero, tk: o.token, sit: urlCom(base, sp, { situacao: o.id }),
+      ...(outra ? { serv: [linkNaEmpresa(outra, financeiroDaOs(o.id)), nomeEmpresa.get(outra) ?? "outra empresa"] as [string, string] } : {}),
+      ...(concluida && Number(o.totalServicos) > 0 ? { nfse: true } : {}),
+      ...(concluida && Number(o.totalProdutos) > 0 ? { nfe: true } : {}),
+    };
+    return <MenuOs o={dados} quadro={kanban} financeiro={verFinanceiro} />;
+  };
   const pilula = (o: (typeof lista)[number]) => {
     const c = cor(o.situacaoCfg?.cor ?? "cinza");
     return <span className={`pilula ${c.pilula}`}>{o.situacaoCfg?.nome ?? o.situacao}</span>;
@@ -192,18 +188,18 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
     </div>
   );
 
-  const colunasKanban = situacoes.filter((s) => s.exibir || sp.s === s.id);
   const quadro = (
     <div className="flex gap-3 overflow-x-auto pb-3">
-      {colunasKanban.map((s) => {
+      {(quadroDados?.colunas ?? []).map((s) => {
         const c = cor(s.cor);
         const ordens = lista.filter((o) => o.situacaoId === s.id);
+        const todas = quadroDados?.totais.get(s.id) ?? { n: 0, valor: 0 };
         return (
           <div key={s.id} className="w-72 shrink-0 rounded-md border border-slate-200 bg-slate-50">
             <div className="flex items-center gap-2 border-b bg-white px-3 py-2 text-[12px]">
               <span className={`pilula ${c.pilula}`}>{s.nome}</span>
-              <span className="text-slate-500">· {ordens.length}</span>
-              <span className="ml-auto font-semibold">R$ {num2(ordens.reduce((a, o) => a + Number(o.total), 0))}</span>
+              <span className="text-slate-500">· {todas.n}</span>
+              <span className="ml-auto font-semibold">R$ {num2(todas.valor)}</span>
             </div>
             <div className="max-h-[70vh] space-y-2 overflow-y-auto p-2">
               {ordens.map((o) => (
@@ -219,6 +215,9 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
                 </div>
               ))}
               {!ordens.length && <p className="py-6 text-center text-slate-400">Nenhuma OS nesta situação</p>}
+              {todas.n > ordens.length && (sp.col === s.id
+                ? <p className="py-2 text-center text-[12px] text-slate-500">Mostrando {ordens.length} de {todas.n}. Use a busca ou a lista para ver as outras.</p>
+                : <Link href={urlCom(base, sp, { col: s.id })} scroll={false} className="block rounded py-2 text-center text-[12px] font-medium text-marca hover:bg-white">Mostrar todas as {todas.n}</Link>)}
             </div>
           </div>
         );

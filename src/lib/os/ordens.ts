@@ -492,13 +492,18 @@ export function whereOrdens(sp: ParamsOs): Prisma.OrdemServicoWhereInput {
 export function ordemOrdens(o?: string): Prisma.OrdemServicoOrderByWithRelationInput[] {
   const dir = o?.startsWith("-") ? "desc" : o ? "asc" : "desc";
   const c = o?.replace(/^-/, "");
-  if (c === "cliente") return [{ cliente: { nome: dir } }];
-  if (c === "entrada") return [{ entrada: dir }];
-  if (c === "saida") return [{ saida: dir }];
-  if (c === "valor") return [{ total: dir }];
-  if (c === "tecnico") return [{ tecnico: { nome: dir } }];
-  if (c === "situacao") return [{ situacaoCfg: { nome: dir } }];
-  if (c === "numero") return [{ numero: dir }];
+  // Desempate fixo: nº maior primeiro e, com o mesmo nº em empresas diferentes, o id. Sem ele o banco devolve as
+  // empatadas em qualquer ordem: uma OS podia repetir ou faltar ao trocar de página da lista, e os cartões mudavam
+  // de lugar ao abrir a coluna inteira do quadro.
+  const id: Prisma.OrdemServicoOrderByWithRelationInput = { id: "asc" };
+  const empate = [{ numero: "desc" as const }, id];
+  if (c === "cliente") return [{ cliente: { nome: dir } }, ...empate];
+  if (c === "entrada") return [{ entrada: dir }, ...empate];
+  if (c === "saida") return [{ saida: dir }, ...empate];
+  if (c === "valor") return [{ total: dir }, ...empate];
+  if (c === "tecnico") return [{ tecnico: { nome: dir } }, ...empate];
+  if (c === "situacao") return [{ situacaoCfg: { nome: dir } }, ...empate];
+  if (c === "numero") return [{ numero: dir }, id];
   // padrão: as mais novas primeiro, pela data de entrada (o número pode vir fora de ordem da migração da outra empresa)
-  return [{ entrada: dir }, { numero: dir }];
+  return [{ entrada: dir }, { numero: dir }, id];
 }
