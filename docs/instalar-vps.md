@@ -179,11 +179,26 @@ Cria o banco do cliente, sobe o sistema dele e liga o HTTPS. A primeira tela ped
 
 | Comando | O que faz |
 |---|---|
-| `./vps/mxerp.sh status` | clientes, situação, último backup, disco e memória |
+| `./vps/mxerp.sh status` | clientes, situação, último backup, disco, memória e CPU de cada parte |
+| `./vps/mxerp.sh diagnostico` | (só lê) consultas lentas, cache do banco e tabelas lidas inteiras, por cliente |
 | `./vps/mxerp.sh suspender jtecobio` | tira do ar com aviso "Sistema suspenso" (os dados ficam) |
 | `./vps/mxerp.sh reativar jtecobio` | volta ao ar |
 | `./vps/mxerp.sh admin jtecobio email@cliente.com.br "Nome"` | cria ou redefine a senha de um administrador |
 | `./vps/mxerp.sh logs jtecobio` | últimas mensagens do sistema do cliente |
+
+## Recursos de cada parte (memória e CPU)
+
+A VPS de 4 núcleos e 8 GB é dividida assim (limites máximos, não reservas):
+
+| Parte | Memória | CPU |
+|---|---|---|
+| Banco (PostgreSQL) | 3 GB (`BANCO_MEMORIA`), cache 1 GB (`BANCO_CACHE`) | sem limite |
+| MXTECH | 2,5 GB | 3 núcleos, prioridade dobrada |
+| Cada cliente da revenda | `MEMORIA_POR_CLIENTE` (1 GB) | `CPUS_POR_CLIENTE` (1,5) |
+| Central | 512 MB | 1 núcleo |
+| Backup | 512 MB | 1 núcleo, prioridade baixa |
+
+Para mudar um cliente só, ponha `MEMORIA=2g`, `CPUS=2` ou `PESO=2048` no `vps/clientes/<cliente>/cliente.env` e rode `./vps/mxerp.sh aplicar`. Sem `NODE_OPTIONS` no cliente.env, o sistema usa 3/4 da memória dele.
 
 ## Problemas comuns
 
