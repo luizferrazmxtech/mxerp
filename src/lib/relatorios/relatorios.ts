@@ -25,7 +25,15 @@ export type ItemVendido = {
 
 const local = (col: string) => Prisma.raw(`(${col} AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date`);
 
-export async function itensVendidos(p: Periodo, f: FiltroVendas = {}): Promise<ItemVendido[]> {
+/** Receita do item, já com a parte dele no desconto geral do documento. */
+const RECEITA = Prisma.raw(`it.subtotal * CASE WHEN d.bruto > 0 THEN GREATEST(d.bruto - d.desconto, 0) / d.bruto ELSE 1 END`);
+
+/**
+ * Base comum dos relatórios de venda: `docs` (vendas concretizadas e OS concluídas/faturadas do período, da loja
+ * atual) e `itens` (produtos e serviços de cada documento). `li` é o filtro por item da loja (OS com os serviços
+ * faturados por outra empresa: as peças contam numa e os serviços na outra).
+ */
+async function baseVendido(p: Periodo, f: FiltroVendas) {
   const fim = new Date(p.ate.getTime() + 86400000);
   const lv = await sqlDaLoja(`v."empresaId"`);
   // OS com os serviços por outra empresa (ex.: VFX): as peças contam na empresa da OS e os serviços na dos serviços
@@ -34,7 +42,7 @@ export async function itensVendidos(p: Periodo, f: FiltroVendas = {}): Promise<I
   const li = loja ? Prisma.sql` WHERE (CASE WHEN it.tipo = 'SERVICO' THEN d."empServ" ELSE d."empProd" END) IS NULL OR (CASE WHEN it.tipo = 'SERVICO' THEN d."empServ" ELSE d."empProd" END) = ${loja}` : Prisma.empty;
   const vv = f.vendedorId ? Prisma.sql` AND v."vendedorId" = ${f.vendedorId}` : Prisma.empty;
   const vo = f.vendedorId ? Prisma.sql` AND o."vendedorId" = ${f.vendedorId}` : Prisma.empty;
-  const rows = await prisma.$queryRaw<ItemVendido[]>`
+  const cte = Prisma.sql`
     WITH docs AS (
       SELECT 'VENDA' origem, v.id, v.numero, ${local("v.data")} dia, v."clienteId", v."vendedorId", NULL::text "tecnicoId", v.canal, v.tipo::text "tipoDoc", v.desconto,
              v."empresaId" "empProd", v."empresaId" "empServ",
@@ -52,12 +60,18 @@ export async function itensVendidos(p: Periodo, f: FiltroVendas = {}): Promise<I
       UNION ALL SELECT 'VENDA', s."vendaId", 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "VendaItemServico" s
       UNION ALL SELECT 'OS', i."osId", 'PRODUTO', i."produtoId", i.quantidade, i.subtotal, i.quantidade * i."custoUnit" FROM "OsItemProduto" i
       UNION ALL SELECT 'OS', s."osId", 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "OsItemServico" s
-    )
+    )`;
+  return { cte, li };
+}
+
+export async function itensVendidos(p: Periodo, f: FiltroVendas = {}): Promise<ItemVendido[]> {
+  const { cte, li } = await baseVendido(p, f);
+  const rows = await prisma.$queryRaw<ItemVendido[]>`${cte}
     SELECT d.origem, d.id "docId", d.numero, d.dia::timestamp AT TIME ZONE 'UTC' "data", d."clienteId", c.nome cliente,
            d."vendedorId", u.nome vendedor, d."tecnicoId", t.nome tecnico, d.canal, d."tipoDoc", it.tipo, it.item "itemId",
            d."osEntrada", d."osPrevisao", d."osSaida",
            COALESCE(pr.codigo, sv.codigo, '') codigo, COALESCE(pr.nome, sv.nome, '') nome, it.quantidade::float quantidade,
-           (it.subtotal * CASE WHEN d.bruto > 0 THEN GREATEST(d.bruto - d.desconto, 0) / d.bruto ELSE 1 END)::float receita,
+           (${RECEITA})::float receita,
            it.custo::float custo
       FROM docs d JOIN itens it ON it.origem = d.origem AND it.doc = d.id
       LEFT JOIN "Pessoa" c ON c.id = d."clienteId"
@@ -67,6 +81,20 @@ export async function itensVendidos(p: Periodo, f: FiltroVendas = {}): Promise<I
       LEFT JOIN "Servico" sv ON it.tipo = 'SERVICO' AND sv.id = it.item${li}
      ORDER BY d.dia, d.numero`;
   return rows;
+}
+
+/**
+ * Receita e custo do que foi vendido, somados por mês (chave "AAAA-MM", pelo dia em São Paulo): a mesma conta de
+ * itensVendidos, feita no banco. É o que o gráfico dos 12 meses precisa: antes ele buscava item por item de dois
+ * anos de vendas e OS (com cliente, vendedor e produto de cada um) só para somar por mês.
+ */
+export async function vendidoPorMes(p: Periodo, f: FiltroVendas = {}): Promise<Map<string, { receita: number; custo: number }>> {
+  const { cte, li } = await baseVendido(p, f);
+  const rows = await prisma.$queryRaw<{ mes: string; receita: number; custo: number }[]>`${cte}
+    SELECT to_char(d.dia, 'YYYY-MM') mes, SUM(${RECEITA})::float receita, SUM(it.custo)::float custo
+      FROM docs d JOIN itens it ON it.origem = d.origem AND it.doc = d.id${li}
+     GROUP BY 1`;
+  return new Map(rows.map((r) => [r.mes, { receita: r.receita, custo: r.custo }]));
 }
 
 const r2 = (v: number) => Math.round(v * 100) / 100;

@@ -132,6 +132,51 @@ describe("relatórios", () => {
     expect(painel.variacao(5, 0)).toBeNull();
   });
 
+  it("soma por mês feita no banco (gráfico dos 12 meses) bate com a soma item por item", async () => {
+    const { o } = await dados();
+    // desconto quebrado, mês virando pelo horário de São Paulo, venda de outro ano e venda cancelada
+    await prisma.venda.create({ data: { numero: 5, clienteId: cli, vendedorId: vend, situacao: "CONCLUIDA", data: new Date("2026-09-01T02:30:00Z"), desconto: 33.33, total: 296.67,
+      itens: { create: [{ produtoId: pA, quantidade: 1, valorUnit: 300, custoUnit: 151.37, subtotal: 300 }, { produtoId: pB, quantidade: 3, valorUnit: 10.01, custoUnit: 4.444, subtotal: 30.03 }] } } });
+    await prisma.venda.create({ data: { numero: 6, clienteId: cli2, situacao: "CONCLUIDA", data: new Date("2025-10-15T15:00:00Z"), total: 400, itens: { create: [{ produtoId: pB, quantidade: 40, valorUnit: 10, custoUnit: 4, subtotal: 400 }] } } });
+    await prisma.venda.create({ data: { numero: 7, clienteId: cli2, situacao: "CANCELADA", data: new Date("2026-09-10T15:00:00Z"), total: 50, itens: { create: [{ produtoId: pB, quantidade: 5, valorUnit: 10, custoUnit: 4, subtotal: 50 }] } } });
+    const tudo = { de: new Date("2025-01-01T00:00:00Z"), ate: new Date("2026-12-31T00:00:00Z") };
+    const pelosItens = async (f = {}) => {
+      const m = new Map<string, { receita: number; custo: number }>();
+      for (const i of await rel.itensVendidos(tudo, f)) {
+        const k = new Date(i.data).toISOString().slice(0, 7);
+        const g = m.get(k) ?? { receita: 0, custo: 0 };
+        g.receita += i.receita; g.custo += i.custo;
+        m.set(k, g);
+      }
+      return m;
+    };
+    const confere = async (f = {}) => {
+      const esperado = await pelosItens(f), noBanco = await rel.vendidoPorMes(tudo, f);
+      expect([...noBanco.keys()].sort()).toEqual([...esperado.keys()].sort());
+      for (const [mes, v] of esperado) {
+        expect(noBanco.get(mes)!.receita).toBeCloseTo(v.receita, 8);
+        expect(noBanco.get(mes)!.custo).toBeCloseTo(v.custo, 8);
+      }
+      return noBanco;
+    };
+    const m = await confere();
+    // a venda de 01/09 às 02:30 (UTC) ainda é 31/08 em São Paulo
+    expect([...m.keys()].sort()).toEqual(["2025-10", "2026-08", "2026-10"]);
+    expect(m.get("2026-08")!.receita).toBeCloseTo(296.7, 8); // 330,03 − 33,33
+    expect(m.get("2026-10")).toEqual({ receita: 1130, custo: 490 });
+    expect((await confere({ vendedorId: vend })).get("2026-10")).toEqual({ receita: 630, custo: 340 });
+    // OS com os serviços faturados por outra empresa: as peças contam numa loja e os serviços na outra
+    await prisma.$executeRawUnsafe(`TRUNCATE "Empresa" CASCADE`);
+    const a = (await prisma.empresa.create({ data: { razaoSocial: "LOJA A", cnpj: "12345678000195" } })).id;
+    const b = (await prisma.empresa.create({ data: { razaoSocial: "LOJA B", cnpj: "98765432000110" } })).id;
+    loja.limparCacheLojas();
+    await prisma.ordemServico.update({ where: { id: o.id }, data: { empresaId: a, empresaServicosId: b, desconto: 17.77 } });
+    const na = await loja.naLoja(a, () => confere()), nb = await loja.naLoja(b, () => confere());
+    expect(na.get("2026-10")!.receita + nb.get("2026-10")!.receita).toBeCloseTo(630 * 2 + 500 - 17.77, 8); // a venda sem loja aparece nas duas
+    await prisma.$executeRawUnsafe(`TRUNCATE "Empresa" CASCADE`);
+    loja.limparCacheLojas();
+  });
+
   it("evolução do lucro: por dia no mês e por mês em períodos longos", async () => {
     await dados();
     const r = await rel.relatorioLucro(per, "documento");

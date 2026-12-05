@@ -111,7 +111,8 @@ describe("serviços da OS faturados por outra empresa", () => {
     await prisma.notaFiscal.deleteMany({});
 
     // relatório de lucro: peças na MXTECH, serviços na VFX
-    const p = { de: new Date("2026-11-01T00:00:00Z"), ate: new Date("2026-11-30T00:00:00Z") };
+    // até hoje: a OS concluída sem data de saída sai com a data de agora, não com a de novembro
+    const p = { de: new Date("2026-11-01T00:00:00Z"), ate: new Date() };
     const tipos = async (loja: string) => (await naLoja(loja, () => itensVendidos(p))).map((i) => i.tipo);
     expect(await tipos(mx)).toEqual(["PRODUTO"]);
     expect(await tipos(vfx)).toEqual(["SERVICO"]);

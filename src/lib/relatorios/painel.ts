@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { sqlDaLoja } from "@/lib/empresa/loja";
 import { diaSP, rotuloMesCurto, somarDias } from "@/lib/datas";
-import { itensVendidos, type FiltroVendas, type ItemVendido, type Periodo } from "./relatorios";
+import { itensVendidos, vendidoPorMes, type FiltroVendas, type ItemVendido, type Periodo } from "./relatorios";
 
 /**
  * Painel da tela de Relatórios: totais do período comparados com o período anterior,
@@ -71,18 +71,17 @@ export async function painelRelatorios(per: Periodo, f: FiltroVendas = {}, hoje 
   const meses = ultimos12(ref);
   const ini24 = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth() - 23, 1));
   const fim24 = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth() + 1, 0));
-  const [atual, anterior, historico] = await Promise.all([itensVendidos(per, f), itensVendidos(ant, f), itensVendidos({ de: ini24, ate: fim24 }, f)]);
+  // os 24 meses do gráfico já vêm somados por mês do banco (antes: todos os itens vendidos em dois anos, um por um)
+  const [atual, anterior, porMes] = await Promise.all([itensVendidos(per, f), itensVendidos(ant, f), vendidoPorMes({ de: ini24, ate: fim24 }, f)]);
 
-  const porMes = new Map<string, ItemVendido[]>();
-  for (const i of historico) {
-    const k = chaveMes(new Date(i.data));
-    porMes.set(k, [...(porMes.get(k) ?? []), i]);
-  }
   const anoAntes = (c: string) => `${Number(c.slice(0, 4)) - 1}${c.slice(4)}`;
-  const mensal = meses.map((m) => {
-    const t = totais(porMes.get(m.chave) ?? []);
-    return { ...m, receita: t.receita, lucro: t.lucro, margem: t.margem, anoAnterior: totais(porMes.get(anoAntes(m.chave)) ?? []).receita };
-  });
+  // as mesmas contas de totais(): somas arredondadas ao centavo, lucro e margem a partir delas
+  const doMes = (chave: string) => {
+    const s = porMes.get(chave);
+    const receita = r2(s?.receita ?? 0), custo = r2(s?.custo ?? 0);
+    return { receita, lucro: r2(receita - custo), margem: receita > 0 ? (receita - custo) / receita : 0 };
+  };
+  const mensal = meses.map((m) => ({ ...m, ...doMes(m.chave), anoAnterior: doMes(anoAntes(m.chave)).receita }));
 
   const vendedores = await vendedoresComVenda(ini24);
 
