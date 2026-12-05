@@ -371,8 +371,10 @@ cmd_status() {
   echo; docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' | sed 's/^mxerp-//'
 }
 
-# Só lê: o que está pesando agora (contêineres, banco, consultas lentas, tabelas lidas inteiras).
+# Só lê: o que está pesando agora (contêineres, banco, consultas lentas, tempo de cada tela, tabelas lidas inteiras).
+# Com "zerar", o medidor de telas recomeça a contagem depois de mostrar (para medir só o que vier a partir de agora).
 cmd_diagnostico() {
+  local zerar=""; [ "${1:-}" = zerar ] && zerar=zerar
   cmd_status
   echo; verde "Banco"
   psql_admin -At -c "select 'cache: '||current_setting('shared_buffers')||' | conexões: '||(select count(*) from pg_stat_activity)||' de '||current_setting('max_connections')" </dev/null
@@ -380,6 +382,9 @@ cmd_diagnostico() {
   psql_admin -c "select datname as banco, now()-query_start as tempo, left(regexp_replace(query,'\s+',' ','g'),120) as consulta from pg_stat_activity where state<>'idle' and now()-query_start > interval '2 seconds' order by 2 desc" </dev/null
   for c in $(clientes); do
     [ "$(valor "$c" SUSPENSO)" = "1" ] && continue
+    echo; verde "$c: tempo de cada tela, por empresa (desde que o sistema dele subiu)"
+    # o programa vai daqui (pasta do git) para dentro do contêiner: vale a versão baixada, mesmo antes do atualizar
+    dc exec -T "app-$c" node --input-type=module - $zerar < "$VPS/scripts/desempenho.mjs" || echo "  (o sistema de $c não respondeu)"
     echo; verde "$c: tabelas mais lidas sem índice (desde o último reinício do banco)"
     psql_admin -d "$c" -c "select relname as tabela, n_live_tup as linhas, seq_scan as leituras_inteiras, seq_tup_read as linhas_lidas, idx_scan as pelo_indice, pg_size_pretty(pg_total_relation_size(relid)) as tamanho from pg_stat_user_tables order by seq_tup_read desc limit 12" </dev/null
     psql_admin -d "$c" -At -c "select 'acerto do cache: '||round(100.0*sum(blks_hit)/nullif(sum(blks_hit+blks_read),0),1)||'% (abaixo de 99% = falta memória no banco)' from pg_stat_database where datname='$c'" </dev/null
@@ -421,7 +426,7 @@ ajuda() {
 MXERP na VPS — comandos (rode como root na pasta do sistema):
   ./vps/mxerp.sh instalar                       primeira instalação (cria a MXTECH)
   ./vps/mxerp.sh status                         clientes, situação, último backup, disco, memória e CPU de cada parte
-  ./vps/mxerp.sh diagnostico                    (só lê) o que está pesando: banco, consultas lentas, tabelas sem índice
+  ./vps/mxerp.sh diagnostico [zerar]            (só lê) o que está pesando: tempo de cada tela por empresa, banco, consultas lentas
   ./vps/mxerp.sh atualizar                      backup de todos + versão nova do GitHub, cliente por cliente (MXTECH primeiro)
   ./vps/mxerp.sh backup [CLIENTE]               cópia agora (de todos ou de um)
   ./vps/mxerp.sh restaurar CLIENTE ARQUIVO      volta uma cópia (também serve para trazer o banco do PC)
@@ -443,7 +448,7 @@ cmd=${1:-ajuda}; shift || true
 case "$cmd" in
   instalar) cmd_instalar ;;
   status) cmd_status ;;
-  diagnostico) cmd_diagnostico ;;
+  diagnostico) cmd_diagnostico "$@" ;;
   atualizar) cmd_atualizar ;;
   backup) cmd_backup "$@" ;;
   restaurar) cmd_restaurar "$@" ;;
