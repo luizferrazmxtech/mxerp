@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import AvisoJuncao from "@/components/documentos/AvisoJuncao";
 import DicaSaldo from "@/components/estoque/DicaSaldo";
 import { headers } from "next/headers";

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { PAPEIS, SITUACOES_FIN, TIPOS_PESSOA, CONTRIBUINTES, situacoesFinanceiras, type PapelPessoa } from "@/lib/cadastros/pessoas";

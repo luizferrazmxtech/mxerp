@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { caixasAbertos } from "@/lib/pdv/caixa";
 import { dataSP, horaSP } from "@/lib/ui/format";
 import Icone from "@/components/Icone";

@@ -75,8 +75,18 @@ export type LinhaAnalise = {
 // prefixos de operação que os bancos põem antes do nome (Inter: "Pix recebido - Fulano - Fulano")
 const OPERACAO = /^(pix|ted|doc|tev|transferencia|pagamento|pagto|pgto|titulo|devolvido|devolvida|boleto|compra|debito|credito|deposito|recebimento|saque|estorno|tarifa|cobranca|liquidacao|envio|enviado|recebido|efetuado|de|cartao|no|na|do|da|em|via|conta|automatico|aut)(\s|$)/;
 
+const cacheFavorecido = new Map<string, string>();
 /** Nome de quem pagou/recebeu, tirado da descrição do extrato, normalizado (sem acento, minúsculo, sem números). */
 export function favorecido(descricao: string): string {
+  // guardado: a mesma descrição passa por aqui várias vezes na análise (e as expressões regulares pesam)
+  const guardado = cacheFavorecido.get(descricao);
+  if (guardado !== undefined) return guardado;
+  const f = favorecidoSemCache(descricao);
+  if (cacheFavorecido.size > 50000) cacheFavorecido.clear();
+  cacheFavorecido.set(descricao, f);
+  return f;
+}
+function favorecidoSemCache(descricao: string): string {
   const partes = descricao.split(/\s+-\s+|\s*\|\s*/).map((p) => normalizar(p).replace(/\b\d+\b/g, " ").replace(/\s+/g, " ").trim()).filter(Boolean);
   // descarta partes que são só a operação ("pix recebido", "boleto de cobranca recebido")
   const nomes = partes.filter((p) => {
@@ -111,13 +121,15 @@ export function nomeConfere(extrato: string, nome: string | null | undefined): b
   const alvo = palavras(nome);
   if (!alvo.size) return false;
   const pt = palavras(extrato);
-  const comuns = [...alvo].filter((p) => pt.has(p));
-  if (comuns.length >= 2) return true;
-  if (comuns.length !== 1) return false;
+  let n = 0, comum = "";
+  for (const p of alvo) if (pt.has(p)) { if (++n >= 2) return true; comum = p; }
+  if (n !== 1) return false;
   // uma palavra só: vale quando o nome tem uma palavra própria, ou quando o extrato traz só essa palavra
   // (descrição cortada, "BOLETO PASSALACQUA") e ela é longa o bastante para não ser um nome comum
+  if (alvo.size === 1 && comum.length >= 4) return true;
+  if (comum.length < 6) return false;
   const doExtrato = favorecido(extrato).split(" ").filter(Boolean);
-  return (alvo.size === 1 && comuns[0].length >= 4) || (doExtrato.length === 1 && doExtrato[0] === comuns[0] && comuns[0].length >= 6);
+  return doExtrato.length === 1 && doExtrato[0] === comum;
 }
 
 /** CPFs/CNPJs (só dígitos) escritos na descrição ou no documento do extrato. */
@@ -547,8 +559,16 @@ export type CategoriasDaPessoa = { nomes: string[]; tipo: "PAGAR" | "RECEBER"; c
 
 /** Pessoa cadastrada cujo nome confere com o favorecido do extrato (a com mais contas, quando mais de uma confere). */
 export function pessoaDaLinha(descricao: string, tipo: "PAGAR" | "RECEBER", pessoas: CategoriasDaPessoa[]) {
+  // Só confere quem tem alguma palavra do nome na descrição (o nome só bate com pelo menos uma palavra em comum).
+  // Antes cada linha do extrato era comparada com todos os cadastros: com 1.500 linhas e 1.500 pessoas eram
+  // milhões de comparações e mais da metade do tempo da análise.
+  const indice = indicePessoas(pessoas);
+  const candidatas = new Set<number>();
+  for (const palavra of palavras(descricao)) for (const i of indice.get(palavra) ?? []) candidatas.add(i);
   let melhor: CategoriasDaPessoa | null = null, n = 0;
-  for (const p of pessoas) {
+  // na ordem da lista, como antes: no empate fica a primeira
+  for (const i of [...candidatas].sort((a, b) => a - b)) {
+    const p = pessoas[i];
     if (p.tipo !== tipo || !p.nomes.some((x) => nomeConfere(descricao, x))) continue;
     const total = [...p.categorias.values()].reduce((a, b) => a + b, 0);
     if (total > n) { melhor = p; n = total; }
@@ -556,10 +576,57 @@ export function pessoaDaLinha(descricao: string, tipo: "PAGAR" | "RECEBER", pess
   return melhor;
 }
 
+/** palavra própria do nome → posições, na lista, das pessoas que a têm (montado uma vez por lista). */
+const indices = new WeakMap<CategoriasDaPessoa[], Map<string, number[]>>();
+function indicePessoas(pessoas: CategoriasDaPessoa[]) {
+  let m = indices.get(pessoas);
+  if (m) return m;
+  m = new Map();
+  pessoas.forEach((p, i) => {
+    for (const nome of p.nomes) for (const palavra of palavras(nome)) {
+      const l = m!.get(palavra);
+      if (!l) m!.set(palavra, [i]);
+      else if (l[l.length - 1] !== i) l.push(i);
+    }
+  });
+  indices.set(pessoas, m);
+  return m;
+}
+
 // nome de empresa (não de pessoa física)
 const EMPRESA = /\b(ltda|ltd|s a|sa|eireli|epp|me|mei|cia|comercio|servicos|industria|distribuidora|instituicao|banco|financeira|pagamentos|associacao|sindicato|condominio|residencial|clinica|posto|auto|tech|informatica|computer|eletronica|eletrica|matriz|federal|municipio|marketplace|seguros|cafes|copias|bordados)\b/;
 
-export function analisar(
+export function analisar(...args: Parameters<typeof analisarPassos>): LinhaAnalise[] {
+  const passos = analisarPassos(...args);
+  for (;;) {
+    const r = passos.next();
+    if (r.done) return r.value;
+  }
+}
+
+/** Tempo máximo que a análise segura o servidor de uma vez antes de dar a vez aos outros pedidos. */
+const FATIA_MS = 12;
+
+/**
+ * A mesma análise, dando a vez aos outros pedidos a cada poucos milissegundos. O servidor atende todo mundo numa
+ * fila só: a análise de mais de mil linhas do extrato deixava TODOS os usuários (das duas empresas) esperando até
+ * ela terminar, cada vez que a conciliação era aberta depois de qualquer conta mudar. O resultado é idêntico.
+ */
+export async function analisarSemTravar(...args: Parameters<typeof analisarPassos>): Promise<LinhaAnalise[]> {
+  const passos = analisarPassos(...args);
+  let desde = performance.now();
+  for (;;) {
+    const r = passos.next();
+    if (r.done) return r.value;
+    if (performance.now() - desde >= FATIA_MS) {
+      await new Promise<void>((seguir) => setImmediate(seguir));
+      desde = performance.now();
+    }
+  }
+}
+
+/** A análise em passos (um por linha do extrato): quem chama decide se roda direto ou dando a vez entre os passos. */
+function* analisarPassos(
   transacoes: TransacaoAnalise[],
   abertos: AbertoAnalise[],
   h: Historico,
@@ -569,7 +636,7 @@ export function analisar(
   pessoal: PessoalAnalise | null = null,
   regras: RegraAnalise[] = [],
   pessoas: CategoriasDaPessoa[] = [],
-): LinhaAnalise[] {
+): Generator<void, LinhaAnalise[], void> {
   // o que já foi lançado para empresas de cada ramo (classe CNAE de 4 dígitos) ensina mais que a tabela fixa
   const porCnae = new Map<string, Map<string, number>>();
   for (const [fav, e] of h.porFavorecido) {
@@ -592,6 +659,20 @@ export function analisar(
   const cands = new Map<string, Candidato[]>();
   const favs = new Map<string, string>();
   const pares: { t: string; l: string; c: number }[] = [];
+  // Contas em aberto de cada tipo em ordem de valor: a linha só é comparada com as de valor até 10% diferente (as
+  // outras o pontuar recusaria de qualquer jeito). Antes eram todas as linhas × todas as contas em aberto.
+  const porValor = (tipo: "PAGAR" | "RECEBER") => {
+    const ix: number[] = [];
+    abertos.forEach((l, i) => { if (l.tipo === tipo && Number.isFinite(l.valor)) ix.push(i); });
+    ix.sort((a, b) => abertos[a].valor - abertos[b].valor || a - b);
+    return ix;
+  };
+  const indiceValor = { PAGAR: porValor("PAGAR"), RECEBER: porValor("RECEBER") };
+  const primeiroDesde = (ix: number[], valor: number) => {
+    let a = 0, b = ix.length;
+    while (a < b) { const m = (a + b) >> 1; if (abertos[ix[m]].valor < valor) a = m + 1; else b = m; }
+    return a;
+  };
   for (const t of transacoes) {
     const f = favorecido(t.descricao);
     favs.set(t.id, f);
@@ -599,7 +680,14 @@ export function analisar(
     const peloHorario: Candidato[] = [];
     const doMesmoDia: Candidato[] = [];
     const comPix = new Set<Candidato>();
-    for (const l of abertos) {
+    // faixa um pouco mais larga que a do pontuar (quem decide é ele), e na ordem original das contas
+    const v = Math.abs(t.valor), folga = v * 0.1 + 0.02;
+    const ix = indiceValor[t.valor < 0 ? "PAGAR" : "RECEBER"];
+    const proximas: number[] = [];
+    for (let k = primeiroDesde(ix, v - folga); k < ix.length && abertos[ix[k]].valor <= v + folga; k++) proximas.push(ix[k]);
+    proximas.sort((a, b) => a - b);
+    for (const i of proximas) {
+      const l = abertos[i];
       const r = pontuar(t, l, h, f);
       if (!r) continue;
       const c: Candidato = { lancamentoId: l.id, descricao: l.descricao, pessoa: l.pessoa, valor: l.valor, vencimento: iso(l.vencimento), confianca: r.confianca, motivos: r.motivos, centroCustoId: l.centroCustoId };
@@ -626,6 +714,7 @@ export function analisar(
     lista.sort((a, b) => b.confianca - a.confianca || perto(a) - perto(b));
     cands.set(t.id, lista.slice(0, 12));
     for (const c of lista) if (c.confianca >= 60) pares.push({ t: t.id, l: c.lancamentoId, c: c.confianca });
+    yield;
   }
   // 2) cada conta é sugerida para uma linha só: as melhores combinações primeiro
   pares.sort((a, b) => b.c - a.c);
@@ -647,8 +736,24 @@ export function analisar(
   const abertoPor = new Map(abertos.map((l) => [l.id, l]));
   const catPorNome = new Map(categorias.map((c) => [`${c.tipo}|${c.nome}`, c.id]));
   const catTipo = new Map(categorias.map((c) => [c.id, c.tipo]));
+  // meses em que cada favorecido recebeu pagamento (montado uma vez, na primeira linha que precisar: antes cada
+  // linha percorria o extrato inteiro de novo)
+  let mesesPagos: Map<string, Set<string>> | null = null;
+  const mesesDoFavorecido = (fav: string) => {
+    if (!mesesPagos) {
+      mesesPagos = new Map();
+      for (const x of transacoes) {
+        if (!(x.valor < 0)) continue;
+        const k = favs.get(x.id)!;
+        let m = mesesPagos.get(k);
+        if (!m) mesesPagos.set(k, (m = new Set()));
+        m.add(iso(x.data).slice(0, 7));
+      }
+    }
+    return mesesPagos.get(fav) ?? new Set<string>();
+  };
 
-  return transacoes.map((t) => {
+  const linhaDe = (t: TransacaoAnalise): LinhaAnalise => {
     const tipo = t.valor < 0 ? "PAGAR" : "RECEBER";
     const f = favs.get(t.id)!;
     const hist = h.porFavorecido.get(f);
@@ -794,7 +899,7 @@ export function analisar(
         const orig = transacoes.find((x) => x.valor === -t.valor && x.data <= t.data && favorecido(x.descricao) === f);
         avisos.unshift(orig ? `devolução do Pix de ${iso(orig.data).slice(8, 10)}/${iso(orig.data).slice(5, 7)} (mesmo valor): não é receita, lance as duas na mesma categoria` : "devolução de pagamento: não é receita, use a categoria da compra que foi devolvida");
       } else if (tipo === "PAGAR" && f && !EMPRESA.test(f)) {
-        const meses = new Set(transacoes.filter((x) => x.valor < 0 && favs.get(x.id) === f).map((x) => iso(x.data).slice(0, 7)));
+        const meses = mesesDoFavorecido(f);
         if (meses.size >= 2) avisos.unshift(`Pix para pessoa física em ${meses.size} meses: se for funcionário, cadastre com nome completo e CPF em Usuários que a conciliação reconhece`);
       }
     }
@@ -808,7 +913,13 @@ export function analisar(
       acao, confianca, nivel: nivelDe(confianca), motivos: [...motivos, ...avisos], candidatos, lancamentoId, categoriaId, centroCustoId,
       urgencia, pontosUrgencia: pontos, prazo, diasPendente,
     };
-  });
+  };
+  const linhas: LinhaAnalise[] = [];
+  for (const t of transacoes) {
+    linhas.push(linhaDe(t));
+    yield;
+  }
+  return linhas;
 }
 
 /** Carrega extrato pendente, contas em aberto e histórico e devolve a análise de cada linha. */
@@ -864,9 +975,13 @@ export async function documentosDosFavorecidos(linhas: { descricao: string; docu
 const cacheAnalise = new Map<string, { marca: string; ate: number; linhas: LinhaAnalise[]; contaBancariaId?: string }>();
 const VALIDADE_ANALISE = 10 * 60000;
 
+/** Sobe a cada "esquecer tudo": uma análise que já estava correndo leu antes da mudança e não pode ser guardada. */
+let geracaoAnalise = 0;
+
 /** Esquece as análises guardadas (depois de confirmar, ignorar ou desfazer na conciliação). */
 export function limparAnaliseConciliacao() {
   cacheAnalise.clear();
+  geracaoAnalise++;
 }
 
 /**
@@ -901,19 +1016,43 @@ async function marcaDaAnalise(contaBancariaId?: string) {
   ].join("|");
 }
 
+/** Análises que estão correndo agora, por empresa/conta: quem chega no meio espera a que já começou. */
+const emAndamento = new Map<string, Promise<LinhaAnalise[]>>();
+
 export async function analisarExtrato(filtro: { contaBancariaId?: string } = {}) {
   const { lojaAtualId } = await import("@/lib/empresa/loja");
   const chave = `${(await lojaAtualId()) ?? ""}|${filtro.contaBancariaId ?? ""}`;
-  const antes = await marcaDaAnalise(filtro.contaBancariaId);
-  const guardada = cacheAnalise.get(chave);
-  if (guardada && guardada.marca === antes && guardada.ate > Date.now()) return guardada.linhas;
-  const inicio = Date.now();
-  const linhas = await refazerAnalise(filtro);
+  for (let volta = 0; ; volta++) {
+    const antes = await marcaDaAnalise(filtro.contaBancariaId);
+    const guardada = cacheAnalise.get(chave);
+    if (guardada && guardada.marca === antes && guardada.ate > Date.now()) return guardada.linhas;
+    // outra pessoa (ou outra aba) já está analisando esta empresa/conta: espera a dela e confere de novo, em vez de
+    // fazer a mesma conta duas vezes ao mesmo tempo. Só uma vez: se a dela não serviu (algo mudou no meio), faz a sua.
+    const outra = volta === 0 ? emAndamento.get(chave) : undefined;
+    if (!outra) break;
+    await outra.catch(() => null);
+  }
+  const minha = analisarEGuardar(chave, filtro);
+  emAndamento.set(chave, minha);
+  try {
+    return await minha;
+  } finally {
+    if (emAndamento.get(chave) === minha) emAndamento.delete(chave);
+  }
+}
+
+async function analisarEGuardar(chave: string, filtro: { contaBancariaId?: string }) {
+  const inicio = Date.now(), geracao = geracaoAnalise;
+  const { linhas, marca } = await refazerAnalise(filtro);
   const ms = Date.now() - inicio;
   if (ms > 3000) console.warn(`[conciliação] análise de ${linhas.length} linhas levou ${(ms / 1000).toFixed(1)} s`);
-  // a análise pode amarrar boletos/Pix do PDV (muda a marca): guarda com a marca de depois
-  cacheAnalise.set(chave, { marca: await marcaDaAnalise(filtro.contaBancariaId), ate: Date.now() + VALIDADE_ANALISE, linhas, contaBancariaId: filtro.contaBancariaId });
-  if (cacheAnalise.size > 50) cacheAnalise.delete(cacheAnalise.keys().next().value!);
+  // A análise cede a vez aos outros pedidos enquanto corre. Se alguém conciliou, baixou ou lançou algo nesse meio
+  // tempo, o que ela leu já ficou velho: entrega assim mesmo (é o retrato de quando começou), mas não guarda, e a
+  // próxima abertura refaz. Guardar com a marca de depois deixaria a linha já resolvida aparecendo por até 10 minutos.
+  if ((await marcaDaAnalise(filtro.contaBancariaId)) === marca && geracao === geracaoAnalise) {
+    cacheAnalise.set(chave, { marca, ate: Date.now() + VALIDADE_ANALISE, linhas, contaBancariaId: filtro.contaBancariaId });
+    if (cacheAnalise.size > 50) cacheAnalise.delete(cacheAnalise.keys().next().value!);
+  }
   return linhas;
 }
 
@@ -926,13 +1065,15 @@ async function refazerAnalise(filtro: { contaBancariaId?: string }) {
   const { conciliarPixDoPdv } = await import("./pixInter");
   for (const c of contas) { await conciliarPorBoleto(c.contaBancariaId); await conciliarPixDoPdv(c.contaBancariaId); }
   await tirarBoletosRecebidos(filtro.contaBancariaId);
+  // a marca é tirada aqui: depois do que a própria análise amarra (boletos, Pix do PDV) e antes de ler qualquer coisa
+  const marca = await marcaDaAnalise(filtro.contaBancariaId);
   const ts = await prisma.transacaoBancaria.findMany({
     where: { situacao: "PENDENTE", ...(filtro.contaBancariaId ? { contaBancariaId: filtro.contaBancariaId } : {}) },
     include: { contaBancaria: { select: { nome: true } } },
     orderBy: [{ data: "asc" }, { createdAt: "asc" }],
     take: 2000,
   });
-  if (!ts.length) return [];
+  if (!ts.length) return { linhas: [] as LinhaAnalise[], marca };
   const min = new Date(ts[0].data.getTime() - 90 * DIA);
   const max = new Date(ts[ts.length - 1].data.getTime() + 30 * DIA);
   // cada empresa tem as suas contas bancárias: procura e aprende nos lançamentos da empresa atual
@@ -994,7 +1135,7 @@ async function refazerAnalise(filtro: { contaBancariaId?: string }) {
   ]);
   const ramos = new Map<string, RamoFavorecido>();
   for (const [f, d] of docs) if (d.documento || d.cnae) ramos.set(f, { cnae: d.cnae ?? "", documento: d.documento });
-  return analisar(
+  const linhas = await analisarSemTravar(
     ts.map((t) => ({
       id: t.id, data: t.data, valor: Number(t.valor), descricao: t.descricao, documento: t.documento, conta: t.contaBancaria.nome, contaBancariaId: t.contaBancariaId,
       dataHora: t.dataHora, contraparteDocumento: t.contraparteDocumento, criadaEm: t.createdAt,
@@ -1011,6 +1152,7 @@ async function refazerAnalise(filtro: { contaBancariaId?: string }) {
     })),
     h, categorias, diaSP(), ramos, pessoal, regras, [...porPessoa.values()],
   );
+  return { linhas, marca };
 }
 
 /** Funcionários cadastrados (ativos) com o último salário lançado pela conciliação, e as categorias de pessoal. */

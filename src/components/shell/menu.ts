@@ -188,6 +188,7 @@ export const MENU: ItemMenu[] = [
       { rotulo: "Empresas (lojas)", href: "/empresas", icone: "lojas" },
       { rotulo: "Usuários e permissões", href: "/usuarios", icone: "funcionarios" },
       { rotulo: "Registro de auditoria", href: "/auditoria", icone: "lista" },
+      { rotulo: "Desempenho do sistema", href: "/auditoria/desempenho", icone: "grafico" },
       {
         rotulo: "Integrações", href: "/frete/configuracoes", icone: "conciliacao", filhos: [
           { rotulo: "Banco Inter (API)", href: "/financeiro/conciliacao/inter", icone: "conciliacao" },

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { relatorioLucro, type AgruparLucro } from "@/lib/relatorios/relatorios";
 import { paramsDe, periodoRelatorio } from "@/lib/relatorios/periodo";
 import { Pagina } from "@/components/ui/Pagina";

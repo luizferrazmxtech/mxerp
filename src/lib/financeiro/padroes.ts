@@ -36,17 +36,26 @@ export const CATEGORIAS_PADRAO = [
   { codigo: "3.02", nome: "Transferência entre contas", tipo: "RECEBER", grupoDre: "NAO_OPERACIONAL" },
 ] as const;
 
+/**
+ * Idempotente e barato: as telas do financeiro, o PDV e cada venda/OS salva chamam isto. Com tudo já criado são
+ * 3 consultas (antes eram 9 upserts, um por forma, a cada abertura de tela e a cada documento salvo).
+ * As listagens já vêm só da empresa atual (extensão da loja) e o que falta é criado nela.
+ */
 export async function garantirPadroes(tx: Tx) {
+  const [formas, existentes, caixa] = await Promise.all([
+    tx.formaPagamento.findMany({ where: { nome: { in: FORMAS_PADRAO.map((f) => f.nome) } }, select: { nome: true } }),
+    tx.categoriaFinanceira.findMany({ where: { OR: CATEGORIAS_PADRAO.map((c) => ({ nome: c.nome, tipo: c.tipo })) }, select: { nome: true, tipo: true, codigo: true } }),
+    tx.contaBancaria.findFirst({ where: { nome: "Caixa" }, select: { id: true } }),
+  ]);
+  const tem = new Set(formas.map((f) => f.nome));
   for (const f of FORMAS_PADRAO)
-    await tx.formaPagamento.upsert({ where: { empresaId_nome: { empresaId: LOJA_ATUAL, nome: f.nome } }, create: f, update: {} });
-  // uma consulta só quando já está tudo criado (a tela do financeiro chama isto a cada abertura)
-  const existentes = await tx.categoriaFinanceira.findMany({ where: { OR: CATEGORIAS_PADRAO.map((c) => ({ nome: c.nome, tipo: c.tipo })) }, select: { nome: true, tipo: true, codigo: true } });
+    if (!tem.has(f.nome)) await tx.formaPagamento.upsert({ where: { empresaId_nome: { empresaId: LOJA_ATUAL, nome: f.nome } }, create: f, update: {} });
   for (const c of CATEGORIAS_PADRAO) {
     const e = existentes.find((x) => x.nome === c.nome && x.tipo === c.tipo);
     if (!e) await tx.categoriaFinanceira.create({ data: c });
     else if (e.codigo === null) await tx.categoriaFinanceira.update({ where: { empresaId_nome_tipo: { empresaId: LOJA_ATUAL, nome: c.nome, tipo: c.tipo } }, data: { codigo: c.codigo } });
   }
-  await tx.contaBancaria.upsert({ where: { empresaId_nome: { empresaId: LOJA_ATUAL, nome: "Caixa" } }, create: { nome: "Caixa" }, update: {} });
+  if (!caixa) await tx.contaBancaria.upsert({ where: { empresaId_nome: { empresaId: LOJA_ATUAL, nome: "Caixa" } }, create: { nome: "Caixa" }, update: {} });
 }
 
 export async function categoria(tx: Tx, nome: string, tipo: "RECEBER" | "PAGAR") {
@@ -94,6 +103,12 @@ export const CATEGORIAS_CONCILIACAO = [
 ] as const;
 
 export async function garantirCategoriasPessoal(tx: Tx) {
+  const pessoal = Object.entries(CATEGORIAS_PESSOAL) as [TipoPagamentoPessoal, { codigo: string; nome: string }][];
+  // uma consulta quando já está tudo criado (a conciliação chama isto a cada abertura; eram 22 consultas)
+  const nomes = [...CATEGORIAS_CONCILIACAO.map((c) => c.nome), ...pessoal.map(([, c]) => c.nome)];
+  const ja = await tx.categoriaFinanceira.findMany({ where: { tipo: "PAGAR", nome: { in: nomes } }, select: { id: true, nome: true } });
+  if (nomes.every((n) => ja.some((x) => x.nome === n)))
+    return Object.fromEntries(pessoal.map(([k, c]) => [k, ja.find((x) => x.nome === c.nome)!.id])) as Record<TipoPagamentoPessoal, string>;
   for (const c of CATEGORIAS_CONCILIACAO) {
     const p = c.pai ? await tx.categoriaFinanceira.findUnique({ where: { empresaId_nome_tipo: { empresaId: LOJA_ATUAL, nome: c.pai, tipo: "PAGAR" } }, select: { id: true } }) : null;
     await tx.categoriaFinanceira.upsert({ where: { empresaId_nome_tipo: { empresaId: LOJA_ATUAL, nome: c.nome, tipo: "PAGAR" } },
@@ -103,7 +118,7 @@ export async function garantirCategoriasPessoal(tx: Tx) {
   }
   const pai = await tx.categoriaFinanceira.findUnique({ where: { empresaId_nome_tipo: { empresaId: LOJA_ATUAL, nome: "Salários e encargos", tipo: "PAGAR" } } });
   const out = {} as Record<TipoPagamentoPessoal, string>;
-  for (const [k, c] of Object.entries(CATEGORIAS_PESSOAL) as [TipoPagamentoPessoal, { codigo: string; nome: string }][]) {
+  for (const [k, c] of pessoal) {
     const r = await tx.categoriaFinanceira.upsert({ where: { empresaId_nome_tipo: { empresaId: LOJA_ATUAL, nome: c.nome, tipo: "PAGAR" } },
       create: { nome: c.nome, tipo: "PAGAR", grupoDre: "DESPESA_OPERACIONAL", codigo: c.codigo, paiId: pai?.id ?? null },
       update: {},

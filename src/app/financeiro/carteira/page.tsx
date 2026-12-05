@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { diaSP, somarDias } from "@/lib/datas";
 import { somarMeses } from "@/lib/financeiro/lancamentos";

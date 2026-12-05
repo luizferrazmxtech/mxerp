@@ -1,6 +1,6 @@
 "use client";
 
-import Link from "next/link";
+import Link from "@/components/Link";
 import Suspenso from "@/components/ui/Suspenso";
 import Icone from "@/components/Icone";
 

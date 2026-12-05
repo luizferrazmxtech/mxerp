@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import CaixaAcesso from "@/components/portal/CaixaAcesso";
 import { clienteDoConvite } from "@/lib/portal/sessao";
 import { documentoFmt } from "@/components/portal/formato";

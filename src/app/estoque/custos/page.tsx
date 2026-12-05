@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { exigirArea } from "@/lib/auth/atual";
 import { BASES_MARGEM, FILTROS_CUSTO, relatorioCustos, type ParamsCustos } from "@/lib/estoque/custos";

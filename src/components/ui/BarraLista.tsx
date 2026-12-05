@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import Icone from "@/components/Icone";
 import Suspenso from "./Suspenso";
 import { mesesRecentes, mesSP } from "@/lib/datas";
@@ -56,10 +56,4 @@ export default function BarraLista({ base, params, adicionar, maisAcoes, mes = t
 }
 
 /** Link de menu suspenso (para usar dentro de Suspenso em componentes de servidor). */
-export function LinkSuspenso({ href, icone, children }: { href: string; icone?: string; children: React.ReactNode }) {
-  return (
-    <Link href={href} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100">
-      {icone && <Icone nome={icone} size={15} />} {children}
-    </Link>
-  );
-}
+export { default as LinkSuspenso } from "./LinkSuspenso";

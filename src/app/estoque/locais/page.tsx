@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { Bloco, Campo, Pagina } from "@/components/ui/Pagina";
 import Icone from "@/components/Icone";
 import { prisma } from "@/lib/db";

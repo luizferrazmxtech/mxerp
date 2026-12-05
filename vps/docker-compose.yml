@@ -14,6 +14,27 @@ services:
       TZ: America/Sao_Paulo
     volumes:
       - dados:/var/lib/postgresql/data
+    # Sem isto o PostgreSQL usa a configuração de fábrica (128 MB de cache, feita para máquina pequena com disco
+    # de giro): numa VPS de 8 GB com SSD as listas e relatórios grandes liam o disco toda hora.
+    # BANCO_CACHE no vps/.env (padrão 1GB, ~1/8 da máquina; o resto do cache fica com o Linux).
+    command:
+      - postgres
+      - -c
+      - shared_buffers=${BANCO_CACHE:-1GB}
+      - -c
+      - effective_cache_size=4GB
+      - -c
+      - work_mem=16MB
+      - -c
+      - maintenance_work_mem=256MB
+      - -c
+      - random_page_cost=1.1
+      - -c
+      - effective_io_concurrency=200
+      - -c
+      - max_connections=200
+    shm_size: 512m
+    mem_limit: ${BANCO_MEMORIA:-3g}
     # só a rede interna do docker enxerga o banco (nenhuma porta aberta na internet)
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U postgres"]
@@ -34,6 +55,7 @@ services:
       - ./gerado/Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy_dados:/data
       - caddy_config:/config
+    mem_limit: 256m
 
   # cópia de cada banco nos horários do cliente (padrão 3h, 12h30 e 19h30) em vps/backups/<banco>/; guarda DIAS_BACKUP dias
   backup:
@@ -52,6 +74,10 @@ services:
       - ./scripts:/scripts:ro
       - ./clientes:/clientes:ro
     entrypoint: ["sh", "/scripts/agenda-backup.sh"]
+    # a cópia das 12h30 e 19h30 cai no meio do expediente: no máximo 1 núcleo e prioridade baixa
+    cpus: 1
+    cpu_shares: 256
+    mem_limit: 512m
 
   # de hora em hora (8h às 20h): para cada cliente, busca extrato/boletos do Inter, processa contratos e DF-e
   agendador:
@@ -65,6 +91,7 @@ services:
     volumes:
       - ./clientes:/clientes:ro
       - ./central:/central:ro
+    mem_limit: 64m
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
@@ -103,6 +130,8 @@ services:
     volumes:
       - ./backups:/backups:ro
     mem_limit: 512m
+    cpus: 1
+    cpu_shares: 512
 
   # executa na VPS o que a Central pede (criar cliente, backup, restaurar, atualizar...). Sem porta aberta.
   operador:

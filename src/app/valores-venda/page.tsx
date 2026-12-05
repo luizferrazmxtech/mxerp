@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { excluirTipoValorAcao } from "@/lib/itens/auxiliares";
 import { num2 } from "@/lib/ui/format";

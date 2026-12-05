@@ -1,6 +1,6 @@
 import { usuarioAtual } from "@/lib/auth/atual";
 import { podeAcessar } from "@/lib/auth/permissoes";
-import Link from "next/link";
+import Link from "@/components/Link";
 import AvisoJuncao from "@/components/documentos/AvisoJuncao";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";

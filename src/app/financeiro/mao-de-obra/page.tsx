@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { Pagina } from "@/components/ui/Pagina";
 import Resumo from "@/components/ui/Resumo";
 import { exigirUsuario } from "@/lib/auth/atual";

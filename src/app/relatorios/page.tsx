@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { Pagina } from "@/components/ui/Pagina";
 import Icone from "@/components/Icone";
 import Suspenso from "@/components/ui/Suspenso";

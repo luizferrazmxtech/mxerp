@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { Licenca } from "@/lib/licenca/licenca";
 
 /** Faixa no topo quando a mensalidade da revenda está atrasada (aviso ou só leitura). */

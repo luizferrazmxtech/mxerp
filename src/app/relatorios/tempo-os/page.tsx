@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { duracao, tempoOs } from "@/lib/relatorios/relatorios";
 import { paramsDe, periodoRelatorio } from "@/lib/relatorios/periodo";
 import { BarrasH } from "@/components/relatorios/Graficos";

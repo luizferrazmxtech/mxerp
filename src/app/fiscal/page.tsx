@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { ModeloNota, Prisma } from "@prisma/client";
 import { Pagina, Pilula, RodapeLista } from "@/components/ui/Pagina";
 import { exigirArea } from "@/lib/auth/atual";

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { exigirArea } from "@/lib/auth/atual";
 import { prisma } from "@/lib/db";
 import { configInterServidor, idInterAtual, infoCertificado } from "@/lib/financeiro/inter";

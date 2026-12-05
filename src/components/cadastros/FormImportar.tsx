@@ -1,7 +1,7 @@
 "use client";
 
 import { useFormAcao } from "@/components/ui/useFormAcao";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { importarPessoasAcao, type EstadoImportacao } from "@/lib/cadastros/importacao";
 import type { PapelPessoa } from "@/lib/cadastros/tipos";
 

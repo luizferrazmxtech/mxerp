@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { Pagina } from "@/components/ui/Pagina";
 import { buscarEstoque, type LinhaEstoque } from "@/lib/estoque/consultas";
 import { ROTULO_ESTOQUE } from "@/lib/itens/estoqueSituacao";

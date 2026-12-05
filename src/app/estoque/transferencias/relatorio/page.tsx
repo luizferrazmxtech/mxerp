@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { paramsDe, periodoRelatorio } from "@/lib/relatorios/periodo";
 import { depositosParaFiltro, relatorioTransferencias } from "@/lib/estoque/relatorioTransferencias";
 import { BarraRelatorio, Kpi } from "@/components/relatorios/Barra";

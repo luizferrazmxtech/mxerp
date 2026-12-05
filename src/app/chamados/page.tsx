@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { exigirUsuario } from "@/lib/auth/atual";
 import { ABERTOS, COR_STATUS, filtroChamados, horasTexto, resumoChamados, ROTULO_PRIORIDADE, ROTULO_STATUS } from "@/lib/chamados/chamados";

@@ -179,11 +179,38 @@ Cria o banco do cliente, sobe o sistema dele e liga o HTTPS. A primeira tela ped
 
 | Comando | O que faz |
 |---|---|
-| `./vps/mxerp.sh status` | clientes, situação, último backup, disco e memória |
+| `./vps/mxerp.sh status` | clientes, situação, último backup, disco, memória e CPU de cada parte |
+| `./vps/mxerp.sh diagnostico` | (só lê) tempo de cada tela por empresa, consultas lentas, cache do banco e tabelas lidas inteiras, por cliente |
+| `./vps/mxerp.sh diagnostico zerar` | o mesmo, e recomeça a contagem do tempo das telas (para medir só o que vier a partir de agora) |
 | `./vps/mxerp.sh suspender jtecobio` | tira do ar com aviso "Sistema suspenso" (os dados ficam) |
 | `./vps/mxerp.sh reativar jtecobio` | volta ao ar |
 | `./vps/mxerp.sh admin jtecobio email@cliente.com.br "Nome"` | cria ou redefine a senha de um administrador |
 | `./vps/mxerp.sh logs jtecobio` | últimas mensagens do sistema do cliente |
+
+## Recursos de cada parte (memória e CPU)
+
+A VPS de 4 núcleos e 8 GB é dividida assim (limites máximos, não reservas):
+
+| Parte | Memória | CPU |
+|---|---|---|
+| Banco (PostgreSQL) | 3 GB (`BANCO_MEMORIA`), cache 1 GB (`BANCO_CACHE`) | sem limite |
+| MXTECH | 2,5 GB | 3 núcleos, prioridade dobrada |
+| Cada cliente da revenda | `MEMORIA_POR_CLIENTE` (1 GB) | `CPUS_POR_CLIENTE` (1,5) |
+| Central | 512 MB | 1 núcleo |
+| Backup | 512 MB | 1 núcleo, prioridade baixa |
+
+Para mudar um cliente só, ponha `MEMORIA=2g`, `CPUS=2` ou `PESO=2048` no `vps/clientes/<cliente>/cliente.env` e rode `./vps/mxerp.sh aplicar`. Sem `NODE_OPTIONS` no cliente.env, o sistema usa 3/4 da memória dele.
+
+## Sistema lento: onde olhar
+
+O sistema mede sozinho quanto o servidor leva em cada tela, separado por empresa, e por quanto tempo ele fica parado sem atender ninguém. Dá para ver de dois jeitos:
+
+- **Na tela:** Configurações › Desempenho do sistema (só o administrador). Mostra as telas que mais pesaram, os últimos pedidos acima de 1 segundo e as paradas do servidor.
+- **Na VPS:** `./vps/mxerp.sh diagnostico` mostra a mesma tabela para todos os clientes, junto com o banco.
+
+A contagem fica só na memória e recomeça quando o sistema reinicia (toda atualização). Não guarda o que foi digitado nem dados de clientes: só o endereço da tela, com os códigos trocados por `:id`.
+
+Como ler: **metade** e **95%** são o tempo dentro do qual ficaram metade e 95% das vezes. Tela boa fica abaixo de 200 ms. Se uma tela aparece com 95% acima de 1 segundo, ou se há paradas do servidor de mais de 150 ms, mande a saída do `diagnostico` para investigar essa tela.
 
 ## Problemas comuns
 

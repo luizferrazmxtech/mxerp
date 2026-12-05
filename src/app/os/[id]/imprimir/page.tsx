@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import DocumentoOs, { type ModoImpressao } from "@/components/os/DocumentoOs";
 import BotaoImprimir from "@/components/orcamentos/BotaoImprimir";
 import { tituloOs } from "@/lib/documentos/nomeArquivo";

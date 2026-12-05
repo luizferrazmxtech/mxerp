@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { DocumentoReserva } from "@/lib/estoque/reservas";
 import { cor } from "@/lib/orcamentos/tipos";
 import { dataSP, qtd } from "@/lib/ui/format";

@@ -1,7 +1,7 @@
 "use client";
 
 import { useFormAcao } from "@/components/ui/useFormAcao";
-import Link from "next/link";
+import Link from "@/components/Link";
 
 type Res = { ok: boolean; mensagem: string; notaId?: string } | null;
 

@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import Icone from "@/components/Icone";
 import { cor } from "@/lib/orcamentos/tipos";
 import { brl, data, dataSP } from "@/lib/ui/format";

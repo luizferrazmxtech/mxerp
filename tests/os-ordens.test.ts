@@ -161,7 +161,8 @@ describe("ordens de serviço (situações configuráveis)", () => {
     const m = await ord.salvarOrdem(dados({ tipoAtendimento: "MANUTENCAO", descricaoVisita: "não vale" }), u);
     expect(m).toMatchObject({ tipoAtendimento: "MANUTENCAO", descricaoVisita: null });
     expect(await prisma.osEquipamento.count({ where: { osId: m.id } })).toBe(1);
-    const ids = async (sp: Record<string, string>) => (await prisma.ordemServico.findMany({ where: ord.whereOrdens(sp), select: { id: true } })).map((o) => o.id);
+    // período "todos": sem ele a lista é só a do mês corrente, e as OS deste teste são de novembro/2026
+    const ids = async (sp: Record<string, string>) => (await prisma.ordemServico.findMany({ where: ord.whereOrdens({ periodo: "todos", ...sp }), select: { id: true } })).map((o) => o.id);
     expect(await ids({ tipo: "VISITA" })).toEqual([v.id]);
     expect(await ids({ tipo: "MANUTENCAO" })).toEqual([m.id]);
     expect(await ids({ q: "galpão" })).toEqual([v.id]);

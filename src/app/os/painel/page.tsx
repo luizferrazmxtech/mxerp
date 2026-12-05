@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import type { SituacaoOs } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { usuarioAtual } from "@/lib/auth/atual";

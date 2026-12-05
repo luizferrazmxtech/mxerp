@@ -34,6 +34,23 @@ clientes() {
 }
 existe() { [ -f "$CLIENTES/$1/cliente.env" ] || falhar "Cliente '$1' não existe. Veja: ./vps/mxerp.sh status"; }
 
+# memória em MB a partir de "768m", "2g", "1.5g", "1536"
+em_mb() { awk -v v="$1" 'BEGIN{ n=v+0; u=tolower(substr(v,length(v))); if(u=="g") n*=1024; printf "%d", n }'; }
+
+# Recursos do sistema de um cliente (cliente.env > vps/.env > padrão). A MXTECH é a casa: mais memória, mais CPU e
+# prioridade quando a máquina aperta (cpu_shares), para um cliente da revenda nunca deixar o sistema dela lento.
+#   MEMORIA=2g    memória máxima      CPUS=2    núcleos no máximo (a VPS tem 4)      PESO=1024    prioridade de CPU
+recursos() {
+  local c=$1 mem cpus peso
+  if [ "$c" = mxtech ]; then mem=2560m; cpus=3; peso=2048
+  else mem=$(geral MEMORIA_POR_CLIENTE); cpus=$(geral CPUS_POR_CLIENTE); peso=1024; fi
+  mem=$(valor "$c" MEMORIA | grep . || echo "${mem:-1g}")
+  cpus=$(valor "$c" CPUS | grep . || echo "${cpus:-1.5}")
+  peso=$(valor "$c" PESO | grep . || echo "$peso")
+  R_MEM=$mem; R_CPUS=$cpus; R_PESO=$peso
+  R_HEAP=$(( $(em_mb "$mem") * 3 / 4 ))
+}
+
 gerar() {
   mkdir -p "$GERADO"
   local email; email=$(grep -m1 '^EMAIL_HTTPS=' "$VPS/.env" | cut -d= -f2- || true)
@@ -64,6 +81,7 @@ gerar() {
     echo "services:"
     for c in $(clientes); do
       [ "$(valor "$c" SUSPENSO)" = "1" ] && continue
+      recursos "$c"
       cat <<EOF
   app-$c:
     image: $IMAGEM
@@ -74,7 +92,14 @@ gerar() {
     env_file: ./clientes/$c/cliente.env
     volumes:
       - ./clientes/$c/certificados:/certificados:ro
-    mem_limit: \${MEMORIA_POR_CLIENTE:-768m}
+    mem_limit: $R_MEM
+    cpus: $R_CPUS
+    cpu_shares: $R_PESO
+EOF
+      # o Node só usa o que o NODE_OPTIONS deixa (padrão ~1/4 da máquina, sem olhar o limite do contêiner):
+      # sem NODE_OPTIONS no cliente.env, 3/4 da memória dele
+      [ -z "$(valor "$c" NODE_OPTIONS)" ] && printf '    environment:\n      NODE_OPTIONS: "--max-old-space-size=%s"\n' "$R_HEAP"
+      cat <<EOF
     healthcheck:
       test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/saude').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
       interval: 15s
@@ -182,8 +207,13 @@ cmd_instalar() {
 # Configuração geral da VPS (gerada na instalação). Não vai para o GitHub.
 DB_SENHA_ADMIN=$(segredo)
 EMAIL_HTTPS=$email
-# memória máxima do sistema de cada cliente
-MEMORIA_POR_CLIENTE=768m
+# memória e núcleos máximos do sistema de cada cliente da revenda (a MXTECH tem 2,5 GB e 3 núcleos;
+# para mudar um cliente só, ponha MEMORIA=, CPUS= ou PESO= no cliente.env dele)
+MEMORIA_POR_CLIENTE=1g
+CPUS_POR_CLIENTE=1.5
+# banco (PostgreSQL): memória de cache e limite do contêiner (padrão para VPS de 8 GB)
+BANCO_CACHE=1GB
+BANCO_MEMORIA=3g
 # dias que as cópias ficam na VPS
 DIAS_BACKUP=30
 # destino da cópia externa (rclone), ex.: b2:mxerp-backups — veja docs/instalar-vps.md
@@ -337,6 +367,28 @@ cmd_status() {
   done
   echo; df -h / | tail -1 | awk '{print "Disco: "$3" usados de "$2" ("$5")"}'
   free -h | awk '/Mem:/{print "Memória: "$3" usados de "$2}'
+  uptime | sed 's/.*load average:/Carga (1, 5 e 15 min; 4 = os 4 núcleos cheios):/'
+  echo; docker stats --no-stream --format 'table {{.Name}}\t{{.CPUPerc}}\t{{.MemUsage}}' | sed 's/^mxerp-//'
+}
+
+# Só lê: o que está pesando agora (contêineres, banco, consultas lentas, tempo de cada tela, tabelas lidas inteiras).
+# Com "zerar", o medidor de telas recomeça a contagem depois de mostrar (para medir só o que vier a partir de agora).
+cmd_diagnostico() {
+  local zerar=""; [ "${1:-}" = zerar ] && zerar=zerar
+  cmd_status
+  echo; verde "Banco"
+  psql_admin -At -c "select 'cache: '||current_setting('shared_buffers')||' | conexões: '||(select count(*) from pg_stat_activity)||' de '||current_setting('max_connections')" </dev/null
+  echo; verde "Consultas rodando há mais de 2 segundos"
+  psql_admin -c "select datname as banco, now()-query_start as tempo, left(regexp_replace(query,'\s+',' ','g'),120) as consulta from pg_stat_activity where state<>'idle' and now()-query_start > interval '2 seconds' order by 2 desc" </dev/null
+  for c in $(clientes); do
+    [ "$(valor "$c" SUSPENSO)" = "1" ] && continue
+    echo; verde "$c: tempo de cada tela, por empresa (desde que o sistema dele subiu)"
+    # o programa vai daqui (pasta do git) para dentro do contêiner: vale a versão baixada, mesmo antes do atualizar
+    dc exec -T "app-$c" node --input-type=module - $zerar < "$VPS/scripts/desempenho.mjs" || echo "  (o sistema de $c não respondeu)"
+    echo; verde "$c: tabelas mais lidas sem índice (desde o último reinício do banco)"
+    psql_admin -d "$c" -c "select relname as tabela, n_live_tup as linhas, seq_scan as leituras_inteiras, seq_tup_read as linhas_lidas, idx_scan as pelo_indice, pg_size_pretty(pg_total_relation_size(relid)) as tamanho from pg_stat_user_tables order by seq_tup_read desc limit 12" </dev/null
+    psql_admin -d "$c" -At -c "select 'acerto do cache: '||round(100.0*sum(blks_hit)/nullif(sum(blks_hit+blks_read),0),1)||'% (abaixo de 99% = falta memória no banco)' from pg_stat_database where datname='$c'" </dev/null
+  done
 }
 
 cmd_suspender() { existe "$1"; sed -i 's/^SUSPENSO=.*/SUSPENSO=1/' "$CLIENTES/$1/cliente.env"; aplicar; verde "$1 suspenso (dados guardados)."; }
@@ -373,7 +425,8 @@ ajuda() {
   cat <<'EOF'
 MXERP na VPS — comandos (rode como root na pasta do sistema):
   ./vps/mxerp.sh instalar                       primeira instalação (cria a MXTECH)
-  ./vps/mxerp.sh status                         clientes, situação, último backup, disco e memória
+  ./vps/mxerp.sh status                         clientes, situação, último backup, disco, memória e CPU de cada parte
+  ./vps/mxerp.sh diagnostico [zerar]            (só lê) o que está pesando: tempo de cada tela por empresa, banco, consultas lentas
   ./vps/mxerp.sh atualizar                      backup de todos + versão nova do GitHub, cliente por cliente (MXTECH primeiro)
   ./vps/mxerp.sh backup [CLIENTE]               cópia agora (de todos ou de um)
   ./vps/mxerp.sh restaurar CLIENTE ARQUIVO      volta uma cópia (também serve para trazer o banco do PC)
@@ -395,6 +448,7 @@ cmd=${1:-ajuda}; shift || true
 case "$cmd" in
   instalar) cmd_instalar ;;
   status) cmd_status ;;
+  diagnostico) cmd_diagnostico "$@" ;;
   atualizar) cmd_atualizar ;;
   backup) cmd_backup "$@" ;;
   restaurar) cmd_restaurar "$@" ;;

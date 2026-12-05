@@ -1,7 +1,7 @@
 "use client";
 
 import { useFormAcao } from "@/components/ui/useFormAcao";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { useRef, useState } from "react";
 import type { ContribuinteIcms, TipoCampoExtra, TipoPessoa } from "@prisma/client";
 import Icone from "@/components/Icone";

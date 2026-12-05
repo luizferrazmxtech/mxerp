@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { freteAtivo } from "@/lib/frete/melhorEnvio";
 import { atualizarRastreioAcao, cancelarEnvioAcao, tentarDeNovoAcao } from "@/lib/frete/acoes";

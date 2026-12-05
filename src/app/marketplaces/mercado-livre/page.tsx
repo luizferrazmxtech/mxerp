@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { headers } from "next/headers";
 import { exigirArea } from "@/lib/auth/atual";
 import { prisma } from "@/lib/db";

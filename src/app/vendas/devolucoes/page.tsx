@@ -1,4 +1,4 @@
-import Link from "next/link";
+import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { periodoDia } from "@/lib/datas";
 import { num2, dataSP } from "@/lib/ui/format";

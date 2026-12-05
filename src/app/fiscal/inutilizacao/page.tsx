@@ -1,5 +1,5 @@
 import { Pagina } from "@/components/ui/Pagina";
-import Link from "next/link";
+import Link from "@/components/Link";
 import { exigirArea } from "@/lib/auth/atual";
 import { prisma } from "@/lib/db";
 import { lojaAtual } from "@/lib/empresa/atual";
