@@ -25,7 +25,7 @@ export default function MenuFavoritos({ favoritos }: { favoritos: Favorito[] }) 
           </div>
         ))}
         {!favoritos.length && <p className="px-3 py-2 text-[12px] text-slate-500">Nenhum filtro salvo ainda.</p>}
-        {/* clicar no campo não pode fechar o menu (o Suspenso fecha a cada clique dentro dele) */}
+        {/* o menu fica aberto ao salvar para mostrar a resposta (Suspenso fecha ao clicar em botão) */}
         <div onClick={(e) => e.stopPropagation()}>
         <FormAcao acao={salvarFavoritoAcao} className="border-t px-3 py-2" botao="Salvar este filtro" classeBotao="btn mt-2 w-full py-1">
           <input type="hidden" name="url" value={atual} />

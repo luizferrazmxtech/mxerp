@@ -8,6 +8,10 @@ import { useEffect, useLayoutEffect, useRef, useState } from "react";
  * (o ⋮ da última linha das listas era cortado). Se não couber embaixo, abre para cima. Continua no mesmo lugar
  * do DOM (sem portal) para os botões de formulário dentro dele seguirem funcionando. Fecha só depois do clique
  * (setTimeout): fechar no próprio clique tirava o <form> da página antes do envio ("Clonar produto" não fazia nada).
+ * Só fecha ao clicar num link ou botão: clicar em campo (data, texto, caixa de marcar) ou no espaço vazio do menu
+ * deixa aberto, senão "Escolha o período" fechava antes de dar para escolher a data. Botão de enviar com campo
+ * obrigatório vazio também não fecha (o navegador mostra o aviso). Com um campo do menu em foco, rolar a página
+ * ou mudar o tamanho da tela (teclado do celular abrindo) não fecha.
  */
 export default function Suspenso({ botao, classe = "btn-sec", children, direita = false, titulo }: {
   botao: React.ReactNode; classe?: string; children: React.ReactNode; direita?: boolean; titulo?: string;
@@ -21,8 +25,9 @@ export default function Suspenso({ botao, classe = "btn-sec", children, direita 
     if (!aberto) return;
     const fora = (e: MouseEvent) => { if (!ref.current?.contains(e.target as Node)) setAberto(false); };
     const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setAberto(false); };
-    const rolou = (e: Event) => { if (!menu.current?.contains(e.target as Node)) setAberto(false); };
-    const fechar = () => setAberto(false);
+    const digitando = () => { const a = document.activeElement; return !!a && !!menu.current?.contains(a) && /^(INPUT|SELECT|TEXTAREA)$/.test(a.tagName); };
+    const rolou = (e: Event) => { if (!menu.current?.contains(e.target as Node) && !digitando()) setAberto(false); };
+    const fechar = () => { if (!digitando()) setAberto(false); };
     document.addEventListener("click", fora);
     document.addEventListener("keydown", esc);
     window.addEventListener("scroll", rolou, true);
@@ -49,13 +54,24 @@ export default function Suspenso({ botao, classe = "btn-sec", children, direita 
     <div ref={ref} className="relative inline-block">
       <button ref={btn} type="button" className={classe} onClick={() => setAberto((v) => !v)} title={titulo} aria-expanded={aberto}>{botao}</button>
       {aberto && (
-        <div ref={menu} onClick={() => setTimeout(() => setAberto(false), 0)} style={pos}
+        <div ref={menu} onClick={(e) => { if (fechaNoClique(e.target)) setTimeout(() => setAberto(false), 0); }} style={pos}
           className="fixed z-50 w-max min-w-48 max-w-[24rem] rounded-md border bg-white py-1 text-[14px] text-slate-800 shadow-lg">
           {children}
         </div>
       )}
     </div>
   );
+}
+
+/** O clique escolheu uma opção (link ou botão)? Campos e espaço vazio não contam. */
+function fechaNoClique(alvo: EventTarget) {
+  const el = (alvo as HTMLElement).closest?.("a, button, [role=menuitem]");
+  if (!el) return false;
+  if (el instanceof HTMLButtonElement) {
+    if (el.disabled) return false;
+    if (el.type === "submit" && el.form && !el.form.checkValidity()) return false;
+  }
+  return true;
 }
 
 /** Item de menu suspenso: link, botão de formulário ou ação. */
