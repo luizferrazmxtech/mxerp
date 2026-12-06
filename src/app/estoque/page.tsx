@@ -1,13 +1,13 @@
 import Link from "@/components/Link";
 import { Pagina } from "@/components/ui/Pagina";
-import { buscarEstoque, type LinhaEstoque } from "@/lib/estoque/consultas";
+import { consultarEstoque, ehFiltroEstoque } from "@/lib/estoque/consultas";
 import { ROTULO_ESTOQUE } from "@/lib/itens/estoqueSituacao";
 import { brl, qtd } from "@/lib/ui/format";
 import BarraCadastro from "@/components/ui/BarraCadastro";
 import { LinkSuspenso, urlCom } from "@/components/ui/BarraLista";
 import Paginacao, { lerPagina } from "@/components/ui/Paginacao";
 import Resumo from "@/components/ui/Resumo";
-import Suspenso from "@/components/ui/Suspenso";
+import MenuEstoque from "@/components/estoque/MenuEstoque";
 import Icone from "@/components/Icone";
 import FiltroAtivos from "@/components/ui/FiltroAtivos";
 import { situacaoAtivo } from "@/lib/itens/ativos";
@@ -19,29 +19,21 @@ export const metadata = { title: "Estoque" };
 
 type Params = { q?: string; f?: string; p?: string; pp?: string; reservas?: string; ativo?: string };
 
-/** Filtros dos cartões do topo. */
-const FILTROS: Record<string, (l: LinhaEstoque) => boolean> = {
-  falta: (l) => l.situacao === "FALTA",
-  abaixo: (l) => l.situacao === "ABAIXO",
-  reservado: (l) => l.reservado > 0,
-  pendente: (l) => l.falta > 0,
-};
-
 /** Consulta de estoque (Estoque › Consultar) no layout padrão das listas: cartões de resumo, barra de busca e tabela. */
 export default async function EstoquePage({ searchParams }: { searchParams: Promise<Params> }) {
   const sp = await searchParams;
   const base = "/estoque";
-  const todas = await buscarEstoque(sp.q ?? "", 100000, situacaoAtivo(sp.ativo));
-  const controladas = todas.filter((l) => l.situacao !== "SEM_CONTROLE");
-  const filtro = sp.f && FILTROS[sp.f];
-  const linhas = filtro ? todas.filter(filtro) : todas;
   const { pagina, porPagina, skip, take } = lerPagina(sp);
-  const pagina_ = linhas.slice(skip, skip + take);
-  const conta = (f: (l: LinhaEstoque) => boolean) => controladas.filter(f).length;
-  const pct = (n: number) => (controladas.length ? (n / controladas.length) * 100 : 0);
-  const nFalta = conta(FILTROS.falta), nAbaixo = conta(FILTROS.abaixo), nRes = conta(FILTROS.reservado), nPend = conta(FILTROS.pendente);
-  // "Onde está reservado": modal com as vendas/OS que seguram o produto
-  const linhaRes = sp.reservas ? todas.find((l) => l.id === sp.reservas) : undefined;
+  const filtro = ehFiltroEstoque(sp.f) ? sp.f : undefined;
+  const ativo = situacaoAtivo(sp.ativo);
+  // página, cartões e total vêm prontos do banco (antes vinham todos os produtos para filtrar e paginar aqui)
+  const [{ linhas: pagina_, contagem: n }, daReserva] = await Promise.all([
+    consultarEstoque({ termo: sp.q ?? "", ativo, filtro, skip, take }),
+    // "Onde está reservado": modal com as vendas/OS que seguram o produto
+    sp.reservas ? consultarEstoque({ termo: sp.q ?? "", ativo, ids: [sp.reservas], take: 1 }) : null,
+  ]);
+  const pct = (x: number) => (n.controladas ? (x / n.controladas) * 100 : 0);
+  const linhaRes = daReserva?.linhas[0];
   const docsRes = linhaRes ? await reservasDoProduto(linhaRes.id) : [];
   const fecharRes = urlCom(base, sp, { reservas: undefined });
   const cartao = (f: string) => ({ href: urlCom(base, sp, { f: sp.f === f ? undefined : f, p: undefined }), ativo: sp.f === f });
@@ -60,11 +52,11 @@ export default async function EstoquePage({ searchParams }: { searchParams: Prom
         </>} />
 
       <Resumo cartoes={[
-        { rotulo: "Produtos", valor: String(todas.length), legenda: `${controladas.length} com controle de estoque`, icone: "produtos", cor: "tinta", pct: 100, href: urlCom(base, sp, { f: undefined, p: undefined }), ativo: !sp.f },
-        { rotulo: "Em falta", valor: String(nFalta), legenda: "disponível zerado ou negativo", icone: "alerta", cor: "vermelho", pct: pct(nFalta), ...cartao("falta") },
-        { rotulo: "Abaixo do mínimo", valor: String(nAbaixo), legenda: "repor em breve", icone: "atrasado", cor: "amarelo", pct: pct(nAbaixo), ...cartao("abaixo") },
-        { rotulo: "Com reserva", valor: String(nRes), legenda: "separados para OS e vendas", icone: "hoje", cor: "azul", pct: pct(nRes), ...cartao("reservado") },
-        { rotulo: "Pedidos sem estoque", valor: String(nPend), legenda: "reservas aguardando compra", icone: "carrinho", cor: "roxo", pct: pct(nPend), ...cartao("pendente") },
+        { rotulo: "Produtos", valor: String(n.total), legenda: `${n.controladas} com controle de estoque`, icone: "produtos", cor: "tinta", pct: 100, href: urlCom(base, sp, { f: undefined, p: undefined }), ativo: !sp.f },
+        { rotulo: "Em falta", valor: String(n.falta), legenda: "disponível zerado ou negativo", icone: "alerta", cor: "vermelho", pct: pct(n.falta), ...cartao("falta") },
+        { rotulo: "Abaixo do mínimo", valor: String(n.abaixo), legenda: "repor em breve", icone: "atrasado", cor: "amarelo", pct: pct(n.abaixo), ...cartao("abaixo") },
+        { rotulo: "Com reserva", valor: String(n.reservado), legenda: "separados para OS e vendas", icone: "hoje", cor: "azul", pct: pct(n.reservado), ...cartao("reservado") },
+        { rotulo: "Pedidos sem estoque", valor: String(n.pendente), legenda: "reservas aguardando compra", icone: "carrinho", cor: "roxo", pct: pct(n.pendente), ...cartao("pendente") },
       ]} />
 
       <div className="cartao overflow-x-auto">
@@ -102,12 +94,7 @@ export default async function EstoquePage({ searchParams }: { searchParams: Prom
                     <div className="flex justify-end gap-1">
                       {(l.reservado > 0 || l.falta > 0) && <Link href={urlCom(base, sp, { reservas: l.id })} scroll={false} className="btn-icone text-amber-700" title="Onde está reservado"><Icone nome="hoje" size={13} /></Link>}
                       <Link href={`/estoque/produto/${l.id}`} className="btn-icone" title="Estoque do produto"><Icone nome="ver" size={13} /></Link>
-                      <Suspenso direita classe="btn-icone" botao={<Icone nome="opcoes" size={13} />}>
-                        <LinkSuspenso href={`/produtos/${l.id}?aba=movimentacoes`} icone="atualizar">Movimentações (kardex)</LinkSuspenso>
-                        <LinkSuspenso href={`/estoque/produto/${l.id}#entrada`} icone="mais">Dar entrada / saída</LinkSuspenso>
-                        <LinkSuspenso href={`/estoque/produto/${l.id}#transferir`} icone="transferir">Mudar de prateleira</LinkSuspenso>
-                        <LinkSuspenso href={`/produtos/${l.id}`} icone="produtos">Ver cadastro</LinkSuspenso>
-                      </Suspenso>
+                      <MenuEstoque id={l.id} />
                     </div>
                   </td>
                 </tr>
@@ -116,7 +103,7 @@ export default async function EstoquePage({ searchParams }: { searchParams: Prom
             {!pagina_.length && <tr><td colSpan={9} className="py-10 text-center text-slate-500">Nenhum produto encontrado.</td></tr>}
           </tbody>
         </table>
-        <Paginacao base={base} params={sp} total={linhas.length} pagina={pagina} porPagina={porPagina} />
+        <Paginacao base={base} params={sp} total={n.filtrados} pagina={pagina} porPagina={porPagina} />
       </div>
 
       {linhaRes && (

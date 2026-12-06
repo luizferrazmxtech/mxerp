@@ -372,7 +372,7 @@ cmd_status() {
 }
 
 # Só lê: o que está pesando agora (contêineres, banco, consultas lentas, tempo de cada tela, tabelas lidas inteiras).
-# Com "zerar", o medidor de telas recomeça a contagem depois de mostrar (para medir só o que vier a partir de agora).
+# Com "zerar", o medidor de telas e os contadores de leitura do banco recomeçam depois de mostrar (para medir só o que vier a partir de agora).
 cmd_diagnostico() {
   local zerar=""; [ "${1:-}" = zerar ] && zerar=zerar
   cmd_status
@@ -385,9 +385,14 @@ cmd_diagnostico() {
     echo; verde "$c: tempo de cada tela, por empresa (desde que o sistema dele subiu)"
     # o programa vai daqui (pasta do git) para dentro do contêiner: vale a versão baixada, mesmo antes do atualizar
     dc exec -T "app-$c" node --input-type=module - $zerar < "$VPS/scripts/desempenho.mjs" || echo "  (o sistema de $c não respondeu)"
-    echo; verde "$c: tabelas mais lidas sem índice (desde o último reinício do banco)"
-    psql_admin -d "$c" -c "select relname as tabela, n_live_tup as linhas, seq_scan as leituras_inteiras, seq_tup_read as linhas_lidas, idx_scan as pelo_indice, pg_size_pretty(pg_total_relation_size(relid)) as tamanho from pg_stat_user_tables order by seq_tup_read desc limit 12" </dev/null
+    # Estes contadores não zeram quando o banco reinicia: somam desde a data mostrada. Depois de uma versão que
+    # mexe em índices, "diagnostico zerar" recomeça a conta para aparecer só o comportamento novo.
+    local desde; desde=$(psql_admin -d "$c" -At -c "select coalesce(to_char(stats_reset at time zone 'America/Sao_Paulo','DD/MM/YYYY HH24:MI'),'a criação do banco') from pg_stat_database where datname='$c'" </dev/null)
+    echo; verde "$c: tabelas mais lidas sem índice (contando desde $desde)"
+    # tabela pequena lida inteira é normal e barata (ex.: Sessao, configurações): o que pesa é "linhas por leitura" alto em tabela grande
+    psql_admin -d "$c" -c "select relname as tabela, n_live_tup as linhas, seq_scan as leituras_inteiras, seq_tup_read as linhas_lidas, case when seq_scan > 0 then seq_tup_read / seq_scan else 0 end as linhas_por_leitura, idx_scan as pelo_indice, pg_size_pretty(pg_total_relation_size(relid)) as tamanho from pg_stat_user_tables order by seq_tup_read desc limit 12" </dev/null
     psql_admin -d "$c" -At -c "select 'acerto do cache: '||round(100.0*sum(blks_hit)/nullif(sum(blks_hit+blks_read),0),1)||'% (abaixo de 99% = falta memória no banco)' from pg_stat_database where datname='$c'" </dev/null
+    if [ -n "$zerar" ]; then psql_admin -d "$c" -At -c "select pg_stat_reset()" </dev/null >/dev/null && echo "  [leituras do banco zeradas agora]"; fi
   done
 }
 
@@ -427,6 +432,7 @@ MXERP na VPS — comandos (rode como root na pasta do sistema):
   ./vps/mxerp.sh instalar                       primeira instalação (cria a MXTECH)
   ./vps/mxerp.sh status                         clientes, situação, último backup, disco, memória e CPU de cada parte
   ./vps/mxerp.sh diagnostico [zerar]            (só lê) o que está pesando: tempo de cada tela por empresa, banco, consultas lentas
+                                                com "zerar", recomeça a contagem (tempos das telas e leituras do banco) depois de mostrar
   ./vps/mxerp.sh atualizar                      backup de todos + versão nova do GitHub, cliente por cliente (MXTECH primeiro)
   ./vps/mxerp.sh backup [CLIENTE]               cópia agora (de todos ou de um)
   ./vps/mxerp.sh restaurar CLIENTE ARQUIVO      volta uma cópia (também serve para trazer o banco do PC)

@@ -20,12 +20,16 @@ export function compararCodigo(a?: string | null, b?: string | null) {
 
 export type CategoriaArvore = { id: string; codigo: string | null; nome: string; tipo: TipoLancamento; grupoDre: GrupoDre; ativa: boolean; paiId: string | null; nivel: number; usos: number };
 
-/** Plano de contas em ordem de árvore (mãe seguida das filhas), com o nível para recuo na tela. */
-export async function planoDeContas(tx: Tx, filtro?: { tipo?: TipoLancamento; ativas?: boolean }) {
-  const todas = await tx.categoriaFinanceira.findMany({
-    where: { ...(filtro?.tipo ? { tipo: filtro.tipo } : {}), ...(filtro?.ativas ? { ativa: true } : {}) },
-    include: { _count: { select: { lancamentos: true, rateios: true } } },
-  });
+/**
+ * Plano de contas em ordem de árvore (mãe seguida das filhas), com o nível para recuo na tela.
+ * `semUsos`: para montar um seletor (filtro, formulário) não precisa de quantos lançamentos cada conta tem, e contar
+ * isso lê a tabela de lançamentos inteira; só a tela do plano de contas usa ("usos" vem 0).
+ */
+export async function planoDeContas(tx: Tx, filtro?: { tipo?: TipoLancamento; ativas?: boolean; semUsos?: boolean }) {
+  const where = { ...(filtro?.tipo ? { tipo: filtro.tipo } : {}), ...(filtro?.ativas ? { ativa: true } : {}) };
+  const todas = filtro?.semUsos
+    ? (await tx.categoriaFinanceira.findMany({ where })).map((c) => ({ ...c, _count: { lancamentos: 0, rateios: 0 } }))
+    : await tx.categoriaFinanceira.findMany({ where, include: { _count: { select: { lancamentos: true, rateios: true } } } });
   const ord = (a: (typeof todas)[number], b: (typeof todas)[number]) => compararCodigo(a.codigo, b.codigo) || a.nome.localeCompare(b.nome);
   const ids = new Set(todas.map((c) => c.id));
   const out: CategoriaArvore[] = [];

@@ -67,7 +67,9 @@ export function CurvaAbc({ linhas, resumo, hrefClasse, classe, unidade }: {
   const n = linhas.length;
   const x = (i: number) => E + (n ? (i / n) * (L - E - D) : 0);
   const y = (v: number) => T + (1 - v) * (A - T - B);
-  const pontos = [`${x(0)},${y(0)}`, ...linhas.map((l, i) => `${x(i + 1)},${y(l.acumulado)}`)].join(" ");
+  // a linha tem 640 px de largura: com milhares de itens desenha um ponto a cada tantos (e sempre o último)
+  const passo = Math.max(1, Math.ceil(n / 400));
+  const pontos = [`${x(0)},${y(0)}`, ...linhas.flatMap((l, i) => ((i + 1) % passo === 0 || i === n - 1 ? [`${x(i + 1)},${y(l.acumulado)}`] : []))].join(" ");
   let ini = 0;
   const faixas = resumo.map((r) => { const f = { ...r, de: ini, ate: ini + r.itens }; ini += r.itens; return f; });
   return (
@@ -94,8 +96,8 @@ export function CurvaAbc({ linhas, resumo, hrefClasse, classe, unidade }: {
             </g>
           ))}
           <polyline points={pontos} fill="none" stroke="#018e83" strokeWidth={2} />
-          {linhas.map((l, i) => (
-            <circle key={i} cx={x(i + 1)} cy={y(l.acumulado)} r={n > 60 ? 0 : 3} fill="#018e83">
+          {n <= 60 && linhas.map((l, i) => (
+            <circle key={i} cx={x(i + 1)} cy={y(l.acumulado)} r={3} fill="#018e83">
               <title>{`${i + 1}º ${l.rotulo}\nAcumulado: ${Math.round(l.acumulado * 1000) / 10}%`}</title>
             </circle>
           ))}

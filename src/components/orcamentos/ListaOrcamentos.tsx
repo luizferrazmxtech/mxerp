@@ -1,16 +1,16 @@
 import Link from "@/components/Link";
+import { centrosDeCustoUsados } from "@/lib/documentos/centros";
 import { prisma } from "@/lib/db";
 import { usuarioAtual } from "@/lib/auth/atual";
 import { cor, ordemOrcamentos, whereOrcamentos, type ParamsOrcamentos } from "@/lib/orcamentos/orcamentos";
-import { clonarOrcamentoAcao, excluirOrcamentoAcao, excluirOrcamentosAcao, gerarOsAcao, gerarVendaAcao, situacaoEmMassaAcao } from "@/lib/orcamentos/acoes";
+import { excluirOrcamentosAcao, situacaoEmMassaAcao } from "@/lib/orcamentos/acoes";
 import { colunasVisiveis } from "@/lib/ui/colunas";
 import { brl, num2 } from "@/lib/ui/format";
 import { Pagina } from "@/components/ui/Pagina";
 import { LinkSuspenso, urlCom } from "@/components/ui/BarraLista";
 import GerenciarColunas from "@/components/ui/GerenciarColunas";
 import Paginacao, { Ordenar, lerPagina } from "@/components/ui/Paginacao";
-import BotaoExcluir from "@/components/ui/BotaoExcluir";
-import BotaoAcao from "@/components/ui/BotaoAcao";
+import MenuOrcamento from "./MenuOrcamento";
 import Suspenso from "@/components/ui/Suspenso";
 import FormSelecao from "@/components/ui/FormSelecao";
 import SeletorPeriodo from "@/components/ui/SeletorPeriodo";
@@ -37,16 +37,16 @@ export default async function ListaOrcamentos({ sp }: { sp: ParamsOrcamentos }) 
   const verResumo = !!u && (await pode(u.papel, "listas.resumo"));
   const where = await whereOrcamentos(sp);
   const { pagina, porPagina, skip, take } = lerPagina(sp);
-  const [lista, total, soma, situacoes, empresas, cliente, produto, servico] = await Promise.all([
+  const [lista, soma, situacoes, empresas, cliente, produto, servico] = await Promise.all([
     prisma.orcamento.findMany({ where, orderBy: ordemOrcamentos(sp.o), skip, take, include: { cliente: { select: { id: true, nome: true, fantasia: true } }, situacao: true, _count: { select: { produtos: true, servicos: true } } } }),
-    prisma.orcamento.count({ where }),
-    prisma.orcamento.aggregate({ where, _sum: { total: true } }),
+    prisma.orcamento.aggregate({ where, _sum: { total: true }, _count: true }), // quantidade e soma na mesma consulta
     prisma.situacaoOrcamento.findMany({ orderBy: { ordem: "asc" } }),
     prisma.empresa.findMany({ select: { id: true, nomeFantasia: true, razaoSocial: true } }),
     sp.cli ? prisma.pessoa.findUnique({ where: { id: sp.cli }, select: { id: true, nome: true } }) : null,
     sp.prod ? prisma.produto.findUnique({ where: { id: sp.prod }, select: { id: true, nome: true } }) : null,
     sp.serv ? prisma.servico.findUnique({ where: { id: sp.serv }, select: { id: true, nome: true } }) : null,
   ]);
+  const total = soma._count;
   // venda/OS já geradas pelos orçamentos da página (o ⋮ mostra "Ver venda"/"Ver OS" no lugar de gerar de novo)
   const [vendasGer, osGer] = await Promise.all([
     prisma.venda.findMany({ where: { id: { in: lista.flatMap((o) => (o.vendaId ? [o.vendaId] : [])) } }, select: { id: true, numero: true } }),
@@ -54,7 +54,7 @@ export default async function ListaOrcamentos({ sp }: { sp: ParamsOrcamentos }) 
   ]);
   const vendaDe = (o: { vendaId: string | null }) => vendasGer.find((v) => v.id === o.vendaId);
   const osDe = (o: { osId: string | null }) => osGer.find((v) => v.id === o.osId);
-  const centros = (await prisma.orcamento.findMany({ where: { centroCusto: { not: null } }, distinct: ["centroCusto"], select: { centroCusto: true } })).map((x) => x.centroCusto!);
+  const centros = await centrosDeCustoUsados("orcamento");
   const vis = colunasVisiveis(u?.preferencias, base, COLUNAS, ["numero", "cliente", "data", "situacao", "conteudo", "valor"]);
   const tem = (c: string) => vis.includes(c);
   const loja = (id: string | null) => { const e = empresas.find((x) => x.id === id) ?? empresas[0]; return e ? e.nomeFantasia || e.razaoSocial : ""; };
@@ -108,18 +108,10 @@ export default async function ListaOrcamentos({ sp }: { sp: ParamsOrcamentos }) 
                   <div className="flex justify-end gap-1">
                     <Link href={`/orcamentos/${o.id}`} className="btn-icone" title="Visualizar"><Icone nome="ver" size={13} /></Link>
                     <Link href={`/orcamentos/${o.id}/editar`} className="btn-icone" title="Editar"><Icone nome="editar" size={13} /></Link>
-                    <Suspenso direita classe="btn-icone" botao={<Icone nome="opcoes" size={13} />}>
-                      <a href={`/proposta/${o.token}`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="olho" size={15} /> Ver proposta</a>
-                      <LinkSuspenso href={urlCom(base, sp, { situacao: o.id })} icone="atualizar">Alterar situação</LinkSuspenso>
-                      {venda ? <LinkSuspenso href={`/vendas/${venda.id}`} icone="carrinho">Ver venda nº {venda.numero}</LinkSuspenso>
-                        : <BotaoAcao acao={gerarVendaAcao.bind(null, o.id)} icone="carrinho" confirmar={`Gerar a venda do orçamento nº ${o.numero}? O orçamento passa para concretizado e os produtos ficam reservados no estoque.`}>Gerar venda</BotaoAcao>}
-                      {os ? <LinkSuspenso href={`/os/${os.id}`} icone="os">Ver OS nº {os.numero}</LinkSuspenso>
-                        : <BotaoAcao acao={gerarOsAcao.bind(null, o.id)} icone="os" confirmar={`Gerar uma OS do orçamento nº ${o.numero}? O orçamento passa para concretizado e a OS leva o cliente, os itens e os valores.`}>Gerar OS</BotaoAcao>}
-                      <a href={`/orcamentos/${o.id}/imprimir`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="imprimir" size={15} /> Imprimir</a>
-                      <LinkSuspenso href={`/orcamentos/${o.id}?compartilhar=1`} icone="compartilhar">Compartilhar</LinkSuspenso>
-                      <BotaoAcao acao={clonarOrcamentoAcao.bind(null, o.id)} icone="copiar">Gerar cópia</BotaoAcao>
-                      <BotaoExcluir acao={excluirOrcamentoAcao.bind(null, o.id)} pergunta={`Excluir o orçamento nº ${o.numero}?`} rotulo="Excluir" />
-                    </Suspenso>
+                    <MenuOrcamento o={{
+                      id: o.id, n: o.numero, tk: o.token, sit: urlCom(base, sp, { situacao: o.id }),
+                      ...(venda ? { venda: [venda.id, venda.numero] as [string, number] } : {}), ...(os ? { os: [os.id, os.numero] as [string, number] } : {}),
+                    }} />
                   </div>
                 </td>
               </tr>

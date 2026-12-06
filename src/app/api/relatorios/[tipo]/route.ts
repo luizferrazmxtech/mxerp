@@ -1,4 +1,4 @@
-import ExcelJS from "exceljs";
+import { baixarXlsx, planilha } from "@/lib/exportar/planilha";
 import { curvaAbc, duracao, relatorioComissoes, relatorioLucro, tempoOs, type AgruparLucro, type CriterioAbc } from "@/lib/relatorios/relatorios";
 import { periodoRelatorio } from "@/lib/relatorios/periodo";
 import { textoPrazo } from "@/lib/os/prazo";
@@ -12,7 +12,6 @@ const n = (v: number) => v.toFixed(2).replace(".", ",");
 const esc = (v: unknown) => { const s = String(v ?? ""); return /[;"\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; };
 const dia = (d: Date) => d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo" });
 const r2 = (v: number) => Math.round(v * 100) / 100;
-const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
 const TITULOS: Record<string, string> = { lucro: "Lucro", "curva-abc": "Curva ABC", comissoes: "Comissões", "tempo-os": "Tempo das OS", transferencias: "Transferências" };
 
 type Celula = string | number | null | undefined;
@@ -52,19 +51,21 @@ export async function GET(req: Request, { params }: { params: Promise<{ tipo: st
   } else return new Response("relatório desconhecido", { status: 404 });
 
   if (sp.formato === "xlsx") {
-    const wb = new ExcelJS.Workbook();
-    const ws = wb.addWorksheet(TITULOS[tipo] ?? tipo);
-    ws.addRow([`${TITULOS[tipo] ?? tipo} · ${per.rotulo}`]).font = { bold: true, size: 13 };
-    ws.addRow([]);
-    ws.addRow(cab).font = { bold: true };
-    for (const l of linhas) ws.addRow(l.map((c) => c ?? ""));
-    ws.columns.forEach((c, i) => {
-      c.width = Math.min(45, Math.max(10, cab[i]?.length ?? 10, ...linhas.slice(0, 200).map((l) => String(l[i] ?? "").length + 2)));
-      if (linhas.some((l) => typeof l[i] === "number" && !Number.isInteger(l[i]))) c.numFmt = "#,##0.00";
-    });
-    ws.views = [{ state: "frozen", ySplit: 3 }];
-    const buf = await wb.xlsx.writeBuffer();
-    return new Response(buf as ArrayBuffer, { headers: { "Content-Type": XLSX, "Content-Disposition": `attachment; filename="${tipo}.xlsx"` } });
+    const buf = await planilha(TITULOS[tipo] ?? tipo, (ws) => {
+      // larguras e formato de número de cada coluna vêm antes das linhas (a planilha é escrita em fluxo)
+      ws.columns = cab.map((titulo, i) => ({
+        width: Math.min(45, Math.max(10, titulo?.length ?? 10, ...linhas.slice(0, 200).map((l) => String(l[i] ?? "").length + 2))),
+        ...(linhas.some((l) => typeof l[i] === "number" && !Number.isInteger(l[i])) ? { style: { numFmt: "#,##0.00" } } : {}),
+      }));
+      const titulo = ws.addRow([`${TITULOS[tipo] ?? tipo} · ${per.rotulo}`]);
+      titulo.font = { bold: true, size: 13 };
+      titulo.commit();
+      ws.addRow([]).commit();
+      const cabecalho = ws.addRow(cab);
+      cabecalho.font = { bold: true };
+      cabecalho.commit();
+    }, linhas, { congelarAte: 3 });
+    return baixarXlsx(buf, `${tipo}.xlsx`);
   }
   const csv = "﻿" + [cab, ...linhas].map((l) => l.map((c) => (typeof c === "number" ? (Number.isInteger(c) ? String(c) : n(c)) : esc(c))).join(";")).join("\r\n");
   return new Response(csv, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="${tipo}.csv"` } });

@@ -77,8 +77,14 @@ export async function fluxoCaixa(f: FiltroFluxo) {
   // dia a dia: saldo realizado no fim de cada dia e saldo previsto (realizado + em aberto até o dia)
   const dias: { dia: Date; entradas: number; saidas: number; saldo: number; previsto: number; linhas: LinhaFluxo[] }[] = [];
   let sr = saldoAnterior, sp = saldoAnterior;
+  // lançamentos de cada dia separados numa passada só (antes relia todos os lançamentos do período para cada dia)
+  const porDia = new Map<number, LinhaFluxo[]>();
+  for (const l of linhas) {
+    const t = l.data.getTime(), g = porDia.get(t);
+    if (g) g.push(l); else porDia.set(t, [l]);
+  }
   for (let d = f.de; d <= f.ate; d = somarDias(d, 1)) {
-    const doDia = linhas.filter((l) => l.data.getTime() === d.getTime());
+    const doDia = porDia.get(d.getTime()) ?? [];
     const ent = doDia.filter((l) => l.tipo === "RECEBER"), sai = doDia.filter((l) => l.tipo === "PAGAR");
     const delta = (ls: LinhaFluxo[]) => ls.reduce((s, l) => s + (l.tipo === "RECEBER" ? l.valor : -l.valor), 0);
     sr += delta(doDia.filter((l) => l.realizado));

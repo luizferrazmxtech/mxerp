@@ -4,16 +4,15 @@ import { usuarioAtual } from "@/lib/auth/atual";
 import { whereProdutos, ordemProdutos, type ParamsLista } from "@/lib/itens/filtros";
 import { situacaoAtivo } from "@/lib/itens/ativos";
 import { estoquesDe } from "@/lib/itens/produtos";
-import { ajustarProdutosAcao, ajustarValoresAcao, clonarProdutoAcao, excluirProdutoAcao, excluirProdutosAcao } from "@/lib/itens/acoes";
+import { ajustarProdutosAcao, ajustarValoresAcao, excluirProdutosAcao } from "@/lib/itens/acoes";
 import { colunasVisiveis } from "@/lib/ui/colunas";
-import { dataSP, num2, qtd } from "@/lib/ui/format";
+import { dataSP, num2 } from "@/lib/ui/format";
 import { Pagina } from "@/components/ui/Pagina";
 import BarraCadastro from "@/components/ui/BarraCadastro";
 import { LinkSuspenso, urlCom } from "@/components/ui/BarraLista";
 import GerenciarColunas from "@/components/ui/GerenciarColunas";
 import Paginacao, { Ordenar, lerPagina } from "@/components/ui/Paginacao";
-import BotaoExcluir from "@/components/ui/BotaoExcluir";
-import Suspenso from "@/components/ui/Suspenso";
+import MenuProduto from "@/components/itens/MenuProduto";
 import FormSelecao, { FormAcao } from "@/components/ui/FormSelecao";
 import Icone from "@/components/Icone";
 import BuscaFornecedor from "@/components/itens/BuscaFornecedor";
@@ -75,12 +74,7 @@ export default async function Produtos({ searchParams }: { searchParams: Promise
                     {e.reservado > 0 && <Link href={`/produtos/${p.id}?aba=estoque#reservas`} className="btn-icone text-amber-700" title="Onde está reservado"><Icone nome="hoje" size={13} /></Link>}
                     <Link href={`/produtos/${p.id}`} className="btn-icone" title="Visualizar"><Icone nome="ver" size={13} /></Link>
                     <Link href={`/produtos/${p.id}/editar`} className="btn-icone" title="Editar"><Icone nome="editar" size={13} /></Link>
-                    <Suspenso direita classe="btn-icone" botao={<Icone nome="opcoes" size={13} />}>
-                      <LinkSuspenso href={`/produtos/${p.id}?aba=movimentacoes`} icone="atualizar">Movimentações de estoque</LinkSuspenso>
-                      <LinkSuspenso href={`/produtos/${p.id}?aba=historico`} icone="relogio">Histórico de valores</LinkSuspenso>
-                      <form action={clonarProdutoAcao.bind(null, p.id)}><button className="flex w-full items-center gap-2 px-3 py-[7px] text-left hover:bg-slate-100"><Icone nome="copiar" size={15} /> Clonar produto</button></form>
-                      <BotaoExcluir acao={excluirProdutoAcao.bind(null, p.id)} pergunta={`Excluir ${p.nome}?`} rotulo="Excluir" />
-                    </Suspenso>
+                    <MenuProduto id={p.id} nome={p.nome} />
                   </div>
                 </td>
               </tr>

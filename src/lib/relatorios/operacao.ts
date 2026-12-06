@@ -52,7 +52,8 @@ export async function osPorTecnicoEEquipamento(p: Periodo) {
     SELECT MODE() WITHIN GROUP (ORDER BY TRIM(e.equipamento)) equipamento, COUNT(DISTINCT o.id)::int os,
            COUNT(DISTINCT o.id) FILTER (WHERE o.situacao IN ('CONCLUIDA','FATURADA'))::int concluidas
       FROM "OsEquipamento" e JOIN "OrdemServico" o ON o.id = e."osId"
-     WHERE (o.entrada AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date >= ${p.de}::date
+     WHERE o.entrada >= ${somarDias(p.de, -1)} AND o.entrada < ${somarDias(fim, 1)} -- corte largo pelo índice; o dia exato (de São Paulo) vem abaixo
+       AND (o.entrada AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date >= ${p.de}::date
        AND (o.entrada AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')::date < ${fim}::date
        AND o.situacao <> 'CANCELADA' AND TRIM(e.equipamento) <> '' ${lo}
      GROUP BY LOWER(TRIM(e.equipamento)) ORDER BY 2 DESC, 1 LIMIT 12`;

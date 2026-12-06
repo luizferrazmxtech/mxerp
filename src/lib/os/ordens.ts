@@ -21,6 +21,7 @@ import { estadoEstoque } from "@/lib/os/os";
 import { resumoAlteracoes } from "@/lib/os/alteracoes";
 import { trocarClienteDasContas } from "@/lib/financeiro/clienteDasContas";
 import { cadaPalavra, contem, numeroPalavra } from "@/lib/busca/palavras";
+import { daPessoa, type PessoasDaBusca } from "@/lib/busca/pessoas";
 
 /**
  * Ordem de serviço completa (padrão Gestão Click). A situação configurável decide o estoque
@@ -454,7 +455,8 @@ export async function clonarOrdem(id: string, u: Usuario) {
 export type ParamsOs = Record<string, string | undefined>;
 
 /** Filtros da lista e do kanban: período (pela entrada), busca simples e busca avançada do Gestão Click. */
-export function whereOrdens(sp: ParamsOs): Prisma.OrdemServicoWhereInput {
+/** `pessoas`: clientes já achados para as palavras de sp.q (pessoasDaBusca), para a busca não abrir o cliente de cada OS. */
+export function whereOrdens(sp: ParamsOs, pessoas?: PessoasDaBusca): Prisma.OrdemServicoWhereInput {
   const w: Prisma.OrdemServicoWhereInput[] = [];
   const buscando = !!(sp.s === "abertas" || sp.q || sp.codigo || sp.de || sp.ate || sp.sde || sp.sate || sp.cli || sp.eq || sp.marca || sp.modelo || sp.serie || sp.visita);
   const per = buscando && !sp.periodo ? null : periodoDia(sp.periodo, sp.pde, sp.pate);
@@ -463,9 +465,8 @@ export function whereOrdens(sp: ParamsOs): Prisma.OrdemServicoWhereInput {
   const ini = (s: string) => new Date(`${s}T00:00:00-03:00`), fim = (s: string) => new Date(`${s}T23:59:59.999-03:00`);
   // cada palavra em qualquer ordem: nº da OS, cliente, equipamento (nome, marca, modelo, série) e descrição da visita
   w.push(...cadaPalavra(sp.q, (p): Prisma.OrdemServicoWhereInput[] => {
-    const num = numeroPalavra(p), d = p.replace(/\D/g, "");
-    return [...(num ? [{ numero: num }] : []), { cliente: { nome: contem(p) } }, { cliente: { fantasia: contem(p) } },
-      ...(d.length >= 3 ? [{ cliente: { documento: { contains: d } } }] : []),
+    const num = numeroPalavra(p);
+    return [...(num ? [{ numero: num }] : []), ...daPessoa<Prisma.OrdemServicoWhereInput>(pessoas, p, "clienteId", "cliente"),
       { equipamentos: { some: { OR: [{ equipamento: contem(p) }, { marca: contem(p) }, { modelo: contem(p) }, { serie: contem(p) }] } } },
       { descricaoVisita: contem(p) }];
   }));

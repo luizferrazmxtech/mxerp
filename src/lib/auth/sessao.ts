@@ -9,6 +9,10 @@ const hash = (t: string) => createHash("sha256").update(t).digest("hex");
 
 export async function criarSessao(usuarioId: string, ip?: string | null) {
   const token = randomBytes(32).toString("base64url");
+  // Sessão vencida não serve para mais nada e nunca era apagada: a tabela, lida a cada tela, só crescia (uma linha
+  // por entrada no sistema, para sempre). A cada entrada saem as vencidas há mais de um dia. Se falhar, não impede
+  // ninguém de entrar.
+  await prisma.sessao.deleteMany({ where: { expira: { lt: new Date(Date.now() - 86400000) } } }).catch(() => {});
   await prisma.sessao.create({ data: { tokenHash: hash(token), usuarioId, ip: ip ?? null, expira: new Date(Date.now() + DURACAO_MS) } });
   return token;
 }

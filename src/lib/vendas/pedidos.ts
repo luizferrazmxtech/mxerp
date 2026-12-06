@@ -13,6 +13,7 @@ import { diaSP, parseDia, periodoDia } from "@/lib/datas";
 import { descontoLinha, linhasProdutos, lerNumero, subtotalProduto, subtotalServico, totais, type DadosOrcamento } from "@/lib/orcamentos/tipos";
 import { produtoAvulsoId } from "@/lib/itens/avulso";
 import { cadaPalavra, contem, numeroPalavra } from "@/lib/busca/palavras";
+import { daPessoa, pessoasDaBusca } from "@/lib/busca/pessoas";
 import { liberarOrcamentos, previaOrcamentos } from "@/lib/orcamentos/vinculos";
 import { ATIVOS as BOLETOS_ATIVOS } from "@/lib/financeiro/boletos";
 import { tituloAgrupado } from "@/lib/financeiro/agrupar";
@@ -484,10 +485,10 @@ export async function whereVendas(tipo: "PEDIDO" | "SERVICO" | "BALCAO", sp: Par
   const H = 3 * 3600_000;
   if (per) w.push({ data: { gte: new Date(per.de.getTime() + H), lt: new Date(per.ate.getTime() + 86400_000 + H) } });
   // cada palavra em qualquer ordem: nº da venda, cliente (nome, fantasia, CPF/CNPJ) ou produto/serviço vendido
+  const pessoas = await pessoasDaBusca(sp.q);
   w.push(...cadaPalavra(sp.q, (p): Prisma.VendaWhereInput[] => {
-    const num = numeroPalavra(p), d = p.replace(/\D/g, "");
-    return [...(num ? [{ numero: num }] : []), { cliente: { nome: contem(p) } }, { cliente: { fantasia: contem(p) } },
-      ...(d.length >= 3 ? [{ cliente: { documento: { contains: d } } }] : []),
+    const num = numeroPalavra(p);
+    return [...(num ? [{ numero: num }] : []), ...daPessoa<Prisma.VendaWhereInput>(pessoas, p, "clienteId", "cliente"),
       { itens: { some: { produto: { nome: contem(p) } } } }, { itens: { some: { descricao: contem(p) } } }, { servicos: { some: { servico: { nome: contem(p) } } } }];
   }));
   if (sp.codigo) w.push({ numero: Number(sp.codigo) || -1 });
@@ -507,11 +508,15 @@ export async function whereVendas(tipo: "PEDIDO" | "SERVICO" | "BALCAO", sp: Par
 export function ordemVendas(o?: string): Prisma.VendaOrderByWithRelationInput[] {
   const dir = o?.startsWith("-") ? "desc" : o ? "asc" : "desc";
   const c = o?.replace(/^-/, "");
-  if (c === "cliente") return [{ cliente: { nome: dir } }];
-  if (c === "data") return [{ data: dir }, { numero: dir }];
-  if (c === "valor") return [{ total: dir }];
-  if (c === "situacao") return [{ situacaoCfg: { nome: dir } }];
-  if (c === "numero") return [{ numero: dir }];
+  // Desempate fixo (nº e, por fim, o id): sem ele o banco devolve as empatadas em qualquer ordem, e uma venda
+  // podia repetir ou faltar ao trocar de página (mesmo cliente, mesmo valor, mesma situação…).
+  const id: Prisma.VendaOrderByWithRelationInput = { id: "asc" };
+  const empate = [{ numero: "desc" as const }, id];
+  if (c === "cliente") return [{ cliente: { nome: dir } }, ...empate];
+  if (c === "data") return [{ data: dir }, { numero: dir }, id];
+  if (c === "valor") return [{ total: dir }, ...empate];
+  if (c === "situacao") return [{ situacaoCfg: { nome: dir } }, ...empate];
+  if (c === "numero") return [{ numero: dir }, id];
   // padrão: as mais novas primeiro, pela data (vendas da outra empresa renumeradas na migração ficam no lugar certo)
-  return [{ data: dir }, { numero: dir }];
+  return [{ data: dir }, { numero: dir }, id];
 }

@@ -156,7 +156,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
         <Kpi icone="relogio" cor={d.os.atrasadas ? C.laranja : C.cinza} titulo="OS atrasadas" valor={d.os.atrasadas.toLocaleString("pt-BR")} href="/os/painel"
           legenda="a saída prevista já passou" />
         <Kpi icone="alerta" cor={d.os.comFalta ? C.vermelho : C.cinza} titulo="OS com peça em falta" valor={d.os.comFalta.toLocaleString("pt-BR")} href="/os?periodo=todos&falta=1"
-          legenda={`${plural(d.estoque.falta.length, "produto para comprar", "produtos para comprar")}`} />
+          legenda={`${plural(d.estoque.nFalta, "produto para comprar", "produtos para comprar")}`} />
         <Kpi icone="gerenciar" cor={C.azul} titulo="Orçamentos em aberto" valor={d.orcamentos.n30.toLocaleString("pt-BR")} href="/orcamentos"
           legenda={numeros ? `${brl(d.orcamentos.total30)} nos últimos 30 dias` : "dos últimos 30 dias"} />
         {fin && (
@@ -243,7 +243,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
 
         <Quadro icone="estoque" titulo={<>Peças para <b>comprar</b></>} subtitulo="Pedidas em OS ou vendas sem estoque, e produtos abaixo do estoque mínimo."
           acoes={<Link href="/estoque" className="btn-sec !py-1 text-[12px]"><Icone nome="estoque" size={13} /> Estoque</Link>}>
-          {d.estoque.falta.length || d.estoque.baixo.length ? (
+          {d.estoque.nFalta || d.estoque.nBaixo ? (
             <table className="tabela -mx-4 -mt-4 w-[calc(100%+2rem)]">
               <thead><tr><th>Produto</th><th className="text-right">Falta</th><th>Motivo</th></tr></thead>
               <tbody>
@@ -264,13 +264,13 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
               </tbody>
             </table>
           ) : <Vazio>Nenhuma peça em falta e nenhum produto abaixo do mínimo.</Vazio>}
-          {(d.estoque.falta.length > 8 || d.estoque.baixo.length > 0) && (
+          {(d.estoque.nFalta > 8 || d.estoque.nBaixo > 0) && (
             <p className="mt-3 text-[12px] text-slate-500">
-              {d.estoque.falta.length > 8 && <>Mais {d.estoque.falta.length - 8} produtos em falta. </>}
-              {d.estoque.baixo.length > 0 && <>{plural(d.estoque.baixo.length, "produto abaixo", "produtos abaixo")} do estoque mínimo.</>}
+              {d.estoque.nFalta > 8 && <>Mais {d.estoque.nFalta - 8} produtos em falta. </>}
+              {d.estoque.nBaixo > 0 && <>{plural(d.estoque.nBaixo, "produto abaixo", "produtos abaixo")} do estoque mínimo.</>}
             </p>
           )}
-          {!d.estoque.baixo.length && <p className="mt-3 text-[11px] text-slate-400">Dica: preencha o estoque mínimo no cadastro do produto para ele aparecer aqui quando estiver acabando.</p>}
+          {!d.estoque.nBaixo && <p className="mt-3 text-[11px] text-slate-400">Dica: preencha o estoque mínimo no cadastro do produto para ele aparecer aqui quando estiver acabando.</p>}
         </Quadro>
 
         {gerencial && <Quadro icone="gerenciar" titulo={<>Orçamentos em <b>aberto</b></>} subtitulo="Os mais recentes que ainda não viraram venda nem OS."

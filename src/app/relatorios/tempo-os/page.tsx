@@ -5,6 +5,7 @@ import { BarrasH } from "@/components/relatorios/Graficos";
 import { Pagina } from "@/components/ui/Pagina";
 import { BarraRelatorio, Kpi } from "@/components/relatorios/Barra";
 import { dataHora } from "@/lib/ui/format";
+import Paginacao, { paginar } from "@/components/ui/Paginacao";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Situação × tempo das OS" };
@@ -13,12 +14,14 @@ export default async function TempoOs({ searchParams }: { searchParams: Promise<
   const sp = await searchParams;
   const per = periodoRelatorio(sp);
   const params = paramsDe(sp);
+  const barra = paramsDe({ ...sp, p: undefined });
   const r = await tempoOs(per);
+  const pg = paginar(r.linhas, sp);
   const gargalo = r.situacoes[0];
   const totalSit = r.situacoes.reduce((t, s) => t + s.horas, 0);
   return (
     <Pagina titulo="Situação × tempo das OS" icone="relogio" trilha={[{ rotulo: "Relatórios", href: "/relatorios" }, { rotulo: "Tempo das OS" }]}>
-      <BarraRelatorio base="/relatorios/tempo-os" params={params} csv={`/api/relatorios/tempo-os?${new URLSearchParams(params)}`} />
+      <BarraRelatorio base="/relatorios/tempo-os" params={barra} csv={`/api/relatorios/tempo-os?${new URLSearchParams(params)}`} />
       <p className="mb-2 text-[12px] text-slate-500">{per.rotulo} · OS concluídas ou faturadas com saída no período · tempo corrido (inclui noites e fins de semana)</p>
       <div className="mb-3 grid gap-3 md:grid-cols-4">
         <Kpi rotulo="OS entregues" valor={String(r.resumo.os)} />
@@ -51,7 +54,7 @@ export default async function TempoOs({ searchParams }: { searchParams: Promise<
         <table className="tabela">
           <thead><tr><th>OS</th><th>Cliente</th><th>Técnico</th><th>Entrada</th><th>Saída</th><th className="text-right">Tempo</th><th>Previsão</th></tr></thead>
           <tbody>
-            {r.linhas.map((l) => (
+            {pg.linhas.map((l) => (
               <tr key={l.id}>
                 <td><Link href={`/os/${l.id}`} className="text-marca hover:underline">nº {l.numero}</Link></td><td>{l.cliente}</td><td>{l.tecnico}</td>
                 <td>{dataHora(l.entrada)}</td><td>{dataHora(l.saida)}</td><td className="text-right">{duracao(l.horas)}</td>
@@ -61,6 +64,7 @@ export default async function TempoOs({ searchParams }: { searchParams: Promise<
             {!r.linhas.length && <tr><td colSpan={7} className="py-8 text-center text-slate-500">Nenhuma OS entregue no período.</td></tr>}
           </tbody>
         </table>
+        <Paginacao base="/relatorios/tempo-os" params={params} {...pg} />
       </div>
     </Pagina>
   );

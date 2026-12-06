@@ -82,3 +82,15 @@ export async function reservasDosProdutos(produtoIds: string[]): Promise<Map<str
 export async function reservasDoProduto(produtoId: string) {
   return (await reservasDosProdutos([produtoId])).get(produtoId) ?? [];
 }
+
+/**
+ * Ids das OS com peça em falta (reserva ativa sem local). SQL escrito à mão de propósito: com 'ATIVA' no texto o
+ * banco usa o índice só das reservas em falta (Reserva_falta_idx); pelo Prisma a situação vai como parâmetro e
+ * ele lê a tabela de reservas inteira, que guarda para sempre as já baixadas. A reserva em falta não tem empresa:
+ * quem chama filtra pelas OS da empresa atual.
+ */
+export async function osComPecaEmFalta(): Promise<string[]> {
+  const r = await prisma.$queryRaw<{ id: string }[]>`
+    SELECT DISTINCT "origemId" id FROM "Reserva" WHERE status = 'ATIVA' AND "localId" IS NULL AND "origemTipo" = 'OS'`;
+  return r.map((x) => x.id);
+}

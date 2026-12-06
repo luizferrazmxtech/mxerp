@@ -9,6 +9,7 @@ import { BarrasH } from "@/components/relatorios/Graficos";
 import { rotuloMesCurto } from "@/lib/datas";
 import { urlCom } from "@/components/ui/BarraLista";
 import { atrasada, textoPrazo } from "@/lib/os/prazo";
+import Paginacao, { paginar } from "@/components/ui/Paginacao";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Lucro das vendas e OS" };
@@ -20,11 +21,13 @@ export default async function Lucro({ searchParams }: { searchParams: Promise<Re
   const per = periodoRelatorio(sp);
   const por = (POR.find(([k]) => k === sp.por)?.[0] ?? "documento") as AgruparLucro;
   const params = paramsDe(sp);
+  const barra = paramsDe({ ...sp, p: undefined }); // trocar de visão ou de período volta para a primeira página
   const r = await relatorioLucro(per, por, { vendedorId: sp.vendedor || undefined });
   const t = r.totais;
+  const pg = paginar(r.linhas, sp);
   return (
     <Pagina titulo="Lucro das vendas e OS" icone="dinheiro" trilha={[{ rotulo: "Relatórios", href: "/relatorios" }, { rotulo: "Lucro" }]}>
-      <BarraRelatorio base="/relatorios/lucro" params={params} opcoes={[{ chave: "por", padrao: "documento", valores: POR }]} csv={`/api/relatorios/lucro?${new URLSearchParams(params)}`} />
+      <BarraRelatorio base="/relatorios/lucro" params={barra} opcoes={[{ chave: "por", padrao: "documento", valores: POR }]} csv={`/api/relatorios/lucro?${new URLSearchParams(params)}`} />
       <p className="mb-2 text-[12px] text-slate-500">{per.rotulo} · vendas concretizadas e OS concluídas/faturadas · receita com o desconto geral rateado, sem frete · custo = custo das peças gravado na venda/OS</p>
       <div className="mb-3 grid gap-3 md:grid-cols-4">
         <Kpi rotulo="Valor vendido" valor={brl(t.receita)} dica={`${t.documentos} documentos · ticket médio ${brl(t.ticket)}`} />
@@ -58,7 +61,7 @@ export default async function Lucro({ searchParams }: { searchParams: Promise<Re
         <table className="tabela">
           <thead><tr><th>{POR.find(([k]) => k === por)![1].replace("Por ", "").replace(/^./, (c) => c.toUpperCase())}</th>{por === "documento" && <th>Prazo da OS</th>}{por !== "documento" && <th className="text-right">Docs</th>}{(por === "produto" || por === "servico") && <th className="text-right">Qtd</th>}<th className="text-right">Receita</th><th className="text-right">Custo</th><th className="text-right">Lucro</th><th className="text-right">Margem</th></tr></thead>
           <tbody>
-            {r.linhas.map((l) => (
+            {pg.linhas.map((l) => (
               <tr key={l.chave}>
                 <td>{l.href ? <Link href={l.href} className="text-marca hover:underline">{l.rotulo}</Link> : l.rotulo}{l.detalhe && <span className="ml-2 text-[12px] text-slate-500">{l.detalhe}</span>}</td>
                 {por === "documento" && <td className={`whitespace-nowrap text-[12px] ${l.prazo && atrasada(l.prazo) ? "font-semibold text-amber-700" : "text-slate-500"}`}>{l.prazo ? textoPrazo(l.prazo) : ""}</td>}
@@ -72,6 +75,7 @@ export default async function Lucro({ searchParams }: { searchParams: Promise<Re
             {!r.linhas.length && <tr><td colSpan={8} className="py-8 text-center text-slate-500">Nada vendido no período.</td></tr>}
           </tbody>
         </table>
+        <Paginacao base="/relatorios/lucro" params={params} {...pg} />
       </div>
     </Pagina>
   );

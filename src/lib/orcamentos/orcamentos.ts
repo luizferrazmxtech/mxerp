@@ -7,7 +7,8 @@ import { salvarPedido } from "@/lib/vendas/pedidos";
 import { salvarOs } from "@/lib/os/os";
 import { produtoAvulsoId } from "@/lib/itens/avulso";
 import { descontoLinha, linhasProdutos, lerNumero, subtotalProduto, subtotalServico, totais, type DadosOrcamento } from "./tipos";
-import { cadaPalavra, contem, numeroPalavra } from "@/lib/busca/palavras";
+import { cadaPalavra, numeroPalavra } from "@/lib/busca/palavras";
+import { daPessoa, pessoasDaBusca } from "@/lib/busca/pessoas";
 
 export * from "./tipos";
 
@@ -231,10 +232,10 @@ export async function whereOrcamentos(sp: ParamsOrcamentos): Promise<Prisma.Orca
   const buscando = Boolean(sp.q);
   const per = buscando ? null : periodoDia(sp.periodo, sp.pde, sp.pate);
   if (per) and.push({ data: { gte: per.de, lte: per.ate } });
+  const pessoas = await pessoasDaBusca(sp.q);
   and.push(...cadaPalavra(sp.q, (p): Prisma.OrcamentoWhereInput[] => {
-    const num = numeroPalavra(p), d = p.replace(/\D/g, "");
-    return [...(num ? [{ numero: num }] : []), { cliente: { nome: contem(p) } }, { cliente: { fantasia: contem(p) } },
-      ...(d.length >= 3 ? [{ cliente: { documento: { contains: d } } }] : [])];
+    const num = numeroPalavra(p);
+    return [...(num ? [{ numero: num }] : []), ...daPessoa<Prisma.OrcamentoWhereInput>(pessoas, p, "clienteId", "cliente")];
   }));
   if (sp.loja) and.push({ empresaId: sp.loja });
   if (sp.codigo && Number(sp.codigo)) and.push({ numero: Number(sp.codigo) });
@@ -254,10 +255,13 @@ export async function whereOrcamentos(sp: ParamsOrcamentos): Promise<Prisma.Orca
 export function ordemOrcamentos(o?: string): Prisma.OrcamentoOrderByWithRelationInput[] {
   const dir = o?.startsWith("-") ? "desc" : o ? "asc" : "desc";
   const c = o?.replace(/^-/, "");
-  if (c === "cliente") return [{ cliente: { nome: dir } }];
-  if (c === "data") return [{ data: dir }, { numero: dir }];
-  if (c === "valor") return [{ total: dir }];
-  if (c === "entrega") return [{ prazoEntrega: dir }];
-  if (c === "numero") return [{ numero: dir }];
-  return [{ data: dir }, { numero: dir }];
+  // desempate fixo (nº e, por fim, o id), para um orçamento não repetir nem faltar ao trocar de página
+  const id: Prisma.OrcamentoOrderByWithRelationInput = { id: "asc" };
+  const empate = [{ numero: "desc" as const }, id];
+  if (c === "cliente") return [{ cliente: { nome: dir } }, ...empate];
+  if (c === "data") return [{ data: dir }, { numero: dir }, id];
+  if (c === "valor") return [{ total: dir }, ...empate];
+  if (c === "entrega") return [{ prazoEntrega: dir }, ...empate];
+  if (c === "numero") return [{ numero: dir }, id];
+  return [{ data: dir }, { numero: dir }, id];
 }

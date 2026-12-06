@@ -73,3 +73,38 @@ describe("busca por palavras em qualquer ordem", () => {
     await prisma.$executeRawUnsafe(`DELETE FROM "Produto" WHERE codigo LIKE 'TBUSCA%'`);
   });
 });
+
+describe("busca das listas pelo cliente/fornecedor (ids achados antes pelo índice)", () => {
+  it("dá o mesmo resultado da busca por texto, e palavra com gente demais segue pelo texto", async () => {
+    const { pessoasDaBusca } = await import("@/lib/busca/pessoas");
+    const { whereContas } = await import("@/lib/financeiro/lista");
+    const cat = await prisma.categoriaFinanceira.findFirstOrThrow({ where: { tipo: "RECEBER" } });
+    const pessoas = await Promise.all([
+      { nome: "João da Silva", documento: "52998224725" },
+      { nome: "Padaria Pão Quente LTDA", fantasia: "SILVA PÃES", documento: "11222333000181" },
+      { nome: "Maria 100% Souza" },
+      { nome: "Carlos_Lima" },
+    ].map((data) => prisma.pessoa.create({ data })));
+    for (const [i, p] of pessoas.entries())
+      await prisma.lancamento.create({ data: { tipo: "RECEBER", descricao: `Conta ${i}`, pessoaId: p.id, categoriaId: cat.id, valor: 10 + i, vencimento: new Date("2026-01-10"), competencia: new Date("2026-01-10") } });
+    await prisma.lancamento.create({ data: { tipo: "RECEBER", descricao: "Aluguel da silva", categoriaId: cat.id, valor: 99, vencimento: new Date("2026-01-10"), competencia: new Date("2026-01-10") } });
+
+    const ids = async (q: string, comIds: boolean) => {
+      const sp = { tipo: "RECEBER" as const, q, periodo: "todos" };
+      const where = whereContas("RECEBER", sp, comIds ? await pessoasDaBusca(q) : undefined);
+      return (await prisma.lancamento.findMany({ where, select: { descricao: true }, orderBy: { descricao: "asc" } })).map((l) => l.descricao);
+    };
+    for (const q of ["silva", "SILVA", "pães", "joão silva", "222333", "529.982", "100%", "carlos_", "ninguem", "si", "conta 1", "silva 11"])
+      expect(await ids(q, true), q).toEqual(await ids(q, false));
+    expect(await ids("silva", true)).toEqual(["Aluguel da silva", "Conta 0", "Conta 1"]);
+    expect(await ids("100%", true)).toEqual(["Conta 2"]);
+    expect(await ids("carlos_", true)).toEqual(["Conta 3"]);
+    expect(await ids("ninguem", true)).toEqual([]);
+
+    // mais de 1000 pessoas com a palavra: não devolve ids (null) e a lista usa o filtro por texto
+    await prisma.pessoa.createMany({ data: Array.from({ length: 1001 }, (_, i) => ({ nome: `Fulano Repetido ${i}` })) });
+    const muitas = await pessoasDaBusca("repetido silva");
+    expect(muitas.get("repetido")).toBeNull();
+    expect(muitas.get("silva")).toHaveLength(2);
+  });
+});
