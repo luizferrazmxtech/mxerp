@@ -92,7 +92,8 @@ export async function ajustarProdutosAcao(_: Resultado, form: FormData): Promise
     if (g("unidade")) data.unidade = g("unidade").toUpperCase();
     if (g("comissao")) data.comissao = lerNumero(g("comissao"));
     if (!Object.keys(data).length) return { ok: false, mensagem: "Escolha ao menos uma alteração" };
-    const r = await prisma.produto.updateMany({ where: { id: { in: ids } }, data });
+    // produto com variações: a alteração vale também para as variações
+    const r = await prisma.produto.updateMany({ where: { OR: [{ id: { in: ids } }, { paiId: { in: ids } }] }, data });
     revalidatePath("/produtos");
     return { ok: true, mensagem: `${r.count} produto(s) alterado(s).` };
   } catch (e) { return erro(e); }

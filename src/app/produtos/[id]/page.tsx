@@ -13,6 +13,8 @@ import Icone from "@/components/Icone";
 import AlterarConversao from "@/components/itens/AlterarConversao";
 import TabelaReservas from "@/components/estoque/TabelaReservas";
 import { reservasDoProduto } from "@/lib/estoque/reservas";
+import { estoquesDe } from "@/lib/itens/produtos";
+import VariacoesEstoque from "@/components/itens/VariacoesEstoque";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Visualizar produto" };
@@ -35,7 +37,9 @@ export default async function VerProduto({ params, searchParams }: { params: Pro
   const p = await prisma.produto.findUnique({
     where: { id },
     include: { grupo: { include: { pai: true } }, valores: { include: { tipoValor: true } }, fornecedores: { include: { fornecedor: { select: { id: true, nome: true } } } },
-      variacoes: { orderBy: { ordem: "asc" } }, componentes: { include: { componente: { select: { id: true, nome: true, codigo: true } } } }, localPadrao: true },
+      variacoes: { orderBy: { ordem: "asc" } }, componentes: { include: { componente: { select: { id: true, nome: true, codigo: true } } } }, localPadrao: true,
+      pai: { select: { id: true, nome: true, codigo: true } },
+      filhos: { orderBy: { codigo: "asc" }, select: { id: true, codigo: true, gtin: true, variacaoNome: true, atributos: true, precoVenda: true, ativo: true } } },
   });
   if (!p) notFound();
   const aba = ABAS.some((a) => a.chave === sp.aba) ? sp.aba! : "valores";
@@ -49,7 +53,11 @@ export default async function VerProduto({ params, searchParams }: { params: Pro
     prisma.deposito.findMany({ where: { ativo: true }, orderBy: { nome: "asc" } }),
     prisma.reserva.aggregate({ where: { produtoId: id, status: "ATIVA", local: { deposito: { equipeId: { not: null } } } }, _sum: { quantidade: true } }),
   ]);
-  const reservasDocs = aba === "estoque" ? await reservasDoProduto(id) : [];
+  const temVariacoes = p.filhos.length > 0;
+  const reservasDocs = aba === "estoque" && !temVariacoes ? await reservasDoProduto(id) : [];
+  const [estFilhos, gradesDoProduto] = temVariacoes && aba === "estoque"
+    ? await Promise.all([estoquesDe(p.filhos.map((f) => f.id)), prisma.grade.findMany({ where: { id: { in: p.gradeIds } } })])
+    : [null, []];
   const custoFinal = Number(p.custo) + Number(p.despesasAcessorias) + Number(p.outrasDespesas);
   const base = `/produtos/${id}`;
   const ce = (p.camposExtras ?? {}) as Record<string, string>;
@@ -91,7 +99,8 @@ export default async function VerProduto({ params, searchParams }: { params: Pro
             <div><b>Código:</b> {p.codigo}</div>
             <div><b>Código de barras:</b> {p.gtin ?? ""}</div>
             <div><b>Unidade:</b> {p.unidade}</div>
-            <div><b>Tipo:</b> {p.possuiComposicao ? "Kit (composição)" : "Produto"}</div>
+            <div><b>Tipo:</b> {p.possuiComposicao ? "Kit (composição)" : temVariacoes ? `Produto com ${p.filhos.length} variações` : p.pai ? "Variação" : "Produto"}</div>
+            {p.pai && <div><b>Variação de:</b> <Link href={`/produtos/${p.pai.id}`} className="text-marca hover:underline">{p.pai.codigo} {p.pai.nome}</Link> ({p.variacaoNome})</div>}
           </dl>
           <div className="mt-3 space-y-1 border-t pt-3">
             <Selo ok={p.controlaEstoque}>Movimenta estoque</Selo>
@@ -134,7 +143,17 @@ export default async function VerProduto({ params, searchParams }: { params: Pro
             </div>
           )}
 
-          {aba === "estoque" && (
+          {aba === "estoque" && estFilhos && (
+            <VariacoesEstoque unidade={p.unidade}
+              grades={[...gradesDoProduto].sort((a, b) => p.gradeIds.indexOf(a.id) - p.gradeIds.indexOf(b.id)).map((g) => ({ nome: g.nome, variacoes: g.variacoes }))}
+              linhas={p.filhos.map((f) => {
+                const e = estFilhos.get(f.id)!;
+                return { id: f.id, codigo: f.codigo, gtin: f.gtin, variacao: f.variacaoNome ?? f.codigo, atributos: (f.atributos ?? {}) as Record<string, string>,
+                  preco: Number(f.precoVenda), fisico: e.fisico, reservado: e.reservado, disponivel: e.fisico - e.reservado - e.carros, ativo: f.ativo };
+              })} />
+          )}
+
+          {aba === "estoque" && !estFilhos && (
             <div className="space-y-3">
               <div className="cartao overflow-x-auto">
                 <table className="tabela">
@@ -192,7 +211,7 @@ export default async function VerProduto({ params, searchParams }: { params: Pro
               <div className="cartao p-4"><h3 className="mb-2 font-semibold">Campos extras</h3>{campos.map((c) => <div key={c.id}><b>{c.nome}:</b> {ce[c.id] || "—"}</div>)}</div>
               <div className="cartao p-4"><h3 className="mb-2 font-semibold">Pesos e dimensões</h3>Peso {qtd(p.peso ?? 0)} kg · Largura {qtd(p.largura ?? 0)} m · Altura {qtd(p.altura ?? 0)} m · Comprimento {qtd(p.comprimento ?? 0)} m</div>
               {p.possuiComposicao && <div className="cartao p-4"><h3 className="mb-2 font-semibold">Composição</h3>{p.componentes.map((c) => <div key={c.id}><Link href={`/produtos/${c.componente.id}`} className="text-marca hover:underline">{c.componente.codigo} {c.componente.nome}</Link> × {qtd(c.quantidade)}</div>)}</div>}
-              {p.possuiVariacoes && <div className="cartao p-4"><h3 className="mb-2 font-semibold">Variações</h3>{p.variacoes.map((v) => <div key={v.id}>{v.nome} {v.codigo && `· ${v.codigo}`} {v.gtin && `· ${v.gtin}`}</div>)}</div>}
+              {temVariacoes && <div className="cartao p-4"><h3 className="mb-2 font-semibold">Variações</h3>{p.filhos.map((v) => <div key={v.id}><Link href={`/produtos/${v.id}`} className="text-marca hover:underline">{v.variacaoNome}</Link> · {v.codigo}{v.gtin && ` · ${v.gtin}`}</div>)}<Link href={`${base}?aba=estoque`} className="mt-2 inline-block text-marca hover:underline">Ver estoque por variação</Link></div>}
               <div className="cartao p-4"><h3 className="mb-2 font-semibold">Fornecedores</h3>{p.fornecedores.length ? p.fornecedores.map((f) => <div key={f.id}><Link href={`/fornecedores/${f.fornecedor.id}`} className="text-marca hover:underline">{f.fornecedor.nome}</Link>{f.codigo && ` · código ${f.codigo}`}</div>) : "Nenhum fornecedor vinculado."}</div>
               <div className="cartao p-4"><h3 className="mb-2 font-semibold">Descrição</h3><p className="whitespace-pre-wrap">{p.descricao || "—"}</p></div>
             </div>

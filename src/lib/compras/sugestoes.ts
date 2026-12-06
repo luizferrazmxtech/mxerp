@@ -32,7 +32,7 @@ export async function produtosParecidos(nome: string, ncm: string, limite = 4): 
   const ps = palavras(nome).sort((x, y) => y.length - x.length).slice(0, 5);
   if (!ps.length) return [];
   const candidatos = await prisma.produto.findMany({
-    where: { ativo: true, OR: [...ps.map((p) => ({ nome: { contains: p, mode: "insensitive" as const } })), ...(ncm ? [{ ncm }] : [])] },
+    where: { ativo: true, filhos: { none: {} }, OR: [...ps.map((p) => ({ nome: { contains: p, mode: "insensitive" as const } })), ...(ncm ? [{ ncm }] : [])] },
     select: { id: true, codigo: true, nome: true, unidade: true, unidadeCompra: true, fatorConversao: true, custo: true, ncm: true },
     take: 300,
   });

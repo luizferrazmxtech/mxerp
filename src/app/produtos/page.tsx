@@ -31,7 +31,7 @@ export default async function Produtos({ searchParams }: { searchParams: Promise
   const where = await whereProdutos(sp);
   const { pagina, porPagina, skip, take } = lerPagina(sp);
   const [lista, total, grupos, empresas, campos, tipos, fornecedor] = await Promise.all([
-    prisma.produto.findMany({ where, orderBy: [ordemProdutos(sp.o), { id: "asc" }], skip, take, select: { id: true, codigo: true, nome: true, precoVenda: true, unidade: true, controlaEstoque: true, estoqueMinimo: true, estoqueMaximo: true, ativo: true, createdAt: true } }),
+    prisma.produto.findMany({ where, orderBy: [ordemProdutos(sp.o), { id: "asc" }], skip, take, select: { id: true, codigo: true, nome: true, precoVenda: true, unidade: true, controlaEstoque: true, estoqueMinimo: true, estoqueMaximo: true, ativo: true, createdAt: true, _count: { select: { filhos: true } } } }),
     prisma.produto.count({ where }),
     prisma.grupoProduto.findMany({ orderBy: { nome: "asc" }, select: { id: true, nome: true, paiId: true } }),
     prisma.empresa.findMany({ select: { id: true, nomeFantasia: true, razaoSocial: true } }),
@@ -66,7 +66,7 @@ export default async function Produtos({ searchParams }: { searchParams: Promise
               <tr key={p.id} className={p.ativo ? "" : "text-slate-400"}>
                 {selecao && <td><input type="checkbox" name="ids" value={p.id} /></td>}
                 {tem("codigo") && <td>{p.codigo}</td>}
-                {tem("nome") && <td><Link href={`/produtos/${p.id}`} className="hover:underline">{p.nome}</Link>{!p.ativo && <span className="ml-2 text-[11px]">(inativo)</span>}</td>}
+                {tem("nome") && <td><Link href={`/produtos/${p.id}`} className="hover:underline">{p.nome}</Link>{p._count.filhos > 0 && <Link href={`/produtos/${p.id}?aba=estoque`} className="ml-2 rounded border border-slate-300 px-1 text-[11px] text-slate-600 hover:bg-slate-100" title="Ver estoque por variação">{p._count.filhos} variações</Link>}{!p.ativo && <span className="ml-2 text-[11px]">(inativo)</span>}</td>}
                 {tem("valor") && <td className="text-right">{num2(p.precoVenda)}</td>}
                 {tem("estoque") && <td className="text-right"><CelulaEstoque controla={p.controlaEstoque} fisico={e.fisico} reservado={e.reservado} fisicoCarros={e.fisicoCarros} livreCarros={e.carros} minimo={p.estoqueMinimo} maximo={p.estoqueMaximo} /></td>}
                 {tem("cadastrado") && <td>{dataSP(p.createdAt)}</td>}

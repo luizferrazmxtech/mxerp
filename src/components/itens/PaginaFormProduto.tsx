@@ -1,4 +1,4 @@
-import { notFound } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { whereLocaisDaLoja } from "@/lib/estoque/locais";
 import { Pagina } from "@/components/ui/Pagina";
@@ -9,7 +9,12 @@ const cnpjFmt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/
 const n = (v: unknown, casas = 2) => (v == null ? "" : Number(v).toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: 4 }));
 
 export default async function PaginaFormProduto({ id, aba, voltar }: { id?: string; aba?: string; voltar?: string }) {
-  const [grupos, unidades, tipos, locais, depositos, empresas, campos] = await Promise.all([
+  if (id) {
+    // variação se edita pelo produto principal (código, código de barras, preço e estoque de cada uma ficam lá)
+    const v = await prisma.produto.findUnique({ where: { id }, select: { paiId: true } });
+    if (v?.paiId) redirect(`/produtos/${v.paiId}/editar`);
+  }
+  const [grupos, unidades, tipos, locais, depositos, empresas, campos, grades] = await Promise.all([
     prisma.grupoProduto.findMany({ orderBy: { nome: "asc" }, include: { pai: { select: { nome: true } } } }),
     prisma.unidade.findMany({ orderBy: { sigla: "asc" } }),
     prisma.tipoValor.findMany({ orderBy: [{ padrao: "desc" }, { nome: "asc" }] }),
@@ -17,6 +22,7 @@ export default async function PaginaFormProduto({ id, aba, voltar }: { id?: stri
     prisma.deposito.findMany({ where: { ativo: true }, orderBy: { nome: "asc" } }),
     prisma.empresa.findMany({ select: { id: true, nomeFantasia: true, razaoSocial: true, cnpj: true } }),
     prisma.campoExtra.findMany({ where: { entidade: "PRODUTO" }, orderBy: [{ ordem: "asc" }, { nome: "asc" }] }),
+    prisma.grade.findMany({ orderBy: { nome: "asc" } }),
   ]);
   const saldos = id ? await prisma.saldo.findMany({ where: { produtoId: id }, include: { local: { select: { depositoId: true } } } }) : [];
   const padrao = tipos.find((t) => t.padrao) ?? tipos[0];
@@ -29,14 +35,16 @@ export default async function PaginaFormProduto({ id, aba, voltar }: { id?: stri
     estoqueMinimo: "", estoqueMaximo: "", quantidadeInicial: "", localId: "",
     ncm: "", cest: "", origem: "0", codigoBeneficio: "", pesoLiquido: "", pesoBruto: "", numeroFci: "", produtoEspecifico: "Não usar",
     cfopInterno: "", cfopExterno: "", csosn: "", cstIcms: "", aliquotaIcms: "", cstPis: "", cstCofins: "", cClassTrib: "",
-    fornecedores: [], lojas: empresas.map((e) => e.id), variacoes: [], componentes: [], fotos: [],
+    fornecedores: [], lojas: empresas.map((e) => e.id), gradeIds: [], variacoes: [], componentes: [], fotos: [],
   };
   if (id) {
     const p = await prisma.produto.findUnique({
       where: { id },
-      include: { valores: { include: { tipoValor: true } }, fornecedores: { include: { fornecedor: { select: { nome: true } } } }, variacoes: { orderBy: { ordem: "asc" } }, componentes: { include: { componente: { select: { nome: true } } } } },
+      include: { valores: { include: { tipoValor: true } }, fornecedores: { include: { fornecedor: { select: { nome: true } } } }, variacoes: { orderBy: { ordem: "asc" } }, componentes: { include: { componente: { select: { nome: true } } } },
+        filhos: { orderBy: { codigo: "asc" }, select: { id: true, codigo: true, gtin: true, ativo: true, atributos: true, variacaoNome: true, precoProprio: true, precoVenda: true } } },
     });
     if (!p) notFound();
+    const estFilhos = new Map((await prisma.saldo.groupBy({ by: ["produtoId"], where: { produtoId: { in: p.filhos.map((f) => f.id) } }, _sum: { quantidade: true } })).map((x) => [x.produtoId, Number(x._sum.quantidade ?? 0)]));
     const fotos = await prisma.anexo.findMany({ where: { entidade: "FOTO_PRODUTO", entidadeId: id }, orderBy: [{ ordem: "asc" }, { createdAt: "asc" }], select: { id: true } });
     const s = (x: string | null) => x ?? "";
     inicial = {
@@ -57,7 +65,12 @@ export default async function PaginaFormProduto({ id, aba, voltar }: { id?: stri
       cstPis: s(p.cstPis), cstCofins: s(p.cstCofins), cClassTrib: s(p.cClassTrib),
       fornecedores: p.fornecedores.map((f) => ({ fornecedorId: f.fornecedorId, nome: f.fornecedor.nome, codigo: s(f.codigo) })),
       lojas: p.lojas.length ? p.lojas : empresas.map((e) => e.id),
-      variacoes: p.variacoes.map((v) => ({ nome: v.nome, codigo: s(v.codigo), gtin: s(v.gtin) })),
+      gradeIds: p.gradeIds,
+      variacoes: p.filhos.length
+        ? p.filhos.map((f) => ({ id: f.id, atributos: (f.atributos ?? {}) as Record<string, string>, nome: s(f.variacaoNome), codigo: f.codigo, gtin: s(f.gtin),
+            preco: f.precoProprio ? n(f.precoVenda) : "", quantidadeInicial: "", ativo: f.ativo, estoque: estFilhos.get(f.id) ?? 0 }))
+        // variações do cadastro antigo (só nome): viram variações com estoque ao salvar
+        : p.variacoes.map((v) => ({ atributos: {}, nome: v.nome, codigo: s(v.codigo), gtin: s(v.gtin), preco: "", quantidadeInicial: "", ativo: true })),
       componentes: p.componentes.map((c) => ({ componenteId: c.componenteId, nome: c.componente.nome, quantidade: n(c.quantidade, 0) })),
       fotos: fotos.map((f) => f.id),
     };
@@ -73,6 +86,7 @@ export default async function PaginaFormProduto({ id, aba, voltar }: { id?: stri
         depositos: depositos.map((dp) => ({ id: dp.id, nome: dp.nome, quantidade: saldos.filter((s) => s.local.depositoId === dp.id).reduce((a, s) => a + Number(s.quantidade), 0) })),
         lojas: empresas.map((e) => ({ id: e.id, nome: e.nomeFantasia || e.razaoSocial, cnpj: cnpjFmt(e.cnpj) })),
         campos: campos.map((c) => ({ id: c.id, nome: c.nome })),
+        grades: grades.map((g) => ({ id: g.id, nome: g.nome, variacoes: g.variacoes })),
       }} abaInicial={aba} voltar={voltar ? destinoSeguro(voltar) : undefined} />
     </Pagina>
   );

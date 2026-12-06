@@ -54,7 +54,9 @@ export async function buscarEstoque(termo = "", limite = 100, ativo: SituacaoAti
       LEFT JOIN s ON s."produtoId" = p.id
       LEFT JOIN r ON r."produtoId" = p.id
       LEFT JOIN t ON t."produtoId" = p.id
-     WHERE ${ativo === "todos" ? Prisma.sql`TRUE` : ativo === "sim" ? Prisma.sql`p.ativo` : Prisma.sql`NOT p.ativo`} AND (p.gtin = ${termo.trim()} OR ${wherePalavras(termo, [Prisma.sql`p.nome`, Prisma.sql`p.codigo`, Prisma.sql`p.gtin`])})${await sqlDoGrupo("p.lojas")}
+     WHERE ${ativo === "todos" ? Prisma.sql`TRUE` : ativo === "sim" ? Prisma.sql`p.ativo` : Prisma.sql`NOT p.ativo`}
+       -- produto com variações não tem estoque próprio: aparecem as variações (cor, tamanho…)
+       AND NOT EXISTS (SELECT 1 FROM "Produto" f WHERE f."paiId" = p.id) AND (p.gtin = ${termo.trim()} OR ${wherePalavras(termo, [Prisma.sql`p.nome`, Prisma.sql`p.codigo`, Prisma.sql`p.gtin`])})${await sqlDoGrupo("p.lojas")}
      ORDER BY (lower(p.codigo) = ${termo.trim().toLowerCase()} OR p.gtin = ${termo.trim()}) DESC, p.nome
      LIMIT ${limite}`);
   return rows.map((r) => {

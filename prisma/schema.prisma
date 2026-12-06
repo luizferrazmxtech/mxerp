@@ -524,6 +524,18 @@ model Produto {
   emiteNota            Boolean       @default(true) // "Habilitar nota fiscal?"
   possuiVariacoes      Boolean       @default(false)
   possuiComposicao     Boolean       @default(false)
+  /// grades (cor, tamanho…) usadas nas variações deste produto (no produto pai)
+  gradeIds             String[]      @default([])
+  /// variação (produto filho com código, código de barras, preço e estoque próprios): aponta para o produto pai
+  paiId                String?
+  pai                  Produto?      @relation("VariacoesProduto", fields: [paiId], references: [id], onDelete: Restrict)
+  filhos               Produto[]     @relation("VariacoesProduto")
+  /// na variação: valor de cada grade, ex.: {"Cor":"Preto","Tamanho":"M"}
+  atributos            Json?
+  /// na variação: "Preto / M" (o nome do produto é o do pai + este texto)
+  variacaoNome         String?
+  /// na variação: preço próprio (sem ele, segue os valores do pai)
+  precoProprio         Boolean       @default(false)
   // unidade: compra em unidadeCompra e vende em unidade; 1 unidadeCompra = fatorConversao × unidade
   unidadeCompra        String?
   fatorConversao       Decimal       @default(1) @db.Decimal(14, 4)
@@ -587,6 +599,7 @@ model Produto {
   anunciosMarketplace AnuncioMarketplace[]
 
   @@index([nome])
+  @@index([paiId])
 }
 
 model Servico {
