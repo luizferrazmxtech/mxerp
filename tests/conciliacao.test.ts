@@ -201,6 +201,40 @@ describe("análise com banco", () => {
     expect(consultados).toHaveLength(1);
   });
 
+  it("conta os conciliados por mês (cartão e filtro de mês) igual à contagem linha a linha", async () => {
+    await ext.importarExtrato(conta, [
+      { data: dia("2026-09-30"), valor: -10, descricao: "Tarifa A", chave: "m1" },
+      { data: dia("2026-10-01"), valor: -20, descricao: "Tarifa B", chave: "m2" },
+      { data: dia("2026-10-31"), valor: -30, descricao: "Tarifa C", chave: "m3" },
+      { data: dia("2026-11-05"), valor: -40, descricao: "Tarifa D", chave: "m4" },
+      { data: dia("2026-11-06"), valor: -50, descricao: "Tarifa E", chave: "m5" },
+    ], { baixarAutomatico: false });
+    const outra = (await prisma.contaBancaria.create({ data: { nome: "OUTRA CONTA" } })).id;
+    await ext.importarExtrato(outra, [{ data: dia("2026-10-15"), valor: -60, descricao: "Tarifa F", chave: "m6" }], { baixarAutomatico: false });
+    await prisma.transacaoBancaria.updateMany({ where: { chave: { in: ["m1", "m2", "m6"] } }, data: { situacao: "CONCILIADA" } });
+    await prisma.transacaoBancaria.updateMany({ where: { chave: "m3" }, data: { situacao: "IGNORADA" } });
+    expect(Object.fromEntries(await conc.conciliadasPorMes())).toEqual({ "2026-09": 1, "2026-10": 3 });
+    expect(Object.fromEntries(await conc.conciliadasPorMes(conta))).toEqual({ "2026-09": 1, "2026-10": 2 });
+    const total = await prisma.transacaoBancaria.count({ where: { situacao: { in: ["CONCILIADA", "IGNORADA"] } } });
+    expect([...(await conc.conciliadasPorMes()).values()].reduce((a, b) => a + b, 0)).toBe(total);
+  });
+
+  it("a busca de ramos da tela não repete a cada abertura: só com linha nova, fila cheia ou depois de 10 minutos", async () => {
+    await prisma.$executeRawUnsafe(`TRUNCATE "FavorecidoExtrato"`);
+    await prisma.pessoa.create({ data: { nome: "FCRJ ORGANIZACAO CONTABIL LTDA", documento: "11222333000181" } });
+    await prisma.pessoa.create({ data: { nome: "POSTO BOA VIAGEM LTDA", documento: "44555666000199" } });
+    await ext.importarExtrato(conta, [{ data: dia("2026-11-10"), valor: -500, descricao: "Pagamento efetuado - FCRJ ORGANIZACAO CONTABIL LTDA.", chave: "t1" }], { baixarAutomatico: false });
+    const consultados: string[] = [];
+    const consultar = async (cnpj: string) => { consultados.push(cnpj); return { cnae: "6920601", razaoSocial: "X" }; };
+    expect(await conc.buscarRamosDaTela({ consultar })).toMatchObject({ consultados: 1 });
+    expect(await conc.buscarRamosDaTela({ consultar })).toBeNull();
+    // chegou linha nova no extrato: roda de novo na hora
+    await ext.importarExtrato(conta, [{ data: dia("2026-11-11"), valor: -80, descricao: "Pagamento efetuado - POSTO BOA VIAGEM LTDA", chave: "t2" }], { baixarAutomatico: false });
+    expect(await conc.buscarRamosDaTela({ consultar })).toMatchObject({ consultados: 1 });
+    expect(consultados).toEqual(["11222333000181", "44555666000199"]);
+    expect(await conc.buscarRamosDaTela({ consultar })).toBeNull();
+  });
+
   it("guarda hora e CPF/CNPJ do banco, completa linhas antigas e usa o CNPJ para identificar e achar o ramo", async () => {
     await prisma.$executeRawUnsafe(`TRUNCATE "FavorecidoExtrato"`);
     const linha = { data: dia("2026-11-10"), valor: -500, descricao: "Pagamento efetuado - FCRJ ORGANIZACAO CONTABIL LTDA.", chave: "h1" };

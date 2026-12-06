@@ -2,7 +2,7 @@ import { Pagina } from "@/components/ui/Pagina";
 import Link from "@/components/Link";
 import Resumo from "@/components/ui/Resumo";
 import { prisma } from "@/lib/db";
-import { analisarExtrato, buscarRamos, type LinhaAnalise } from "@/lib/financeiro/conciliacao";
+import { analisarExtrato, buscarRamosDaTela, conciliadasPorMes, type LinhaAnalise } from "@/lib/financeiro/conciliacao";
 import { idInterAtual, interConfigurado } from "@/lib/financeiro/inter";
 import { garantirCategoriasPessoal, garantirPadroes } from "@/lib/financeiro/padroes";
 import { brl, data } from "@/lib/ui/format";
@@ -12,11 +12,14 @@ import { EnviarExtrato, PuxarInter, ReavaliarSugestoes } from "./Formularios";
 import TabelaConciliacao from "./TabelaConciliacao";
 import Navegando from "./Navegando";
 import FiltroMes from "./FiltroMes";
+import Paginacao, { lerPagina } from "@/components/ui/Paginacao";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Conciliação bancária" };
 
-type Sp = { ver?: string; f?: string; conta?: string; ordem?: string; aba?: string; q?: string; n?: string; mes?: string; linha?: string };
+type Sp = { ver?: string; f?: string; conta?: string; ordem?: string; aba?: string; q?: string; n?: string; mes?: string; linha?: string; p?: string; pp?: string };
+/** Aba Conciliados sem busca nem mês: uma página por vez, do extrato inteiro (antes parava nos 1.000 mais recentes). */
+const POR_PAGINA_CONCILIADOS = [50, 100, 200];
 const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 const nomeMes = (m: string) => `${MESES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
 /** Primeiro dia do mês e do mês seguinte (UTC, como a coluna data do extrato). */
@@ -66,27 +69,36 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
   const noMes = mes ? { data: faixaMes(mes) } : {};
   // categorias de pessoal antes das consultas: a tela precisa delas na lista de categorias
   await prisma.$transaction(async (tx) => { await garantirPadroes(tx); await garantirCategoriasPessoal(tx); });
-  // ramo de atividade dos favorecidos com CNPJ conhecido: consulta em segundo plano, sem segurar a tela
-  void buscarRamos({ limite: 10 }).catch(() => null);
-  const verTodas = sp.ver === "todas" || aba === "geral";
-  const [contas, analiseToda, recentes, categorias, centros, inter, totalConc, diasConc] = await Promise.all([
+  // ramo de atividade dos favorecidos com CNPJ conhecido: consulta em segundo plano, sem segurar a tela (e só quando
+  // chegou linha nova, ficou CNPJ na fila ou passaram 10 minutos; ver buscarRamosDaTela)
+  void buscarRamosDaTela().catch(() => null);
+  const paginado = aba === "conciliados" && !mes && !sp.q;
+  const pg = lerPagina(sp, POR_PAGINA_CONCILIADOS);
+  const [contas, analiseToda, recentes, categorias, centros, inter, concPorMes] = await Promise.all([
     prisma.contaBancaria.findMany({ where: { ativa: true }, orderBy: { nome: "asc" } }),
     analisarExtrato({ contaBancariaId: sp.conta || undefined }),
     aba === "conciliados" || aba === "geral" || sp.q
       ? prisma.transacaoBancaria.findMany({
         where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}), ...noMes },
-        include: { contaBancaria: true, lancamentos: { include: { pessoa: true, categoria: true, centroCusto: true } } },
-        orderBy: [{ data: "desc" }, { dataHora: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }], take: mes ? 5000 : verTodas || sp.q ? 1000 : 50,
+        // só o que a tela mostra ou procura: com o registro inteiro de cada conta, pessoa e categoria, mil linhas
+        // conciliadas traziam alguns megabytes do banco a cada abertura da aba
+        select: {
+          id: true, data: true, dataHora: true, createdAt: true, descricao: true, valor: true, situacao: true, motivo: true, contraparteDocumento: true,
+          contaBancaria: { select: { nome: true } },
+          lancamentos: { select: { id: true, descricao: true, idLegado: true, pessoa: { select: { nome: true, fantasia: true, documento: true } }, categoria: { select: { nome: true } }, centroCusto: { select: { nome: true } } } },
+        },
+        orderBy: [{ data: "desc" }, { dataHora: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }, { id: "asc" }],
+        skip: paginado ? pg.skip : 0, take: paginado ? pg.take : mes ? 5000 : 1000,
       })
       : Promise.resolve([]),
     prisma.categoriaFinanceira.findMany({ where: { ativa: true }, orderBy: [{ codigo: "asc" }, { nome: "asc" }], select: { id: true, nome: true, tipo: true, codigo: true } }),
     prisma.centroCusto.findMany({ where: { ativo: true }, orderBy: { nome: "asc" }, select: { id: true, nome: true } }),
     idInterAtual().then((id) => (id ? prisma.integracaoInter.findUnique({ where: { id }, select: { ultimoTesteOk: true, ultimoTesteMsg: true, ultimaSincEm: true, ultimaSincMsg: true } }) : null)),
-    prisma.transacaoBancaria.count({ where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}), ...noMes } }),
-    // meses com extrato já conciliado, para a lista do filtro por mês
-    prisma.transacaoBancaria.findMany({ where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}) }, distinct: ["data"], select: { data: true } }),
+    // conciliados por mês: o total do cartão e os meses da lista do filtro, numa consulta só
+    conciliadasPorMes(sp.conta || undefined),
   ]);
-  const meses = [...new Set([...analiseToda.map((l) => l.data.slice(0, 7)), ...diasConc.map((d) => d.data.toISOString().slice(0, 7))])].sort().reverse();
+  const totalConc = mes ? concPorMes.get(mes) ?? 0 : [...concPorMes.values()].reduce((s, x) => s + x, 0);
+  const meses = [...new Set([...analiseToda.map((l) => l.data.slice(0, 7)), ...concPorMes.keys()])].sort().reverse();
   const analise = mes ? analiseToda.filter((l) => l.data.startsWith(mes)) : analiseToda;
   const configurado = await interConfigurado();
 
@@ -272,7 +284,7 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
                 </tbody>
               </table>
             </div>
-            {!verTodas && !bate && !mes && totalConc > recentes.length && <div className="text-center"><Link href={link({ ver: "todas" })} className="btn-sec">Mostrar mais (até 1.000)</Link></div>}
+            {paginado && <Paginacao base="/financeiro/conciliacao" params={{ aba: sp.aba, conta: sp.conta, ordem: sp.ordem, p: sp.p, pp: sp.pp }} total={totalConc} pagina={pg.pagina} porPagina={pg.porPagina} opcoes={POR_PAGINA_CONCILIADOS} />}
           </section>
         )}
 
