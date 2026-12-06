@@ -458,6 +458,13 @@ cmd_auditoria_falsos() {
   [ "$ok" = APAGAR ] || { echo "Cancelado."; exit 0; }
   verde "Cópia de segurança antes de apagar..."
   dc exec -T backup sh /scripts/backup-todos.sh antes-de-limpar-auditoria "$c"
+  # Além da cópia do banco (que o backup apaga depois de DIAS_BACKUP dias), os registros apagados ficam guardados
+  # num arquivo próprio, que não é apagado sozinho: dá para abrir numa planilha ou devolver ao banco.
+  local guardado; guardado="$VPS/backups/$c/auditoria-falsos-apagados-$(date +%Y%m%d-%H%M).csv.gz"
+  mkdir -p "$VPS/backups/$c"
+  { cat "$sql"; echo "\\copy (SELECT r.* FROM \"RegistroAuditoria\" r WHERE r.id IN (SELECT id FROM cadastros_falsos) ORDER BY r.\"createdAt\", r.id) TO STDOUT WITH (FORMAT csv, HEADER)"; } | psql_admin -q -d "$c" | gzip > "$guardado"
+  [ "$(gzip -dc "$guardado" | wc -l)" -gt "$quantos" ] || falhar "Não consegui guardar os registros em $guardado: nada foi apagado."
+  verde "Registros que vão ser apagados guardados em $guardado"
   { echo "BEGIN;"; cat "$sql"; echo "DELETE FROM \"RegistroAuditoria\" WHERE id IN (SELECT id FROM cadastros_falsos);"; echo "COMMIT;"; echo "VACUUM (ANALYZE) \"RegistroAuditoria\";"; } | psql_admin -q -d "$c" >/dev/null
   { cat "$sql"; echo "\\pset tuples_only on"; echo "$total"; } | psql_admin -q -d "$c"
   verde "Pronto: registros falsos apagados de '$c'."
