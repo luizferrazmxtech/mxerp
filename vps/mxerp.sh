@@ -134,6 +134,9 @@ EOF
       # sem NODE_OPTIONS no cliente.env, 3/4 da memória dele (ver recursos)
       printf '    environment:\n      PROCESSOS: "%s"\n' "$R_PROCS"
       if [ -z "$(valor "$c" NODE_OPTIONS)" ]; then printf '      NODE_OPTIONS: "--max-old-space-size=%s"\n' "$R_HEAP"; fi
+      # quem comprime as respostas é o Caddy (encode, acima): comprime melhor e fora do processo do sistema.
+      # MXERP_COMPRESSAO=next no cliente.env volta a compressão para o Next.
+      if [ -z "$(valor "$c" MXERP_COMPRESSAO)" ]; then printf '      MXERP_COMPRESSAO: "proxy"\n'; fi
       cat <<EOF
     healthcheck:
       test: ["CMD", "node", "-e", "Promise.all([...Array($R_PROCS)].map((_,i)=>fetch('http://localhost:'+(3000+i)+'/api/saude').then(r=>{if(!r.ok)throw 0}))).then(()=>process.exit(0),()=>process.exit(1))"]

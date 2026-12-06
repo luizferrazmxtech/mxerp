@@ -212,6 +212,10 @@ A quantidade sai sozinha da memória e dos núcleos do cliente: um processo para
 - A conciliação bancária vai sempre para o primeiro processo, porque a análise do extrato fica guardada na memória dele.
 - O medidor (`diagnostico` e Configurações › Desempenho do sistema) soma os números de todos os processos, e as paradas dizem em qual deles foram.
 
+### Quem comprime as respostas
+
+Na VPS quem comprime as telas antes de mandar é o Caddy (`encode zstd gzip`), não o sistema: o `./vps/mxerp.sh` põe `MXERP_COMPRESSAO=proxy` em cada cliente. O Caddy comprime a resposta inteira (o Next comprimia pedaço por pedaço) e fora do processo do sistema. Medido com 60 telas: 1.672 KB → 901 KB na rede e 13% menos processador no sistema. Para voltar, `MXERP_COMPRESSAO=next` no `cliente.env` e `./vps/mxerp.sh aplicar`.
+
 ## Sistema lento: onde olhar
 
 O sistema mede sozinho quanto o servidor leva em cada tela, separado por empresa, e por quanto tempo ele fica parado sem atender ninguém. Dá para ver de dois jeitos:

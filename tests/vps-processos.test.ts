@@ -69,6 +69,15 @@ describe("vps/mxerp.sh: processos por cliente", () => {
     expect(servico(r.compose, "fixo")).not.toContain("NODE_OPTIONS");
   });
 
+  it("quem comprime é o Caddy: o sistema recebe MXERP_COMPRESSAO=proxy, a não ser que o cliente.env diga outra coisa", () => {
+    for (const c of ["mxtech", "loja", "fixo"]) {
+      expect(servico(r.compose, c)).toContain('      MXERP_COMPRESSAO: "proxy"\n');
+      expect(bloco(r.caddy, `${c === "mxtech" ? "erp" : c}.exemplo.com.br`)).toContain("\tencode zstd gzip\n");
+    }
+    const outro = gerar({ mxtech: "DOMINIOS=erp.exemplo.com.br\nMXERP_COMPRESSAO=next\n" });
+    expect(servico(outro.compose, "mxtech")).not.toContain("MXERP_COMPRESSAO");
+  });
+
   it("PROCESSOS_POR_CLIENTE no vps/.env vale para a revenda, não para a MXTECH", () => {
     const g = gerar({ mxtech: "DOMINIOS=a.exemplo.com.br\n", loja: "DOMINIOS=b.exemplo.com.br\n", outra: "DOMINIOS=c.exemplo.com.br\nPROCESSOS=1\n" }, "PROCESSOS_POR_CLIENTE=2\nMEMORIA_POR_CLIENTE=2g\n");
     expect(Object.fromEntries(Object.entries(g.recursos).map(([c, v]) => [c, v.processos]))).toEqual({ mxtech: 2, loja: 2, outra: 1 });
