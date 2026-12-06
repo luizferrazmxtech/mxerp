@@ -15,7 +15,9 @@ export default function GerenciarColunas({ lista, colunas, visiveis, titulo = "G
     const novo = sel.includes(chave) ? sel.filter((c) => c !== chave) : colunas.map((c) => c.chave).filter((c) => c === chave || sel.includes(c));
     if (!novo.length) return;
     setSel(novo);
-    start(async () => { await salvarColunas(lista, novo); router.refresh(); });
+    // as desmarcadas vão como "-chave" para uma coluna nova não reaparecer depois que a pessoa a esconder
+    const ocultas = colunas.map((c) => c.chave).filter((c) => !novo.includes(c)).map((c) => `-${c}`);
+    start(async () => { await salvarColunas(lista, [...novo, ...ocultas]); router.refresh(); });
   }
   return (
     <Suspenso direita classe={classe} titulo={titulo} botao={<Icone nome="lista" size={16} />}>

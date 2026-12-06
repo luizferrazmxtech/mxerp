@@ -10,6 +10,6 @@ type Prefs = { colunas?: Record<string, string[]> };
 export async function salvarColunas(lista: string, colunas: string[]) {
   const u = await exigirUsuario();
   const atual = (u.preferencias ?? {}) as Prefs;
-  const novo: Prefs = { ...atual, colunas: { ...(atual.colunas ?? {}), [lista]: colunas.slice(0, 30).map(String) } };
+  const novo: Prefs = { ...atual, colunas: { ...(atual.colunas ?? {}), [lista]: colunas.slice(0, 60).map(String) } };
   await prisma.usuario.update({ where: { id: u.id }, data: { preferencias: novo as Prisma.InputJsonValue } });
 }
