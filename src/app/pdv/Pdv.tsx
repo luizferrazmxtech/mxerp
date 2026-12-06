@@ -10,6 +10,7 @@ import Icone from "@/components/Icone";
 import { fecharBalcao, type ResultadoSimples } from "./actions";
 import PixPdv from "@/components/pagseguro/PixPdv";
 import BuscaPessoa from "@/components/orcamentos/BuscaPessoa";
+import CupomFinal from "./CupomFinal";
 import type { PessoaBusca } from "@/lib/cadastros/tipos";
 
 type Item = { produtoId: string; codigo: string; nome: string; locais: string | null; quantidade: number; valorUnit: number };
@@ -19,7 +20,7 @@ function Tecla({ k, children }: { k: string; children: React.ReactNode }) {
   return <span className="whitespace-nowrap"><kbd className="rounded border bg-slate-50 px-1.5 text-[11px]">{k}</kbd> {children}</span>;
 }
 
-export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = true, podeCancelar = false, empresa = null }: { empresa?: { id: string; nome: string; cnpj: string } | null; formas: Forma[]; caixa: { numero: number | null; operador: string; abertoEm: string; vendas: number; total: number }; podeDesconto?: boolean; podeSangria?: boolean; podeCancelar?: boolean }) {
+export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = true, podeCancelar = false, podeNfce = true, empresa = null }: { podeNfce?: boolean; empresa?: { id: string; nome: string; cnpj: string } | null; formas: Forma[]; caixa: { numero: number | null; operador: string; abertoEm: string; vendas: number; total: number }; podeDesconto?: boolean; podeSangria?: boolean; podeCancelar?: boolean }) {
   const router = useRouter();
   const [q, setQ] = useState("");
   const [opcoes, setOpcoes] = useState<LinhaEstoque[]>([]);
@@ -31,6 +32,7 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
   const [chave, setChave] = useState(0); // recria o editor de pagamentos depois de cada venda
   const [pendente, startTransition] = useTransition();
   const [cliente, setCliente] = useState<PessoaBusca | null>(null);
+  const [cupom, setCupom] = useState<{ vendaId: string; numero?: number } | null>(null); // fim da venda: cupom de conferência
   const campoCliente = useRef<HTMLDivElement>(null);
   const [pixValor, setPixValor] = useState<{ valor: number; provedor: "PAGSEGURO" | "INTER" } | null>(null); // QR do PIX aberto
   const busca = useRef<HTMLInputElement>(null);
@@ -55,6 +57,7 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
 
   useEffect(() => {
     const tecla = (e: KeyboardEvent) => {
+      if (cupom) return; // a janela do cupom cuida das teclas
       if (e.key === "F2") { e.preventDefault(); busca.current?.focus(); }
       if (e.key === "F3") { e.preventDefault(); campoCliente.current?.querySelector<HTMLInputElement>("input.campo")?.focus(); }
       if (e.key === "F4") { e.preventDefault(); campoDesconto.current?.focus(); campoDesconto.current?.select(); }
@@ -90,7 +93,10 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
       });
       setPixValor(null);
       setResultado(r);
-      if (r?.ok) { setItens([]); setDesconto(0); setCliente(null); setChave((k) => k + 1); router.refresh(); busca.current?.focus(); }
+      if (r?.ok) {
+        setItens([]); setDesconto(0); setCliente(null); setChave((k) => k + 1); router.refresh();
+        if (r.vendaId) setCupom({ vendaId: r.vendaId, numero: r.numero }); else busca.current?.focus();
+      }
     });
   }
 
@@ -180,13 +186,15 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
           {resultado && (
             <p className={`text-[13px] ${resultado.ok ? "text-emerald-700" : "text-red-700"}`}>
               {resultado.mensagem}{" "}
-              {resultado.vendaId && <Link className="underline" href={`/vendas/${resultado.vendaId}?aba=notas`}>ver venda / emitir NFC-e</Link>}
+              {resultado.vendaId && <button type="button" className="underline" onClick={() => setCupom({ vendaId: resultado.vendaId!, numero: resultado.numero })}>cupom / NFC-e</button>}
+              {resultado.vendaId && <> · <Link className="underline" href={`/vendas/${resultado.vendaId}?aba=notas`}>ver venda</Link></>}
               {resultado.vendaId && podeCancelar && <> · <Link className="text-red-700 underline" href={`/vendas/${resultado.vendaId}?cancelar=1`}>cancelar esta venda</Link></>}
             </p>
           )}
         </aside>
       </div>
 
+      {cupom && <CupomFinal vendaId={cupom.vendaId} numero={cupom.numero} podeNfce={podeNfce} onVoltar={() => { setCupom(null); setTimeout(() => busca.current?.focus(), 0); }} />}
       {pixValor != null && <PixPdv valor={pixValor.valor} provedor={pixValor.provedor} onPago={(id) => fechar(id)} onFechar={() => setPixValor(null)} />}
       <div className="mt-4 flex flex-wrap justify-center gap-x-6 gap-y-1 rounded-md border bg-white py-2 text-[12px] text-slate-600">
         <Tecla k="F2">Buscar produto</Tecla><Tecla k="F3">Cliente</Tecla><Tecla k="F4">Desconto</Tecla><Tecla k="F8">Finalizar venda</Tecla>

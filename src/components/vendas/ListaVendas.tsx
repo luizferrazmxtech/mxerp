@@ -140,6 +140,7 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
                       <a href={`/cobranca/${v.token}`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="dinheiro" size={15} /> Link de cobrança</a>
                       <LinkSuspenso href={urlCom(base, sp, { situacao: v.id })} icone="atualizar">Alterar situação</LinkSuspenso>
                       <a href={`/vendas/${v.id}/imprimir`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="imprimir" size={15} /> Imprimir</a>
+                      {balcao && <a href={`/pdv/cupom/${v.id}/imprimir`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="imprimir" size={15} /> Cupom de conferência</a>}
                       <LinkSuspenso href={`/vendas/${v.id}?compartilhar=1`} icone="compartilhar">Compartilhar</LinkSuspenso>
                       {v.situacao === "CONCLUIDA" && !nf && Number(v.totalProdutos) > 0 && <BotaoAcao acao={emitirNotaVendaAcao.bind(null, v.id, "NFE")} icone="notas" confirmar={`Emitir a NF-e da venda nº ${v.numero}?`}>Emitir NF-e</BotaoAcao>}
                       {v.situacao === "CONCLUIDA" && !ns && Number(v.totalServicos) > 0 && <BotaoAcao acao={emitirNotaVendaAcao.bind(null, v.id, "NFSE")} icone="notas" confirmar={`Emitir a NFS-e da venda nº ${v.numero}?`}>Emitir NFS-e</BotaoAcao>}
