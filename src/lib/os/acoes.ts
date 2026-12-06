@@ -113,14 +113,13 @@ export async function emitirNotaOsAcao(id: string, tipo: "NFE" | "NFSE") {
   } catch (e) { return erro(e); }
 }
 
-/** Mais ações › Gerar NFS-e: emite a NFS-e das OS marcadas. */
-export async function nfseEmMassaAcao(_: Resultado, form: FormData): Promise<Resultado> {
+/**
+ * Mais ações › Gerar NFS-e: emite a NFS-e de UMA das OS marcadas. A tela chama uma por vez e mostra a conta
+ * ("3 de 12 notas"): cada nota espera a prefeitura, e num pedido só a tela ficava parada até a última.
+ */
+export async function nfseDaOsAcao(id: string): Promise<Resultado> {
   await exigirUsuario(GER);
-  const ids = form.getAll("ids").map(String);
-  if (!ids.length) return { ok: false, mensagem: "Marque as OS na lista" };
-  let ok = 0; const falhas: string[] = [];
-  for (const id of ids) { const r = await emitirNotaOsAcao(id, "NFSE"); if (r.ok) ok++; else falhas.push(r.mensagem); }
-  return { ok: !falhas.length, mensagem: `${ok} NFS-e autorizada(s).${falhas.length ? ` ${falhas.length} com problema: ${falhas[0]}` : ""}` };
+  return emitirNotaOsAcao(String(id), "NFSE");
 }
 
 export async function anotarOsAcao(_: Resultado, form: FormData): Promise<Resultado> {

@@ -7,7 +7,7 @@ import { cor } from "@/lib/orcamentos/tipos";
 import { ordemOrdens, whereOrdens, type ParamsOs } from "@/lib/os/ordens";
 import { buscarOrdens, carregarQuadro } from "@/lib/os/quadro";
 import { avisoSituacaoOs, PRIORIDADES, TIPOS_ATENDIMENTO } from "@/lib/os/tipos";
-import { alterarSituacaoOsAcao, excluirVariasOsAcao, juntarOsAcao, nfseEmMassaAcao, situacaoOsEmMassaAcao } from "@/lib/os/acoes";
+import { alterarSituacaoOsAcao, excluirVariasOsAcao, juntarOsAcao, nfseDaOsAcao, situacaoOsEmMassaAcao } from "@/lib/os/acoes";
 import { colunasVisiveis } from "@/lib/ui/colunas";
 import { dataSP, horaSP, num2 } from "@/lib/ui/format";
 import { Pagina } from "@/components/ui/Pagina";
@@ -305,7 +305,7 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
       ) : modo === "excluir" ? (
         <FormSelecao acao={excluirVariasOsAcao} perigo titulo="Excluir OS" botao="Excluir marcadas" voltar={sem} confirmar="Excluir as OS marcadas? As peças voltam ao estoque e as contas a receber em aberto são apagadas.">{tabela}</FormSelecao>
       ) : modo === "nfse" ? (
-        <FormSelecao acao={nfseEmMassaAcao} titulo="Gerar NFS-e" botao="Emitir NFS-e das marcadas" voltar={sem} confirmar="Emitir a NFS-e das OS marcadas?">{tabela}</FormSelecao>
+        <FormSelecao cada={nfseDaOsAcao} unidade="notas" resumo="{ok} NFS-e autorizada(s)." titulo="Gerar NFS-e" botao="Emitir NFS-e das marcadas" voltar={sem} confirmar="Emitir a NFS-e das OS marcadas?">{tabela}</FormSelecao>
       ) : modo === "imprimir" ? (
         <form action="/os/imprimir" target="_blank">
           <div className="mb-2 flex flex-wrap items-center gap-3 rounded border border-sky-200 bg-sky-50 px-3 py-2 text-[13px]">

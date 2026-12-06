@@ -45,22 +45,31 @@ export async function baixarXmlAcao(_: Res, form: FormData): Promise<Res> {
   }
 }
 
-/** Ciência da operação em lote nas notas sem manifestação (libera o XML completo de todas). Até 20 por vez. */
-export async function cienciaEmLoteAcao(_: Res, form: FormData): Promise<Res> {
-  void form;
+/**
+ * Ciência da operação em lote nas notas sem manifestação (libera o XML completo de todas), até 20 por vez. A tela
+ * pede a lista aqui e manda uma nota por vez (`cienciaDaNotaAcao`), mostrando a conta ("7 de 20 notas"): cada
+ * ciência espera a SEFAZ.
+ */
+export async function notasSemCienciaAcao(): Promise<string[]> {
   await exigirUsuario(["ADMIN", "GERENTE"]);
   const notas = await prisma.notaRecebida.findMany({
     where: { manifestacao: null, situacao: "AUTORIZADA", emissao: { gt: new Date(Date.now() - PRAZO_MANIFESTACAO_DIAS * 86400_000) } },
     orderBy: { emissao: "asc" }, take: 20, select: { id: true },
   });
-  if (!notas.length) return { ok: true, mensagem: "Nenhuma nota sem manifestação" };
-  let ok = 0;
-  const erros: string[] = [];
-  for (const n of notas) {
-    try { await manifestar(n.id, "CIENCIA"); ok++; } catch (e) { erros.push(msg(e)); if (erros.length >= 3) break; }
+  return notas.map((n) => n.id);
+}
+
+export async function cienciaDaNotaAcao(id: string): Promise<Res> {
+  await exigirUsuario(["ADMIN", "GERENTE"]);
+  try {
+    // só nota ainda sem manifestação (a lista pode ter mudado enquanto o lote andava)
+    const n = await prisma.notaRecebida.findFirst({ where: { id: String(id), manifestacao: null }, select: { id: true } });
+    if (!n) return { ok: true, mensagem: "já tinha manifestação" };
+    await manifestar(n.id, "CIENCIA");
+    return { ok: true, mensagem: "Ciência registrada" };
+  } catch (e) {
+    return { ok: false, mensagem: msg(e) };
   }
-  revalidatePath(CAMINHO);
-  return { ok: !erros.length, mensagem: `Ciência registrada em ${ok} nota(s)${erros.length ? `. Erro: ${erros[0]}` : ". Os XMLs completos chegam sozinhos nas próximas buscas."}` };
 }
 
 /** Pede de novo agora o XML completo das notas com ciência que ainda não têm (loja atual). */

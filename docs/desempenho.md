@@ -101,6 +101,15 @@ em índices, rode `./vps/mxerp.sh diagnostico zerar` e olhe de novo depois de um
 - Exportação para Excel usa `src/lib/exportar/planilha.ts`, que escreve em fluxo e devolve a vez ao servidor a cada
   500 linhas. Montar a planilha inteira de uma vez parava todas as outras telas por segundos.
 
+## Busca em lista que não cabe na tela
+
+Busca tem que olhar a lista inteira, no banco, e não só as linhas que a tela carregou: senão o que é antigo "some".
+Modelo: `buscarConciliadas` (`lib/financeiro/conciliados`), que devolve os ids das mais recentes que casam e o total
+achado; a tela avisa quando achou mais do que mostra. Para achar "João" por "joao" sem trocar os acentos de cada
+linha (o `translate` custava mais que a consulta inteira), `padroesDaBusca` monta um LIKE barato e uma expressão
+regular com as variantes de cada letra. Teste de referência: a busca no banco tem que dar o mesmo que a regra da
+tela aplicada em todas as linhas (`tests/conciliacao.test.ts`).
+
 ## Esperar com progresso à vista
 
 Esperar sem sinal nenhum parece travamento. O que já existe e deve ser usado em tela ou ação nova que demore:
@@ -118,6 +127,10 @@ Esperar sem sinal nenhum parece travamento. O que já existe e deve ser usado em
   Modelo: confirmar várias linhas na conciliação (`confirmarEmPartes` em `lib/financeiro/loteConciliacao`): a
   primeira parte é pequena para a barra andar logo, o tamanho se ajusta para cada parte levar perto de 1 s, só a
   última manda a tela se atualizar, e se uma parte falhar o que já foi feito continua feito.
+- **Lote que depende de fora** (prefeitura, SEFAZ, banco: segundos por item): um pedido por item, com
+  `rodarUmPorVez` (`lib/ui/umPorVez`) e a conta na tela. Pronto para usar: `FormSelecao` com `cada={acaoDeUmItem}`
+  (modelo: Gerar NFS-e das OS marcadas) e `BotaoUmPorVez` (modelo: dar ciência nas notas recebidas). A ação de um
+  item não chama `revalidatePath` da lista: a tela se atualiza uma vez, no fim.
 - **Tela que já mostra o próprio progresso** (os dois modelos acima, o painel das abas da conciliação): chame
   `navegando.calar()` enquanto ele estiver na tela, para a barra geral não aparecer junto.
 - **Lista grande que precisa aparecer inteira** (sem páginas): mande a primeira parte com a tela e busque o resto em
