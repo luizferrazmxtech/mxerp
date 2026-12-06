@@ -27,7 +27,7 @@ describe("sessão guardada na memória por alguns segundos", () => {
   });
   const novo = async () => {
     const u = await prisma.usuario.create({ data: { nome: "Bia", email: `bia${Date.now()}@desempenho.test`, senhaHash: "x" } });
-    const token = await criarSessao(u.id);
+    const token = await criarSessao(u.id, null, { segundoFator: true });
     return { u, token };
   };
 

@@ -109,6 +109,11 @@ model Usuario {
   fotoTipo          String?
   lojas             String[] // ids de Empresa com acesso
   preferencias      Json? // colunas escolhidas nas listagens etc.
+  // verificação em duas etapas (Google Authenticator), obrigatória para quem entra no sistema
+  totpSegredo       String? // cifrado (src/lib/seguranca/segredos.ts)
+  totpAtivo         Boolean           @default(false)
+  totpUltimoPasso   Int? // último código aceito (o mesmo código não vale duas vezes)
+  totpRecuperacao   String[]          @default([]) // sha256 dos códigos de recuperação ainda não usados
   createdAt         DateTime          @default(now())
   updatedAt         DateTime          @default(now()) @updatedAt
 
@@ -148,6 +153,10 @@ model Sessao {
   expira    DateTime
   ip        String?
   createdAt DateTime @default(now())
+  /// senha conferida e também o código do Google Authenticator; sem isso a sessão só abre /login/2fa
+  segundoFator Boolean @default(false)
+  /// última atividade da pessoa: 1 hora parada e a sessão cai
+  ultimoUso    DateTime @default(now())
 
   @@index([usuarioId])
   @@index([expira])
@@ -2879,4 +2888,12 @@ model CarteiraFechamento {
   compras      Compra[]
 
   @@index([empresaId])
+}
+
+/// Senhas e códigos errados no login (por e-mail+IP, por e-mail e por usuário no código): ficam no banco para o
+/// bloqueio valer em todos os processos e depois de reiniciar o sistema.
+model TentativaLogin {
+  chave String   @id
+  n     Int
+  ate   DateTime
 }

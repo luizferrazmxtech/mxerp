@@ -1,5 +1,7 @@
 /**
  * Cria (ou redefine a senha de) um administrador. A senha é digitada aqui e não aparece na tela.
+ * Também zera o Google Authenticator dele: é a saída de emergência para quem perdeu o celular e os códigos de
+ * recuperação (no próximo login ele cadastra o aplicativo de novo).
  *   npm run usuario:admin -- voce@empresa.com.br "Seu Nome"
  */
 import readline from "node:readline";
@@ -36,6 +38,8 @@ async function main() {
     create: { email: email.toLowerCase(), nome: nome || email, papel: "ADMIN", senhaHash },
     update: { papel: "ADMIN", ativo: true, senhaHash },
   });
-  console.log(`Administrador pronto: ${u.email}`);
+  await prisma.$executeRaw`UPDATE "Usuario" SET "totpAtivo" = false, "totpSegredo" = NULL, "totpUltimoPasso" = NULL, "totpRecuperacao" = '{}' WHERE id = ${u.id}`;
+  await prisma.sessao.deleteMany({ where: { usuarioId: u.id } });
+  console.log(`Administrador pronto: ${u.email} (o Google Authenticator é cadastrado de novo no próximo login)`);
 }
 main().then(() => process.exit(0), (e) => { console.error(e instanceof Error ? e.message : e); process.exit(1); });

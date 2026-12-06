@@ -32,11 +32,12 @@ export async function entrar(_: EstadoLogin, form: FormData): Promise<EstadoLogi
     await registrarAuditoria(null, { entidade: "Login", acao: "FALHA", descricao: `Tentativa de login com senha errada para ${email.slice(0, 120)} (IP ${ip})` });
     return { erro: "E-mail ou senha incorretos" };
   }
-  await registrarAuditoria(usuario, { entidade: "Login", acao: "ENTRAR", descricao: `Entrou no sistema (IP ${ip})` });
+  // senha certa: falta o código do Google Authenticator (ou cadastrar o aplicativo, no primeiro acesso)
   const token = await criarSessao(usuario.id, ip);
   (await cookies()).set(COOKIE, token, { httpOnly: true, sameSite: "lax", secure: https, path: "/", maxAge: DURACAO_MS / 1000 });
   const destino = voltar.startsWith("/") && !voltar.startsWith("//") ? voltar : "/";
-  redirect(podeAcessar(usuario.papel, destino.split("?")[0]) ? destino : "/");
+  const final = podeAcessar(usuario.papel, destino.split("?")[0]) ? destino : "/";
+  redirect(`/login/2fa?voltar=${encodeURIComponent(final)}`);
 }
 
 export async function sair() {
@@ -44,6 +45,13 @@ export async function sair() {
   await encerrarSessao(c.get(COOKIE)?.value);
   c.delete(COOKIE);
   redirect("/login");
+}
+
+/** Saída por inatividade (src/components/shell/Inatividade.tsx): encerra sem desviar a tela, quem chama abre o login. */
+export async function encerrarSessaoAtual() {
+  const c = await cookies();
+  await encerrarSessao(c.get(COOKIE)?.value);
+  c.delete(COOKIE);
 }
 
 export async function criarPrimeiroAdmin(_: EstadoLogin, form: FormData): Promise<EstadoLogin> {
@@ -63,5 +71,5 @@ export async function criarPrimeiroAdmin(_: EstadoLogin, form: FormData): Promis
   }
   const { ip, https } = await ipEProtocolo();
   (await cookies()).set(COOKIE, await criarSessao(id, ip), { httpOnly: true, sameSite: "lax", secure: https, path: "/", maxAge: DURACAO_MS / 1000 });
-  redirect("/usuarios");
+  redirect("/login/2fa?voltar=%2Fusuarios"); // o administrador também cadastra o Google Authenticator antes de entrar
 }
