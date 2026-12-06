@@ -76,6 +76,16 @@ export default function AppShell({ menu, usuario, empresa, lojas = [], trocarLoj
     });
   }
 
+  // Sessão vencida no meio do uso: a troca de tela (ou a ação) é desviada para /login sem recarregar a página, e o
+  // layout raiz, que é o mesmo para todas as telas, não é desenhado de novo. A tela de login aparecia dentro do menu
+  // e do topo do sistema. Login e Área do Cliente ficam fora do sistema: aqui a página é recarregada inteira, e o
+  // layout raiz, já sem usuário, desenha só a tela de login.
+  const foraDoSistema = caminho === "/login" || caminho === "/area-cliente" || caminho.startsWith("/area-cliente/");
+  useEffect(() => {
+    if (foraDoSistema) window.location.replace(window.location.href);
+  }, [foraDoSistema]);
+  if (foraDoSistema) return <div className="min-h-screen bg-fundo" />;
+
   const modulo = MODULOS.find((m) => caminho === m.prefixo || caminho.startsWith(m.prefixo + "/"));
   // páginas de impressão (DANFE, OS, pedidos…): sem cabeçalho nem menu, para a impressão sair só com o documento
   if (/\/imprimir(\/|$)/.test(caminho)) return <div className="min-h-screen bg-white">{children}</div>;
