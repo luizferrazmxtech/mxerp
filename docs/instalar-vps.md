@@ -201,6 +201,17 @@ A VPS de 4 núcleos e 8 GB é dividida assim (limites máximos, não reservas):
 
 Para mudar um cliente só, ponha `MEMORIA=2g`, `CPUS=2` ou `PESO=2048` no `vps/clientes/<cliente>/cliente.env` e rode `./vps/mxerp.sh aplicar`. Sem `NODE_OPTIONS` no cliente.env, o sistema usa 3/4 da memória dele.
 
+### Processos por cliente
+
+O sistema de cada cliente atende um pedido por vez em cada processo. Com um processo só, quem exporta uma planilha grande segura a fila de todo mundo por um segundo; com dois, os outros continuam sendo atendidos pelo processo livre.
+
+A quantidade sai sozinha da memória e dos núcleos do cliente: um processo para cada núcleo inteiro e para cada 1 GB, no máximo 4. Com os padrões, a MXTECH (3 núcleos, 2,5 GB) roda com 2 e um cliente da revenda (1,5 núcleo, 1 GB) com 1. Cada processo ocupa uns 400 MB só de estar ligado, por isso não vale a pena com menos de 2 GB.
+
+- Para escolher: `PROCESSOS=2` (ou `PROCESSOS=1` para voltar a um só) no `cliente.env` do cliente e `./vps/mxerp.sh aplicar`. Para toda a revenda de uma vez, `PROCESSOS_POR_CLIENTE=2` no `vps/.env`, junto com `MEMORIA_POR_CLIENTE=2g`.
+- O Caddy manda cada pedido para o processo com menos pedidos em andamento. Se um processo cair, os pedidos vão para o outro e ele é religado sozinho em 1 segundo.
+- A conciliação bancária vai sempre para o primeiro processo, porque a análise do extrato fica guardada na memória dele.
+- O medidor (`diagnostico` e Configurações › Desempenho do sistema) soma os números de todos os processos, e as paradas dizem em qual deles foram.
+
 ## Sistema lento: onde olhar
 
 O sistema mede sozinho quanto o servidor leva em cada tela, separado por empresa, e por quanto tempo ele fica parado sem atender ninguém. Dá para ver de dois jeitos:

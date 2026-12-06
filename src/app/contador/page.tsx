@@ -56,7 +56,7 @@ export default async function ContadorPagina({ searchParams }: { searchParams: P
                 <tr key={e.id}>
                   <td className="font-semibold">{e.nomeFantasia || e.razaoSocial}</td><td className="font-mono text-[12px]">{e.cnpj}</td><td className="text-right">{qtd(e.id)}</td>
                   <td>{env ? <><Pilula rotulo={env.situacao === "ENVIADO" ? "Enviado" : "Erro"} cor={env.situacao === "ENVIADO" ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-red-300 bg-red-50 text-red-700"} /> <span className="text-[11px] text-slate-500">{dataHora(env.createdAt)}</span></> : <span className="text-slate-400">não enviado</span>}</td>
-                  <td className="text-right"><a href={`/api/contador/baixar?empresa=${e.id}&mes=${mes}`} className="btn-sec mr-2 py-1 text-[12px]">Baixar .zip</a><EnviarAgora empresaId={e.id} mes={mes} /></td>
+                  <td className="text-right"><a data-baixar="o arquivo do contador" href={`/api/contador/baixar?empresa=${e.id}&mes=${mes}`} className="btn-sec mr-2 py-1 text-[12px]">Baixar .zip</a><EnviarAgora empresaId={e.id} mes={mes} /></td>
                 </tr>
               );
             })}

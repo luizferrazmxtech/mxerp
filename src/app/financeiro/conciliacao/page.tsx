@@ -2,28 +2,28 @@ import { Pagina } from "@/components/ui/Pagina";
 import Link from "@/components/Link";
 import Resumo from "@/components/ui/Resumo";
 import { prisma } from "@/lib/db";
-import { analisarExtrato, buscarRamos, type LinhaAnalise } from "@/lib/financeiro/conciliacao";
+import { analisarExtrato, buscarRamosDaTela, conciliadasPorMes, type LinhaAnalise } from "@/lib/financeiro/conciliacao";
 import { idInterAtual, interConfigurado } from "@/lib/financeiro/inter";
 import { garantirCategoriasPessoal, garantirPadroes } from "@/lib/financeiro/padroes";
-import { brl, data } from "@/lib/ui/format";
+import { brl } from "@/lib/ui/format";
 import { normalizar } from "@/lib/migracao/planilha";
-import { desfazer } from "./actions";
+import Desfazer from "./Desfazer";
 import { EnviarExtrato, PuxarInter, ReavaliarSugestoes } from "./Formularios";
 import TabelaConciliacao from "./TabelaConciliacao";
 import Navegando from "./Navegando";
 import FiltroMes from "./FiltroMes";
+import TabelaConciliados from "./TabelaConciliados";
+import { ORDEM_CONCILIADAS, PRIMEIRA_PARTE_DO_MES, SELECT_CONCILIADA, ehMes, faixaMes, horaSP, linhaConciliada } from "@/lib/financeiro/conciliados";
+import Paginacao, { lerPagina } from "@/components/ui/Paginacao";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Conciliação bancária" };
 
-type Sp = { ver?: string; f?: string; conta?: string; ordem?: string; aba?: string; q?: string; n?: string; mes?: string; linha?: string };
+type Sp = { ver?: string; f?: string; conta?: string; ordem?: string; aba?: string; q?: string; n?: string; mes?: string; linha?: string; p?: string; pp?: string };
+/** Aba Conciliados sem busca nem mês: uma página por vez, do extrato inteiro (antes parava nos 1.000 mais recentes). */
+const POR_PAGINA_CONCILIADOS = [50, 100, 200];
 const MESES = ["Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho", "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro"];
 const nomeMes = (m: string) => `${MESES[Number(m.slice(5, 7)) - 1]} ${m.slice(0, 4)}`;
-/** Primeiro dia do mês e do mês seguinte (UTC, como a coluna data do extrato). */
-const faixaMes = (m: string) => {
-  const [a, mm] = m.split("-").map(Number);
-  return { gte: new Date(Date.UTC(a, mm - 1, 1)), lt: new Date(Date.UTC(a, mm, 1)) };
-};
 /** Linhas que o servidor manda por vez nas abas A revisar, Sugestões e Geral (o resto por "Carregar mais"). */
 const POR_VEZ = 300;
 type Aba = "revisar" | "sugestoes" | "conciliados" | "geral";
@@ -55,38 +55,46 @@ function buscador(q: string | undefined) {
     || normalizar(campos.filter(Boolean).join(" ")).includes(texto);
 }
 const ehAlta = (l: LinhaAnalise) => ehSugestao(l) && l.nivel === "alta";
-const horaSP = (d: Date | null) => (d ? d.toLocaleTimeString("pt-BR", { timeZone: "America/Sao_Paulo", hour: "2-digit", minute: "2-digit" }) : null);
 const ordemDe = (d: Date, dh: Date | null, criada: Date) => `${d.toISOString().slice(0, 10)}|${horaSP(dh) ?? "00:00"}|${criada.toISOString()}`;
 
+// Sem loading.tsx nem <Suspense> em volta da tela, de propósito: com eles a tela não se atualizava sozinha depois
+// de uma ação (desfazer, enviar extrato…) e a lista e os números das abas ficavam os antigos até recarregar a
+// página. Quem mostra o progresso é a barra de navegação (ProgressoNavegacao, ao chegar de outra tela) e o painel
+// do Navegando (abas, filtros e busca aqui dentro).
 export default async function Conciliacao({ searchParams }: { searchParams: Promise<Sp> }) {
   const sp = await searchParams;
   const aba: Aba = (ABAS.find((a) => a.chave === sp.aba)?.chave) ?? "revisar";
   // filtro por mês (validação mês a mês): AAAA-MM, vale para todas as abas e para os números dos cartões
-  const mes = /^\d{4}-(0[1-9]|1[0-2])$/.test(sp.mes ?? "") ? sp.mes! : "";
+  const mes = ehMes(sp.mes) ? sp.mes : "";
   const noMes = mes ? { data: faixaMes(mes) } : {};
   // categorias de pessoal antes das consultas: a tela precisa delas na lista de categorias
   await prisma.$transaction(async (tx) => { await garantirPadroes(tx); await garantirCategoriasPessoal(tx); });
-  // ramo de atividade dos favorecidos com CNPJ conhecido: consulta em segundo plano, sem segurar a tela
-  void buscarRamos({ limite: 10 }).catch(() => null);
-  const verTodas = sp.ver === "todas" || aba === "geral";
-  const [contas, analiseToda, recentes, categorias, centros, inter, totalConc, diasConc] = await Promise.all([
+  // ramo de atividade dos favorecidos com CNPJ conhecido: consulta em segundo plano, sem segurar a tela (e só quando
+  // chegou linha nova, ficou CNPJ na fila ou passaram 10 minutos; ver buscarRamosDaTela)
+  void buscarRamosDaTela().catch(() => null);
+  const paginado = aba === "conciliados" && !mes && !sp.q;
+  // mês inteiro na aba Conciliados: a tela chega com a primeira parte e o resto vem em partes, com barra de progresso
+  const mesEmPartes = aba === "conciliados" && !!mes && !sp.q;
+  const pg = lerPagina(sp, POR_PAGINA_CONCILIADOS);
+  const [contas, analiseToda, recentes, categorias, centros, inter, concPorMes] = await Promise.all([
     prisma.contaBancaria.findMany({ where: { ativa: true }, orderBy: { nome: "asc" } }),
     analisarExtrato({ contaBancariaId: sp.conta || undefined }),
     aba === "conciliados" || aba === "geral" || sp.q
       ? prisma.transacaoBancaria.findMany({
         where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}), ...noMes },
-        include: { contaBancaria: true, lancamentos: { include: { pessoa: true, categoria: true, centroCusto: true } } },
-        orderBy: [{ data: "desc" }, { dataHora: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }], take: mes ? 5000 : verTodas || sp.q ? 1000 : 50,
+        select: SELECT_CONCILIADA,
+        orderBy: ORDEM_CONCILIADAS,
+        skip: paginado ? pg.skip : 0, take: paginado ? pg.take : mesEmPartes ? PRIMEIRA_PARTE_DO_MES : mes ? 5000 : 1000,
       })
       : Promise.resolve([]),
     prisma.categoriaFinanceira.findMany({ where: { ativa: true }, orderBy: [{ codigo: "asc" }, { nome: "asc" }], select: { id: true, nome: true, tipo: true, codigo: true } }),
     prisma.centroCusto.findMany({ where: { ativo: true }, orderBy: { nome: "asc" }, select: { id: true, nome: true } }),
     idInterAtual().then((id) => (id ? prisma.integracaoInter.findUnique({ where: { id }, select: { ultimoTesteOk: true, ultimoTesteMsg: true, ultimaSincEm: true, ultimaSincMsg: true } }) : null)),
-    prisma.transacaoBancaria.count({ where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}), ...noMes } }),
-    // meses com extrato já conciliado, para a lista do filtro por mês
-    prisma.transacaoBancaria.findMany({ where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}) }, distinct: ["data"], select: { data: true } }),
+    // conciliados por mês: o total do cartão e os meses da lista do filtro, numa consulta só
+    conciliadasPorMes(sp.conta || undefined),
   ]);
-  const meses = [...new Set([...analiseToda.map((l) => l.data.slice(0, 7)), ...diasConc.map((d) => d.data.toISOString().slice(0, 7))])].sort().reverse();
+  const totalConc = mes ? concPorMes.get(mes) ?? 0 : [...concPorMes.values()].reduce((s, x) => s + x, 0);
+  const meses = [...new Set([...analiseToda.map((l) => l.data.slice(0, 7)), ...concPorMes.keys()])].sort().reverse();
   const analise = mes ? analiseToda.filter((l) => l.data.startsWith(mes)) : analiseToda;
   const configurado = await interConfigurado();
 
@@ -135,7 +143,7 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
       id: t.id, ordem: ordemDe(t.data, t.dataHora, t.createdAt), data: t.data.toISOString().slice(0, 10), hora: horaSP(t.dataHora), conta: t.contaBancaria.nome, descricao: t.descricao, valor: Number(t.valor),
       situacao: t.situacao === "IGNORADA" ? (t.motivo === "BOLETO_INTER" ? <span className="pilula border-sky-300 bg-sky-50 text-sky-700">Boleto (cobrança Inter)</span> : <span className="pilula border-slate-300 bg-slate-50 text-slate-600">Ignorada</span>) : <span className="pilula border-sky-300 bg-sky-50 text-sky-700">Conciliada</span>,
       detalhe: t.lancamentos.map((l) => `${l.descricao}${l.pessoa ? ` (${l.pessoa.nome})` : ""}`).join("; ") || "—",
-      acao: <form action={desfazer}><input type="hidden" name="transacaoId" value={t.id} /><button className="text-sm text-slate-600 underline">desfazer</button></form>,
+      acao: <Desfazer transacaoId={t.id} />,
     })),
   ].sort((a, b) => b.ordem.localeCompare(a.ordem));
   const geralVisivel = geral.slice(0, quantas);
@@ -236,43 +244,14 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
 
         {aba === "conciliados" && (
           <section className="space-y-2">
-            <div className="cartao overflow-x-auto">
-              <table className="tabela">
-                <thead><tr><th>Data</th><th>Extrato</th><th className="text-right">Valor</th><th>Baixou</th><th>Categoria</th><th>Centro de custo</th><th className="w-20"></th></tr></thead>
-                <tbody>
-                  {conciliadosBusca.length === 0 && <tr><td colSpan={7} className="text-slate-500">{bate ? "Nada encontrado com esta busca." : "Nada conciliado ainda."}</td></tr>}
-                  {conciliadosBusca.map((t) => {
-                    const cats = [...new Set(t.lancamentos.map((l) => l.categoria.nome))].join(", ");
-                    const ccs = [...new Set(t.lancamentos.map((l) => l.centroCusto?.nome).filter(Boolean))].join(", ");
-                    return (
-                      <tr key={t.id}>
-                        <td className="whitespace-nowrap">{data(t.data)}{horaSP(t.dataHora) && <span className="ml-1 text-[12px] text-slate-500">{horaSP(t.dataHora)}</span>}</td>
-                        <td>{t.descricao}<div className="text-xs text-slate-500">{t.contaBancaria.nome}</div></td>
-                        <td className={`whitespace-nowrap text-right ${Number(t.valor) < 0 ? "text-red-600" : "text-emerald-700"}`}>{brl(t.valor)}</td>
-                        <td className="text-slate-600">
-                          {t.situacao === "IGNORADA" ? (t.motivo === "BOLETO_INTER" ? <span className="pilula border-sky-300 bg-sky-50 text-sky-700" title="Boleto recebido: a cobrança do Inter já baixou, não precisa conciliar">Boleto (cobrança Inter)</span> : <span className="pilula border-slate-300 bg-slate-50 text-slate-600">Ignorada</span>)
-                            : t.lancamentos.map((l) => (
-                              <div key={l.id}>
-                                {l.idLegado === `extrato:${t.id}` ? <span className="etiqueta mr-1 border-sky-300 bg-sky-50 text-sky-700">avulso</span> : null}
-                                <Link href={`/financeiro/lancamentos/${l.id}`} className="hover:underline">{l.descricao}</Link>{l.pessoa ? ` (${l.pessoa.nome})` : ""}
-                              </div>
-                            ))}
-                        </td>
-                        <td className="text-slate-600">{cats || "—"}</td>
-                        <td className="text-slate-600">{ccs || "—"}</td>
-                        <td>
-                          <form action={desfazer}>
-                            <input type="hidden" name="transacaoId" value={t.id} />
-                            <button className="text-sm text-slate-600 underline">desfazer</button>
-                          </form>
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
-            {!verTodas && !bate && !mes && totalConc > recentes.length && <div className="text-center"><Link href={link({ ver: "todas" })} className="btn-sec">Mostrar mais (até 1.000)</Link></div>}
+            <TabelaConciliados
+              key={`${mes}|${sp.conta ?? ""}|${sp.q ?? ""}|${pg.pagina}|${pg.porPagina}`}
+              iniciais={conciliadosBusca.map(linhaConciliada)}
+              total={totalConc}
+              resto={mesEmPartes && recentes.length >= PRIMEIRA_PARTE_DO_MES && totalConc > recentes.length ? { mes, conta: sp.conta || undefined } : null}
+              vazio={bate ? "Nada encontrado com esta busca." : "Nada conciliado ainda."}
+            />
+            {paginado && <Paginacao base="/financeiro/conciliacao" params={{ aba: sp.aba, conta: sp.conta, ordem: sp.ordem, p: sp.p, pp: sp.pp }} total={totalConc} pagina={pg.pagina} porPagina={pg.porPagina} opcoes={POR_PAGINA_CONCILIADOS} />}
           </section>
         )}
 

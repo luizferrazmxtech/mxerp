@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { lojaAtualId, sqlDaLoja } from "@/lib/empresa/loja";
 import { sqlServicosFora } from "@/lib/os/faturamento";
 import { diaSP, rotuloMesCurto, somarDias } from "@/lib/datas";
-import { itensVendidos, type FiltroVendas, type ItemVendido, type Periodo } from "./relatorios";
+import { vendidoPorGrupo, type FiltroVendas, type GrupoVendido, type Periodo } from "./relatorios";
 
 /**
  * Relatório de operação e clientes: vendas por canal, OS por técnico e por equipamento,
@@ -14,35 +14,38 @@ const DIA = 86400000;
 
 export const ROTULO_TIPO: Record<string, string> = { BALCAO: "Balcão (PDV)", PEDIDO: "Pedido de venda", SERVICO: "Venda de serviço", OS: "Ordem de serviço" };
 
-function somarPor(itens: ItemVendido[], chave: (i: ItemVendido) => string) {
-  const m = new Map<string, { chave: string; receita: number; docs: Set<string> }>();
-  for (const i of itens) {
-    const k = chave(i);
-    const g = m.get(k) ?? { chave: k, receita: 0, docs: new Set<string>() };
-    g.receita += i.receita; g.docs.add(`${i.origem}:${i.docId}`);
-    m.set(k, g);
+/** Soma os grupos de vendidoPorGrupo por uma chave (canal, tipo de documento…), do maior faturamento para o menor. */
+function somarGrupos(grupos: GrupoVendido[], chave: (g: GrupoVendido) => string) {
+  const m = new Map<string, { chave: string; receita: number; documentos: number }>();
+  for (const g of grupos) {
+    const k = chave(g), x = m.get(k) ?? { chave: k, receita: 0, documentos: 0 };
+    x.receita += g.receita; x.documentos += g.documentos;
+    m.set(k, x);
   }
-  return [...m.values()].map((g) => ({ chave: g.chave, receita: r2(g.receita), documentos: g.docs.size })).sort((a, b) => b.receita - a.receita);
+  return [...m.values()].map((x) => ({ ...x, receita: r2(x.receita) })).sort((a, b) => b.receita - a.receita);
 }
 
-/** Faturamento por canal de venda e por tipo de documento. */
-export async function vendasPorCanal(p: Periodo, f: FiltroVendas = {}) {
-  const itens = await itensVendidos(p, f);
+/**
+ * Faturamento por canal de venda e por tipo de documento. `grupos`: o resultado de vendidoPorGrupo do mesmo período,
+ * quando quem chama já tem (a tela de operação usa o mesmo para os técnicos).
+ */
+export async function vendasPorCanal(p: Periodo, f: FiltroVendas = {}, grupos?: GrupoVendido[] | Promise<GrupoVendido[]>) {
+  const gs = await (grupos ?? vendidoPorGrupo(p, f));
   return {
-    canais: somarPor(itens, (i) => i.canal?.trim() || "Sem canal"),
-    tipos: somarPor(itens, (i) => i.tipoDoc).map((t) => ({ ...t, rotulo: ROTULO_TIPO[t.chave] ?? t.chave })),
-    total: r2(itens.reduce((s, i) => s + i.receita, 0)),
+    canais: somarGrupos(gs, (g) => g.canal?.trim() || "Sem canal"),
+    tipos: somarGrupos(gs, (g) => g.tipoDoc).map((t) => ({ ...t, rotulo: ROTULO_TIPO[t.chave] ?? t.chave })),
+    total: r2(gs.reduce((s, g) => s + g.receita, 0)),
   };
 }
 
 /** OS concluídas/faturadas no período por técnico (quantidade e faturamento) e OS que entraram por tipo de equipamento. */
-export async function osPorTecnicoEEquipamento(p: Periodo) {
-  const itens = (await itensVendidos(p)).filter((i) => i.origem === "OS");
-  const tecnicos = new Map<string, { chave: string; nome: string; receita: number; servicos: number; os: Set<string> }>();
-  for (const i of itens) {
-    const k = i.tecnicoId ?? "-";
-    const t = tecnicos.get(k) ?? { chave: k, nome: i.tecnico ?? "Sem técnico", receita: 0, servicos: 0, os: new Set<string>() };
-    t.receita += i.receita; if (i.tipo === "SERVICO") t.servicos += i.receita; t.os.add(i.docId);
+export async function osPorTecnicoEEquipamento(p: Periodo, grupos?: GrupoVendido[] | Promise<GrupoVendido[]>) {
+  const gs = (await (grupos ?? vendidoPorGrupo(p))).filter((g) => g.origem === "OS");
+  const tecnicos = new Map<string, { chave: string; nome: string; receita: number; servicos: number; os: number }>();
+  for (const g of gs) {
+    const k = g.tecnicoId ?? "-";
+    const t = tecnicos.get(k) ?? { chave: k, nome: g.tecnico ?? "Sem técnico", receita: 0, servicos: 0, os: 0 };
+    t.receita += g.receita; t.servicos += g.servicos; t.os += g.documentos;
     tecnicos.set(k, t);
   }
   const fim = somarDias(p.ate, 1);
@@ -58,7 +61,7 @@ export async function osPorTecnicoEEquipamento(p: Periodo) {
        AND o.situacao <> 'CANCELADA' AND TRIM(e.equipamento) <> '' ${lo}
      GROUP BY LOWER(TRIM(e.equipamento)) ORDER BY 2 DESC, 1 LIMIT 12`;
   return {
-    tecnicos: [...tecnicos.values()].map((t) => ({ chave: t.chave, nome: t.nome, os: t.os.size, receita: r2(t.receita), servicos: r2(t.servicos), ticket: t.os.size ? r2(t.receita / t.os.size) : 0 }))
+    tecnicos: [...tecnicos.values()].map((t) => ({ chave: t.chave, nome: t.nome, os: t.os, receita: r2(t.receita), servicos: r2(t.servicos), ticket: t.os ? r2(t.receita / t.os) : 0 }))
       .sort((a, b) => b.receita - a.receita),
     equipamentos,
   };

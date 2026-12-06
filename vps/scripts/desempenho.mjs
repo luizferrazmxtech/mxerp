@@ -45,6 +45,8 @@ if (r.lentos.length) {
   for (const p of r.lentos.slice(0, 15)) console.log(`    ${quando(p.quando)}  ${ms(p.ms).padStart(7)}  ${p.tipo.padEnd(9)}  ${corta(p.empresa, lemp).padEnd(lemp)}  ${p.rota}${p.status >= 500 ? `  [erro ${p.status}]` : ""}`);
 }
 if (r.travadas.length) {
-  console.log(`\n  Últimas paradas do servidor acima de 150 ms (nesse intervalo ninguém foi atendido):`);
-  console.log("    " + r.travadas.slice(0, 15).map((t) => `${quando(t.quando)} ${ms(t.ms)}`).join("  |  "));
+  // com mais de um processo no cliente (PROCESSOS), a parada é de um deles: os outros seguiram atendendo
+  const varios = r.travadas.some((t) => t.processo);
+  console.log(`\n  Últimas paradas do servidor acima de 150 ms (${varios ? "só o processo indicado parou; os outros seguiram atendendo" : "nesse intervalo ninguém foi atendido"}):`);
+  console.log("    " + r.travadas.slice(0, 15).map((t) => `${quando(t.quando)} ${ms(t.ms)}${t.processo ? ` (processo ${t.processo})` : ""}`).join("  |  "));
 }

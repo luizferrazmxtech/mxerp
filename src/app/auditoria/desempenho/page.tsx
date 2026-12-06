@@ -1,7 +1,7 @@
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/db";
 import { exigirUsuario } from "@/lib/auth/atual";
-import { estado, resumir, zerar, LENTO_MS, TRAVADA_MS } from "@/lib/desempenho/medidor";
+import { estadoDeTodos, resumir, zerarEmTodos, LENTO_MS, TRAVADA_MS } from "@/lib/desempenho/medidor";
 import { dataHora } from "@/lib/ui/format";
 import { Pagina } from "@/components/ui/Pagina";
 
@@ -11,7 +11,7 @@ export const metadata = { title: "Desempenho do sistema" };
 async function recomecar() {
   "use server";
   await exigirUsuario(["ADMIN"]);
-  zerar();
+  zerarEmTodos();
   revalidatePath("/auditoria/desempenho");
 }
 
@@ -25,7 +25,7 @@ export default async function Desempenho() {
   const empresas = await prisma.empresa.findMany({ orderBy: { createdAt: "asc" }, select: { id: true, nomeFantasia: true, razaoSocial: true } });
   const nomes = new Map(empresas.map((e) => [e.id, e.nomeFantasia || e.razaoSocial]));
   if (empresas[0]) nomes.set("", nomes.get(empresas[0].id)!);
-  const r = resumir(estado(), nomes, 200);
+  const r = resumir(await estadoDeTodos(), nomes, 200);
   const telas = r.linhas.filter((l) => l.tipo !== "busca antecipada").slice(0, 60);
   const antecipadas = r.linhas.filter((l) => l.tipo === "busca antecipada").reduce((s, l) => s + l.n, 0);
   return (
@@ -80,11 +80,11 @@ export default async function Desempenho() {
           </table>
         </div>
         <div className="cartao overflow-x-auto">
-          <div className="border-b px-3 py-2 text-[13px]"><b>Últimas paradas do servidor acima de {TRAVADA_MS} ms</b> (uma tarefa pesada segurou todo mundo)</div>
+          <div className="border-b px-3 py-2 text-[13px]"><b>Últimas paradas do servidor acima de {TRAVADA_MS} ms</b> ({r.travadas.some((t) => t.processo) ? "uma tarefa pesada segurou os pedidos daquele processo; os outros seguiram atendendo" : "uma tarefa pesada segurou todo mundo"})</div>
           <table className="tabela">
             <thead><tr><th>Quando</th><th className="w-28 text-right">Duração</th></tr></thead>
             <tbody>
-              {r.travadas.map((t, i) => <tr key={i}><td className="text-[12px]">{dataHora(new Date(t.quando))}</td><td className={`text-right ${cor(t.ms)}`}>{tempo(t.ms)}</td></tr>)}
+              {r.travadas.map((t, i) => <tr key={i}><td className="text-[12px]">{dataHora(new Date(t.quando))}{t.processo ? <span className="text-slate-500"> · processo {t.processo}</span> : null}</td><td className={`text-right ${cor(t.ms)}`}>{tempo(t.ms)}</td></tr>)}
               {!r.travadas.length && <tr><td colSpan={2} className="py-6 text-center text-slate-500">Nenhuma.</td></tr>}
             </tbody>
           </table>

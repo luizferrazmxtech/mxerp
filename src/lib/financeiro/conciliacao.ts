@@ -1,7 +1,9 @@
+import { Prisma } from "@prisma/client";
 import { LOJA_ATUAL } from "@/lib/empresa/loja";
 import { prisma, type Tx } from "@/lib/db";
 import { diaSP } from "@/lib/datas";
 import { normalizar } from "@/lib/migracao/planilha";
+import { aoAvisoDosIrmaos, avisarIrmaos } from "@/lib/processos/irmaos";
 import { CATEGORIAS_PESSOAL, garantirCategoriasPessoal, type TipoPagamentoPessoal } from "./padroes";
 
 /**
@@ -978,11 +980,16 @@ const VALIDADE_ANALISE = 10 * 60000;
 /** Sobe a cada "esquecer tudo": uma análise que já estava correndo leu antes da mudança e não pode ser guardada. */
 let geracaoAnalise = 0;
 
-/** Esquece as análises guardadas (depois de confirmar, ignorar ou desfazer na conciliação). */
-export function limparAnaliseConciliacao() {
+function esquecerAnalises() {
   cacheAnalise.clear();
   geracaoAnalise++;
 }
+/** Esquece as análises guardadas (depois de confirmar, ignorar ou desfazer na conciliação), neste processo e nos outros do cliente. */
+export function limparAnaliseConciliacao() {
+  esquecerAnalises();
+  avisarIrmaos("conciliacao-limpar");
+}
+aoAvisoDosIrmaos("conciliacao-limpar", esquecerAnalises);
 
 /**
  * Depois de confirmar ou ignorar linhas: tira as linhas resolvidas das análises guardadas, em vez de refazer tudo.
@@ -991,6 +998,16 @@ export function limparAnaliseConciliacao() {
  * análise é refeita na próxima abertura.
  */
 export async function tirarDaAnaliseGuardada(transacaoIds: string[], lancamentoIds: string[] = []) {
+  // os outros processos do cliente fazem o mesmo com a análise que tiverem guardada, senão refariam tudo
+  avisarIrmaos("conciliacao-tirar", { transacaoIds, lancamentoIds });
+  await tirarDaAnaliseLocal(transacaoIds, lancamentoIds);
+}
+aoAvisoDosIrmaos("conciliacao-tirar", (d) => {
+  const { transacaoIds, lancamentoIds } = (d ?? {}) as { transacaoIds?: string[]; lancamentoIds?: string[] };
+  return tirarDaAnaliseLocal(transacaoIds ?? [], lancamentoIds ?? []);
+});
+
+async function tirarDaAnaliseLocal(transacaoIds: string[], lancamentoIds: string[]) {
   const txs = new Set(transacaoIds), ls = new Set(lancamentoIds);
   for (const [chave, e] of [...cacheAnalise]) {
     const linhas = e.linhas.filter((l) => !txs.has(l.transacaoId));
@@ -1218,4 +1235,47 @@ export async function buscarRamos(opts: { limite?: number; chave?: string; docum
     }
   }
   return { consultados: alvos.length, achados, erros };
+}
+
+/** Quando a tela disparou a última busca de ramos, por empresa, e como estavam os pendentes naquela hora. */
+const ultimaBuscaRamos = new Map<string, { em: number; pendentes: string }>();
+const ESPERA_RAMOS = 10 * 60000;
+
+/**
+ * Busca de ramos que a tela da conciliação dispara, em segundo plano, ao abrir. Para saber se falta consultar algum
+ * CNPJ ela relê os pendentes, o cadastro de pessoas inteiro e o histórico conciliado; a cada abertura (ou troca de
+ * aba) isso custava mais banco que a própria tela. Aqui só roda quando faz sentido: chegou linha nova no extrato,
+ * a busca anterior encheu o limite (ainda há CNPJ na fila) ou já passaram 10 minutos. Devolve null quando não rodou.
+ */
+export async function buscarRamosDaTela(opts: { limite?: number; consultar?: (cnpj: string) => Promise<{ cnae: string; razaoSocial: string }> } = {}) {
+  const limite = opts.limite ?? 10;
+  const { lojaAtualId } = await import("@/lib/empresa/loja");
+  const chave = (await lojaAtualId()) ?? "";
+  // valor escrito na consulta: pelo Prisma a situação vai como parâmetro e o banco lê o extrato inteiro para contar
+  const [p] = await prisma.$queryRaw<{ n: number; ultima: Date | null }[]>`
+    SELECT COUNT(*)::int n, MAX("createdAt") ultima FROM "TransacaoBancaria" WHERE "situacao" = 'PENDENTE'`;
+  const pendentes = `${p.n}|${p.ultima?.getTime() ?? 0}`;
+  const antes = ultimaBuscaRamos.get(chave);
+  if (antes && antes.pendentes === pendentes && antes.em > Date.now() - ESPERA_RAMOS) return null;
+  ultimaBuscaRamos.set(chave, { em: Date.now(), pendentes });
+  const r = await buscarRamos({ limite, consultar: opts.consultar });
+  if (r.consultados >= limite) ultimaBuscaRamos.delete(chave);
+  return r;
+}
+
+/**
+ * Linhas do extrato já conciliadas ou ignoradas, contadas por mês ("AAAA-MM", pela data do extrato). Serve o número
+ * do cartão "Conciliados" e a lista de meses do filtro. Antes a tela contava num pedido e, em outro, trazia a data de
+ * todas as linhas conciliadas desde o começo só para descobrir os meses.
+ */
+export async function conciliadasPorMes(contaBancariaId?: string) {
+  const { sqlDaEstrutura } = await import("@/lib/empresa/loja");
+  const daEmpresa = await sqlDaEstrutura(`c."empresaId"`);
+  const daConta = contaBancariaId ? Prisma.sql` AND t."contaBancariaId" = ${contaBancariaId}` : Prisma.empty;
+  const linhas = await prisma.$queryRaw<{ mes: Date; n: number }[]>`
+    SELECT date_trunc('month', t."data") mes, COUNT(*)::int n
+      FROM "TransacaoBancaria" t JOIN "ContaBancaria" c ON c.id = t."contaBancariaId"
+     WHERE t."situacao" IN ('CONCILIADA', 'IGNORADA')${daEmpresa}${daConta}
+     GROUP BY 1`;
+  return new Map(linhas.map((l) => [l.mes.toISOString().slice(0, 7), l.n]));
 }

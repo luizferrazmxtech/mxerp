@@ -2164,6 +2164,7 @@ model TransacaoBancaria {
   @@unique([contaBancariaId, chave])
   @@index([situacao])
   @@index([contaBancariaId, data])
+  @@index([data])
 }
 
 /// O que fazer com um favorecido do extrato: aprendida ao confirmar um lançamento avulso ou criada na tela de regras.

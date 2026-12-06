@@ -26,6 +26,11 @@ regras abaixo, e mudança de desempenho vem com número de antes e depois.
 
 4. Conferir que a tela continua mostrando a mesma coisa (texto visível, totais, menus).
 
+5. Consulta escrita à mão com data como parâmetro: repita pelo menos 9 vezes na mesma conexão e rode de novo com
+   `?options=-c%20plan_cache_mode%3Dforce_generic_plan` no `DATABASE_URL`. Na sexta vez o PostgreSQL pode trocar para
+   um plano que não olha os valores, e é esse que fica valendo em produção. Uma medida de 5 repetições não vê a troca
+   (o lucro por venda do mês passava de 15 ms para 850 ms na sexta).
+
 Na VPS, `./vps/mxerp.sh diagnostico` mostra o tempo de cada tela por empresa e as tabelas mais lidas sem índice. Os
 contadores do banco somam desde a data mostrada (não zeram ao reiniciar): depois de atualizar para uma versão que mexe
 em índices, rode `./vps/mxerp.sh diagnostico zerar` e olhe de novo depois de um dia de uso. Tabela pequena lida inteira
@@ -57,7 +62,29 @@ em índices, rode `./vps/mxerp.sh diagnostico zerar` e olhe de novo depois de um
   com o valor escrito.
 - O JIT do PostgreSQL fica desligado no banco (migração `indices_desempenho`): com consultas curtas ele custava mais
   que a consulta. Ao medir num banco novo, confira `SHOW jit`.
+- Relatório que só mostra somas pede as somas ao banco (`docsVendidos`, `itensSomados`, `vendidoPorMes`,
+  `vendidoPorGrupo`, `tempoOs` em `src/lib/relatorios/relatorios.ts`). Trazer linha por linha para somar no servidor
+  custa mais na viagem e na montagem dos objetos do que na consulta: o histórico das OS de "Todos" levava 30 ms no
+  banco e 500 ms para virar objeto.
+- Em consulta de relatório, uma junção só entre as duas listas grandes (documentos e itens). O banco erra muito a
+  quantidade de documentos de um período (a data passa pelo fuso) e, com duas listas calculadas para casar (por
+  exemplo documentos de um lado e a soma dos itens do outro), pode refazer uma inteira para cada linha da outra:
+  aconteceu, 70 s num relatório de 12 meses. Some por documento pelo índice (`LATERAL`) no período curto, ou junte
+  uma vez e agrupe no período longo, como em `docsVendidos`.
 - Nunca procurar numa lista dentro de um laço (`lista.filter(...)` para cada documento): monte um `Map` antes.
+
+**Memória do processo**
+
+- Um cliente pode rodar com mais de um processo (`PROCESSOS`, ver docs/instalar-vps.md). O que fica guardado em
+  variável do módulo (sessão, permissões, lista de empresas, análise da conciliação) existe uma vez em cada processo.
+- Guardou algo na memória que é esquecido quando o dado muda? Avise os outros processos: a função que esquece chama
+  `avisarIrmaos("nome")` e o módulo registra `aoAvisoDosIrmaos("nome", esquecerAqui)` (`src/lib/processos/irmaos.ts`;
+  modelos: `limparCacheSessoes`, `limparCachePermissoes`). Sem isso a pessoa grava, a tela seguinte cai no outro
+  processo e mostra o valor antigo até a validade vencer.
+- Número que precisa somar todos os processos (o medidor): `perguntarAosIrmaos`.
+- Trava para "só um por vez" nunca na memória: no banco (`SELECT ... FOR UPDATE`), como as vendas e as OS já fazem.
+- Memória cara de refazer e grande demais para viajar entre processos (a análise da conciliação): a tela fica
+  presa a um processo só, pelo caminho, no Caddyfile gerado pelo `vps/mxerp.sh`.
 
 **Telas**
 
@@ -73,3 +100,31 @@ em índices, rode `./vps/mxerp.sh diagnostico zerar` e olhe de novo depois de um
 
 - Exportação para Excel usa `src/lib/exportar/planilha.ts`, que escreve em fluxo e devolve a vez ao servidor a cada
   500 linhas. Montar a planilha inteira de uma vez parava todas as outras telas por segundos.
+
+## Esperar com progresso à vista
+
+Esperar sem sinal nenhum parece travamento. O que já existe e deve ser usado em tela ou ação nova que demore:
+
+- **Qualquer espera pelo servidor**: nada a fazer. `ProgressoNavegacao` (na raiz do sistema) mostra a faixa fina no
+  topo depois de 120 ms e a barra com texto depois de 700 ms. Ele cobre sozinho:
+  - links (`components/Link`), buscas e filtros (formulário GET) e trocas de tela feitas pelo programa
+    (`router.push`, `router.refresh`): barra "Carregando dados…";
+  - ações do servidor (gravar, importar, emitir, sincronizar): barra "Processando…". Só conta a ação que veio de um
+    clique, tecla ou envio nos últimos 2 s; consulta automática (o Pix do PDV perguntando se pagou) não acende nada.
+- **Arquivo gerado na hora** (planilha, exportação, .zip): ponha `data-baixar="a planilha"` no link. O arquivo é
+  buscado com a barra "Gerando a planilha…" e salvo no fim; sem isso o navegador fica parado até o servidor terminar.
+  Arquivo que já existe pronto (anexo, XML, PDF de boleto) não precisa.
+- **Ação em lote** (várias linhas de uma vez): envie em partes e mostre a conta de verdade com `BarraProgresso`.
+  Modelo: confirmar várias linhas na conciliação (`confirmarEmPartes` em `lib/financeiro/loteConciliacao`): a
+  primeira parte é pequena para a barra andar logo, o tamanho se ajusta para cada parte levar perto de 1 s, só a
+  última manda a tela se atualizar, e se uma parte falhar o que já foi feito continua feito.
+- **Tela que já mostra o próprio progresso** (os dois modelos acima, o painel das abas da conciliação): chame
+  `navegando.calar()` enquanto ele estiver na tela, para a barra geral não aparecer junto.
+- **Lista grande que precisa aparecer inteira** (sem páginas): mande a primeira parte com a tela e busque o resto em
+  partes, com `BarraProgresso` mostrando a conta de verdade ("400 de 1.189 linhas"). Modelo: mês inteiro da aba
+  Conciliados (`TabelaConciliados` + rota `financeiro/conciliacao/conciliados`). Continue a partir da última linha
+  recebida, não de uma posição, e não use o `cursor` do Prisma (devolve vazio se a linha de referência sair do filtro).
+- **Quando o servidor não informa o andamento**: `BarraCarregando`, que anda pelo tempo e mostra as etapas.
+- **Não use `loading.tsx` nem `<Suspense>` em volta de uma tela que tem ações** (formulários que gravam e continuam
+  na mesma tela). Na conciliação isso fazia a tela não se atualizar sozinha depois de "desfazer": a resposta vinha
+  certa do servidor e a lista e os números continuavam os antigos até recarregar a página.

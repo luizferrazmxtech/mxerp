@@ -201,6 +201,72 @@ describe("análise com banco", () => {
     expect(consultados).toHaveLength(1);
   });
 
+  it("conta os conciliados por mês (cartão e filtro de mês) igual à contagem linha a linha", async () => {
+    await ext.importarExtrato(conta, [
+      { data: dia("2026-09-30"), valor: -10, descricao: "Tarifa A", chave: "m1" },
+      { data: dia("2026-10-01"), valor: -20, descricao: "Tarifa B", chave: "m2" },
+      { data: dia("2026-10-31"), valor: -30, descricao: "Tarifa C", chave: "m3" },
+      { data: dia("2026-11-05"), valor: -40, descricao: "Tarifa D", chave: "m4" },
+      { data: dia("2026-11-06"), valor: -50, descricao: "Tarifa E", chave: "m5" },
+    ], { baixarAutomatico: false });
+    const outra = (await prisma.contaBancaria.create({ data: { nome: "OUTRA CONTA" } })).id;
+    await ext.importarExtrato(outra, [{ data: dia("2026-10-15"), valor: -60, descricao: "Tarifa F", chave: "m6" }], { baixarAutomatico: false });
+    await prisma.transacaoBancaria.updateMany({ where: { chave: { in: ["m1", "m2", "m6"] } }, data: { situacao: "CONCILIADA" } });
+    await prisma.transacaoBancaria.updateMany({ where: { chave: "m3" }, data: { situacao: "IGNORADA" } });
+    expect(Object.fromEntries(await conc.conciliadasPorMes())).toEqual({ "2026-09": 1, "2026-10": 3 });
+    expect(Object.fromEntries(await conc.conciliadasPorMes(conta))).toEqual({ "2026-09": 1, "2026-10": 2 });
+    const total = await prisma.transacaoBancaria.count({ where: { situacao: { in: ["CONCILIADA", "IGNORADA"] } } });
+    expect([...(await conc.conciliadasPorMes()).values()].reduce((a, b) => a + b, 0)).toBe(total);
+  });
+
+  it("mês inteiro em partes: mesma ordem da lista de uma vez, sem pular nem repetir, mesmo desfazendo no meio", async () => {
+    const { conciliadasDoMes, ORDEM_CONCILIADAS } = await import("@/lib/financeiro/conciliados");
+    // 23 linhas no mês, várias no mesmo dia, parte sem hora do banco (o desempate cai na ordem de chegada e no id)
+    await ext.importarExtrato(conta, Array.from({ length: 23 }, (_, i) => ({ data: dia(`2026-08-${String(1 + (i % 4)).padStart(2, "0")}`), valor: -(10 + i), descricao: `Tarifa P${i}`, chave: `p${i}` })), { baixarAutomatico: false });
+    await ext.importarExtrato(conta, [{ data: dia("2026-09-01"), valor: -99, descricao: "Tarifa de outro mês", chave: "p-fora" }], { baixarAutomatico: false });
+    await prisma.transacaoBancaria.updateMany({ where: { chave: { startsWith: "p" } }, data: { situacao: "CONCILIADA" } });
+    const doMes = await prisma.transacaoBancaria.findMany({ where: { chave: { startsWith: "p" }, descricao: { startsWith: "Tarifa P" } }, select: { id: true, data: true }, orderBy: { id: "asc" } });
+    for (const [i, t] of doMes.entries()) if (i % 3) await prisma.transacaoBancaria.update({ where: { id: t.id }, data: { dataHora: new Date(t.data.getTime() + (i % 5) * 3600_000) } });
+    const tudo = (await prisma.transacaoBancaria.findMany({ where: { situacao: "CONCILIADA", data: { gte: dia("2026-08-01"), lt: dia("2026-09-01") } }, orderBy: ORDEM_CONCILIADAS, select: { id: true } })).map((t) => t.id);
+    expect(tudo).toHaveLength(23);
+    const emPartes = async (quantas: number, noMeio?: (recebidas: string[]) => Promise<void>) => {
+      const ids: string[] = [];
+      for (let volta = 0; volta < 50; volta++) {
+        const parte = await conciliadasDoMes({ mes: "2026-08", depois: ids[ids.length - 1], quantas });
+        ids.push(...parte.map((t) => t.id));
+        if (parte.length < quantas) return ids;
+        if (volta === 0) await noMeio?.(ids);
+      }
+      throw new Error("não terminou");
+    };
+    for (const quantas of [1, 4, 7, 23, 50]) expect(await emPartes(quantas)).toEqual(tudo);
+    // desfaz uma linha já recebida (a última, de onde a próxima parte continua) e outra que ainda não chegou
+    const voltou: string[] = [];
+    const ids = await emPartes(5, async (recebidas) => {
+      voltou.push(recebidas[4], tudo[12]);
+      await prisma.transacaoBancaria.updateMany({ where: { id: { in: voltou } }, data: { situacao: "PENDENTE" } });
+    });
+    expect(ids).toEqual(tudo.filter((id) => id !== tudo[12]));
+    // só a conta pedida
+    expect(await conciliadasDoMes({ mes: "2026-08", conta: "conta-que-nao-existe", quantas: 50 })).toEqual([]);
+  });
+
+  it("a busca de ramos da tela não repete a cada abertura: só com linha nova, fila cheia ou depois de 10 minutos", async () => {
+    await prisma.$executeRawUnsafe(`TRUNCATE "FavorecidoExtrato"`);
+    await prisma.pessoa.create({ data: { nome: "FCRJ ORGANIZACAO CONTABIL LTDA", documento: "11222333000181" } });
+    await prisma.pessoa.create({ data: { nome: "POSTO BOA VIAGEM LTDA", documento: "44555666000199" } });
+    await ext.importarExtrato(conta, [{ data: dia("2026-11-10"), valor: -500, descricao: "Pagamento efetuado - FCRJ ORGANIZACAO CONTABIL LTDA.", chave: "t1" }], { baixarAutomatico: false });
+    const consultados: string[] = [];
+    const consultar = async (cnpj: string) => { consultados.push(cnpj); return { cnae: "6920601", razaoSocial: "X" }; };
+    expect(await conc.buscarRamosDaTela({ consultar })).toMatchObject({ consultados: 1 });
+    expect(await conc.buscarRamosDaTela({ consultar })).toBeNull();
+    // chegou linha nova no extrato: roda de novo na hora
+    await ext.importarExtrato(conta, [{ data: dia("2026-11-11"), valor: -80, descricao: "Pagamento efetuado - POSTO BOA VIAGEM LTDA", chave: "t2" }], { baixarAutomatico: false });
+    expect(await conc.buscarRamosDaTela({ consultar })).toMatchObject({ consultados: 1 });
+    expect(consultados).toEqual(["11222333000181", "44555666000199"]);
+    expect(await conc.buscarRamosDaTela({ consultar })).toBeNull();
+  });
+
   it("guarda hora e CPF/CNPJ do banco, completa linhas antigas e usa o CNPJ para identificar e achar o ramo", async () => {
     await prisma.$executeRawUnsafe(`TRUNCATE "FavorecidoExtrato"`);
     const linha = { data: dia("2026-11-10"), valor: -500, descricao: "Pagamento efetuado - FCRJ ORGANIZACAO CONTABIL LTDA.", chave: "h1" };

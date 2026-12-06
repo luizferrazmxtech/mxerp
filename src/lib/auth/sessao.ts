@@ -1,6 +1,7 @@
 import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { conferirSenha } from "./senha";
+import { aoAvisoDosIrmaos, avisarIrmaos } from "@/lib/processos/irmaos";
 
 export const COOKIE = "mxerp_sessao";
 export const DURACAO_MS = 12 * 3600 * 1000; // um expediente; renova enquanto a pessoa usa
@@ -31,10 +32,16 @@ type UsuarioSessao = NonNullable<Awaited<ReturnType<typeof lerSessao>>>["usuario
 type MemoriaSessoes = { mapa: Map<string, { usuario: UsuarioSessao; expira: number; ate: number }>; pausaAte: number };
 const g = globalThis as unknown as { __mxSessoes?: MemoriaSessoes };
 const memoria = (g.__mxSessoes ??= { mapa: new Map(), pausaAte: 0 });
-export function limparCacheSessoes() {
+function esquecerSessoes() {
   memoria.mapa.clear();
   memoria.pausaAte = Date.now() + PAUSA_MS;
 }
+/** Esquece as sessões guardadas, neste processo e nos outros do mesmo cliente. */
+export function limparCacheSessoes() {
+  esquecerSessoes();
+  avisarIrmaos("sessoes");
+}
+aoAvisoDosIrmaos("sessoes", esquecerSessoes);
 
 const lerSessao = (tokenHash: string) => prisma.sessao.findUnique({ where: { tokenHash }, include: { usuario: { omit: { foto: true, senhaHash: false } } } });
 
@@ -66,6 +73,10 @@ export async function encerrarSessao(token: string | undefined | null) {
 
 // tentativas erradas por e-mail+ip: 5 erros bloqueiam por 15 minutos
 const falhas = new Map<string, { n: number; ate: number }>();
+const contarFalha = (k: string) => { const f = falhas.get(k); falhas.set(k, { n: (f && f.ate > Date.now() ? f.n : 0) + 1, ate: Date.now() + 15 * 60000 }); };
+// com mais de um processo no cliente, o erro contado num vale nos outros (senão cada processo daria as suas 5 tentativas)
+aoAvisoDosIrmaos("login-falha", (ks) => { for (const k of Array.isArray(ks) ? ks : []) contarFalha(String(k)); });
+aoAvisoDosIrmaos("login-ok", (ks) => { for (const k of Array.isArray(ks) ? ks : []) falhas.delete(String(k)); });
 
 export async function autenticar(email: string, senha: string, ip: string) {
   // o IP vem do X-Forwarded-For, que qualquer um pode trocar: o e-mail também tem um limite próprio (20 erros)
@@ -77,12 +88,11 @@ export async function autenticar(email: string, senha: string, ip: string) {
   const u = await prisma.usuario.findUnique({ where: { email: email.toLowerCase().trim() } });
   const ok = !!u && u.ativo && u.acessoSistema && !!u.senhaHash && (await conferirSenha(senha, u.senhaHash));
   if (!ok) {
-    for (const { k } of chaves) {
-      const f = falhas.get(k);
-      falhas.set(k, { n: (f && f.ate > Date.now() ? f.n : 0) + 1, ate: Date.now() + 15 * 60000 });
-    }
+    for (const { k } of chaves) contarFalha(k);
+    avisarIrmaos("login-falha", chaves.map((c) => c.k));
     return null;
   }
   for (const { k } of chaves) falhas.delete(k);
+  avisarIrmaos("login-ok", chaves.map((c) => c.k));
   return u!;
 }

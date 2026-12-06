@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/db";
+import { aoAvisoDosIrmaos, avisarIrmaos } from "@/lib/processos/irmaos";
 
 /**
  * Licença do sistema quando ele é de um cliente da revenda: plano, limites e situação da mensalidade vêm da
@@ -64,7 +65,9 @@ export async function licencaAtual(opts: { forcar?: boolean; fetch?: typeof fetc
   return cache ? cache.valor : consultando;
 }
 
-export const limparCacheLicenca = () => { cache = null; };
+/** Esquece a licença guardada, neste processo e nos outros do mesmo cliente. */
+export const limparCacheLicenca = () => { cache = null; avisarIrmaos("licenca"); };
+aoAvisoDosIrmaos("licenca", () => { cache = null; });
 
 /** Cadastro de mais uma loja/CNPJ dentro do plano? */
 export async function conferirLimiteEmpresas() {

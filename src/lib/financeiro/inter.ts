@@ -7,6 +7,7 @@ import { decifrar } from "@/lib/seguranca/segredos";
 import { importarExtrato, type TransacaoExtrato } from "./extrato";
 import { diaSP } from "@/lib/datas";
 import { lojaAtualId, LOJA_ATUAL } from "@/lib/empresa/loja";
+import { aoAvisoDosIrmaos, avisarIrmaos } from "@/lib/processos/irmaos";
 
 /**
  * Banco Inter (API PJ): puxa o extrato direto do banco e joga na conciliação.
@@ -185,6 +186,11 @@ const iso = (d: Date) => d.toISOString().slice(0, 10);
  */
 const tokensGuardados = new Map<string, { valor: string; expira: number }>();
 const tokensPedindo = new Map<string, Promise<string>>();
+// Com mais de um processo no cliente, o token que um pediu serve aos outros: o Inter limita os pedidos de token.
+aoAvisoDosIrmaos("inter-token", (d) => {
+  const t = d as { chave?: string; valor?: string; expira?: number } | null;
+  if (t?.chave && t.valor && typeof t.expira === "number") tokensGuardados.set(t.chave, { valor: t.valor, expira: t.expira });
+});
 
 export class ClienteInter {
   constructor(private cfg: Config, private transporte: TransporteInter = transporteMtls(cfg)) {}
@@ -209,7 +215,9 @@ export class ClienteInter {
     if (r.status === 429) throw new Error("O Inter limitou os pedidos por alguns instantes (HTTP 429): tente de novo em 1 minuto");
     if (r.status !== 200) throw new Error(`Inter recusou a autenticação (HTTP ${r.status}): ${explicar(r, escopo)}`);
     const j = JSON.parse(r.corpo) as { access_token: string; expires_in?: number };
-    tokensGuardados.set(chave, { valor: j.access_token, expira: Date.now() + (j.expires_in ?? 3600) * 1000 });
+    const guardado = { valor: j.access_token, expira: Date.now() + (j.expires_in ?? 3600) * 1000 };
+    tokensGuardados.set(chave, guardado);
+    avisarIrmaos("inter-token", { chave, ...guardado });
     return j.access_token;
   }
 

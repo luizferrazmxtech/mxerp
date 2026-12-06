@@ -3,7 +3,7 @@ import { prisma } from "@/lib/db";
 import { exigirUsuario } from "@/lib/auth/atual";
 import { cor } from "@/lib/orcamentos/tipos";
 import { rotuloPrioridade } from "@/lib/os/tipos";
-import { ehGerencia, osDoTecnico } from "@/lib/os/tecnico";
+import { contarOsDoTecnico, ehGerencia, osDoTecnico } from "@/lib/os/tecnico";
 import Icone from "@/components/Icone";
 import SeletorTecnico from "@/components/tecnico/SeletorTecnico";
 
@@ -13,13 +13,19 @@ export const metadata = { title: "Minhas OS" };
 const URGENTE = new Set(["URGENTE", "MUITO_URGENTE"]);
 const dia = (d: Date) => d.toLocaleDateString("pt-BR", { timeZone: "America/Sao_Paulo", day: "2-digit", month: "2-digit" });
 
+const POR_VEZ = 50;
+
 /** Tela do técnico (celular/tablet): as OS em que ele é técnico ou que são da equipe dele. */
 export default async function MinhasOs({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const u = await exigirUsuario();
   const gerencia = ehGerencia(u);
-  const [lista, tecnicos] = await Promise.all([
-    osDoTecnico(u, { tecnicoId: sp.tec, todas: sp.ver === "todas", q: sp.q, cliente: sp.cli, antigas: sp.ordem === "antigas" }),
+  // 50 por vez ("Mostrar mais" traz outras 50): com 200 cartões de uma vez a tela pesava 500 KB no celular
+  const quantas = Math.min(1000, Math.max(POR_VEZ, Number(sp.n) || POR_VEZ));
+  const filtros = { tecnicoId: sp.tec, todas: sp.ver === "todas", q: sp.q, cliente: sp.cli, antigas: sp.ordem === "antigas" };
+  const [lista, total, tecnicos] = await Promise.all([
+    osDoTecnico(u, { ...filtros, limite: quantas }),
+    contarOsDoTecnico(u, filtros),
     gerencia ? prisma.usuario.findMany({ where: { ativo: true, OR: [{ tecnico: true }, { papel: "TECNICO" }] }, select: { id: true, nome: true }, orderBy: { nome: "asc" } }) : [],
   ]);
   const link = (m: Record<string, string | undefined>) => {
@@ -30,7 +36,7 @@ export default async function MinhasOs({ searchParams }: { searchParams: Promise
     <div className="mx-auto max-w-3xl px-3 pb-24 pt-3">
       <div className="mb-3 flex items-center gap-2">
         <h1 className="flex items-center gap-2 text-[20px] font-semibold"><Icone nome="os" size={20} /> {gerencia && !sp.tec ? "OS em aberto" : "Minhas OS"}</h1>
-        <span className="ml-auto text-[13px] text-slate-500">{lista.length} OS</span>
+        <span className="ml-auto text-[13px] text-slate-500">{total} OS</span>
       </div>
 
       <form className="mb-3 space-y-2" action="/tecnico">
@@ -44,18 +50,18 @@ export default async function MinhasOs({ searchParams }: { searchParams: Promise
         <div className="flex gap-2">
           <input name="q" defaultValue={sp.q} placeholder="Nº da OS ou equipamento" className="campo h-11 flex-1 text-[15px]" inputMode="search" />
           <button className="btn-marca h-11 px-4" aria-label="Buscar"><Icone nome="buscar" size={18} /> Buscar</button>
-          {(sp.cli || sp.q) && <Link href={link({ cli: undefined, q: undefined })} className="btn h-11 px-3" aria-label="Limpar busca"><Icone nome="fechar" size={18} /></Link>}
+          {(sp.cli || sp.q) && <Link href={link({ cli: undefined, q: undefined, n: undefined })} className="btn h-11 px-3" aria-label="Limpar busca"><Icone nome="fechar" size={18} /></Link>}
         </div>
       </form>
 
       <div className="mb-3 flex flex-wrap gap-2">
         <div className="flex overflow-hidden rounded-md border bg-white text-[14px]">
-          <Link href={link({ ver: undefined })} className={`px-4 py-2 ${sp.ver !== "todas" ? "bg-topo text-white" : ""}`}>Em aberto</Link>
-          <Link href={link({ ver: "todas" })} className={`px-4 py-2 ${sp.ver === "todas" ? "bg-topo text-white" : ""}`}>Últimos 30 dias</Link>
+          <Link href={link({ ver: undefined, n: undefined })} className={`px-4 py-2 ${sp.ver !== "todas" ? "bg-topo text-white" : ""}`}>Em aberto</Link>
+          <Link href={link({ ver: "todas", n: undefined })} className={`px-4 py-2 ${sp.ver === "todas" ? "bg-topo text-white" : ""}`}>Últimos 30 dias</Link>
         </div>
         <div className="flex overflow-hidden rounded-md border bg-white text-[14px]" title="Ordem pela data de entrada">
-          <Link href={link({ ordem: undefined })} className={`px-3 py-2 ${sp.ordem !== "antigas" ? "bg-topo text-white" : ""}`}>Entrada: recentes</Link>
-          <Link href={link({ ordem: "antigas" })} className={`px-3 py-2 ${sp.ordem === "antigas" ? "bg-topo text-white" : ""}`}>antigas</Link>
+          <Link href={link({ ordem: undefined, n: undefined })} className={`px-3 py-2 ${sp.ordem !== "antigas" ? "bg-topo text-white" : ""}`}>Entrada: recentes</Link>
+          <Link href={link({ ordem: "antigas", n: undefined })} className={`px-3 py-2 ${sp.ordem === "antigas" ? "bg-topo text-white" : ""}`}>antigas</Link>
         </div>
         {gerencia && <SeletorTecnico atual={sp.tec ?? ""} tecnicos={tecnicos} />}
         <Link href="/tecnico/estoque" className="ml-auto flex items-center gap-1 rounded-md border bg-white px-3 py-2 text-[14px]"><Icone nome="frete" size={16} /> Estoque do carro</Link>
@@ -93,6 +99,12 @@ export default async function MinhasOs({ searchParams }: { searchParams: Promise
             </li>
           );
         })}
+        {total > lista.length && (
+          <li className="pt-1 text-center">
+            <div className="mb-2 text-[13px] text-slate-500">Mostrando {lista.length} de {total}</div>
+            <Link href={link({ n: String(quantas + POR_VEZ) })} className="inline-block rounded-md border bg-white px-4 py-2 text-[14px]">Mostrar mais</Link>
+          </li>
+        )}
         {!lista.length && (
           <li className="rounded-lg border border-dashed bg-white p-6 text-center text-[14px] text-slate-500">
             {sp.q || sp.cli ? "Nenhuma OS encontrada." : "Nenhuma OS para você agora. As OS em que você for técnico ou da equipe aparecem aqui."}

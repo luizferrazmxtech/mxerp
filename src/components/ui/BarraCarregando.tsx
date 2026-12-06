@@ -41,3 +41,24 @@ export function FaixaTopo() {
     </div>
   );
 }
+
+/**
+ * Barra de progresso com a conta de verdade ("400 de 1.189 linhas"), para o que chega ou é processado em partes.
+ * Diferente da BarraCarregando, que anda pelo tempo porque o servidor não informa o andamento.
+ */
+export function BarraProgresso({ titulo, feito, total, unidade = "", children }: { titulo: string; feito: number; total: number; unidade?: string; children?: React.ReactNode }) {
+  const pct = total > 0 ? Math.min(100, Math.max(0, (feito / total) * 100)) : 0;
+  const n = (v: number) => v.toLocaleString("pt-BR");
+  return (
+    <div className="cartao space-y-2 p-3" role="progressbar" aria-valuemin={0} aria-valuemax={total} aria-valuenow={feito} aria-label={titulo}>
+      <div className="flex items-baseline justify-between gap-3 text-[13px]">
+        <b>{titulo}</b>
+        <span className="text-[12px] text-slate-500">{n(feito)} de {n(total)}{unidade ? ` ${unidade}` : ""} · {Math.round(pct)}%</span>
+      </div>
+      <div className="h-2 overflow-hidden rounded-full bg-slate-200">
+        <div className="h-full rounded-full bg-marca transition-[width] duration-300 ease-out" style={{ width: `${pct}%` }} />
+      </div>
+      {children}
+    </div>
+  );
+}

@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { BarraCarregando, FaixaTopo } from "@/components/ui/BarraCarregando";
+import { navegando } from "@/lib/ui/navegando";
 
 /** Depois disso aparece o botão para abrir a tela direto (recarregando a página inteira). */
 const DEMORA_MS = 20000;
@@ -25,6 +26,9 @@ export default function Navegando({ children }: { children: React.ReactNode }) {
     const id = setTimeout(() => setDemorou(true), DEMORA_MS);
     return () => clearTimeout(id);
   }, [pendente]);
+
+  // o painel daqui já mostra o progresso: a barra geral do sistema fica quieta enquanto ele está na tela
+  useEffect(() => (pendente ? navegando.calar() : undefined), [pendente]);
 
   const ir = (href: string, rotulo: string) => {
     setDestino({ href, rotulo });

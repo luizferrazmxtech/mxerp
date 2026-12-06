@@ -183,8 +183,8 @@ export function MaisAcoesPessoas({ papel, sp }: { papel: PapelPessoa; sp: Params
     <>
       <LinkSuspenso href={`${cfg.base}/importar`} icone="importar">Importar</LinkSuspenso>
       {papel !== "transportadora" && <LinkSuspenso href={`${cfg.base}/importar?origem=nfe`} icone="notas">Importar de notas fiscais</LinkSuspenso>}
-      <a href={`/api/cadastros/exportar?papel=${papel}${filtros ? "&" + filtros : ""}`} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100">Exportar {cfg.plural.toLowerCase()}</a>
-      {papel === "cliente" && <a href={`/api/cadastros/exportar?papel=${papel}&so=emails${filtros ? "&" + filtros : ""}`} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100">Exportar e-mails</a>}
+      <a data-baixar="a planilha" href={`/api/cadastros/exportar?papel=${papel}${filtros ? "&" + filtros : ""}`} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100">Exportar {cfg.plural.toLowerCase()}</a>
+      {papel === "cliente" && <a data-baixar="a lista de e-mails" href={`/api/cadastros/exportar?papel=${papel}&so=emails${filtros ? "&" + filtros : ""}`} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100">Exportar e-mails</a>}
       {papel === "cliente" && <LinkSuspenso href={urlCom(cfg.base, sp, { excluir: "1" })} icone="excluir">Excluir {cfg.plural.toLowerCase()}</LinkSuspenso>}
     </>
   );

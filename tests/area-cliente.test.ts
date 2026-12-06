@@ -140,7 +140,8 @@ describe("cada cliente só vê o que é dele", () => {
     expect(await d.notaDoCliente(ana, c.nfRej.id)).toBeNull();
     expect((await d.notaDoCliente(ana, c.nfAna.id))?.id).toBe(c.nfAna.id);
     expect(await d.fotoDaOs(beto, c.foto.id)).toBeNull();
-    expect((await d.notasDe(beto)).map((n) => n.danfse)).toEqual([`https://adn.nfse.gov.br/danfse/${"4".repeat(50)}`]);
+    // a NFS-e abre pelo próprio sistema (rota que confere o dono), não mais pelo link do portal nacional
+    expect((await d.notasDe(beto)).map((n) => n.danfse)).toEqual([`/area-cliente/arquivos/nota/${c.nfBeto.id}/pdf`]);
   });
 
   it("OS que esconde o total não mostra valores ao cliente", async () => {

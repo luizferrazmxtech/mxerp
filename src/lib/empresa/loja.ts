@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { aoAvisoDosIrmaos, avisarIrmaos } from "@/lib/processos/irmaos";
 
 /**
  * Multiempresa ("lojas", como no Gestão Click): cada CNPJ é uma Empresa.
@@ -76,11 +77,16 @@ type EmpresaResumo = { id: string; ativa: boolean; vendeProdutos?: boolean };
 let cacheEmpresas: { lista: EmpresaResumo[]; ate: number } | null = null;
 const cacheUsuario = new Map<string, { lojas: string[]; ate: number }>();
 
-/** Esquece o cache (depois de cadastrar/alterar empresa ou usuário). */
-export function limparCacheLojas() {
+function esquecerLojas() {
   cacheEmpresas = null;
   cacheUsuario.clear();
 }
+/** Esquece o cache (depois de cadastrar/alterar empresa ou usuário), neste processo e nos outros do mesmo cliente. */
+export function limparCacheLojas() {
+  esquecerLojas();
+  avisarIrmaos("lojas");
+}
+aoAvisoDosIrmaos("lojas", esquecerLojas);
 
 async function empresas(base: PrismaClient): Promise<EmpresaResumo[]> {
   if (cacheEmpresas && cacheEmpresas.ate > Date.now()) return cacheEmpresas.lista;
@@ -397,4 +403,16 @@ export async function sqlDaEstrutura(coluna: string) {
 export async function sqlDoGrupo(coluna: string) {
   const loja = await lojaAtualId();
   return loja ? Prisma.sql` AND (coalesce(cardinality(${Prisma.raw(coluna)}), 0) = 0 OR ${loja} = ANY(${Prisma.raw(coluna)}))` : Prisma.empty;
+}
+
+/**
+ * Como sqlDoGrupo, para listas de produtos em SQL puro: na empresa que não vende produtos (só de serviços) não
+ * devolve nenhum, igual ao filtro que o Prisma aplica ao modelo Produto.
+ */
+export async function sqlDeProdutos(colunaLojas: string) {
+  const loja = await lojaAtualId();
+  if (!loja) return Prisma.empty;
+  const { prisma } = await import("@/lib/db");
+  if (!(await lojaVendeProdutos(prisma as unknown as PrismaClient, loja))) return Prisma.sql` AND FALSE`;
+  return sqlDoGrupo(colunaLojas);
 }

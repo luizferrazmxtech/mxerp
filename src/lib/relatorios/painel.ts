@@ -1,7 +1,7 @@
 import { prisma } from "@/lib/db";
 import { sqlDaLoja } from "@/lib/empresa/loja";
 import { diaSP, rotuloMesCurto, somarDias } from "@/lib/datas";
-import { itensVendidos, vendidoPorMes, type FiltroVendas, type ItemVendido, type Periodo } from "./relatorios";
+import { docsVendidos, itensSomados, vendidoPorMes, type DocVendido, type FiltroVendas, type ItemSomado, type Periodo } from "./relatorios";
 
 /**
  * Painel da tela de Relatórios: totais do período comparados com o período anterior,
@@ -13,16 +13,20 @@ const DIA = 86400000;
 
 export type Totais = { receita: number; custo: number; lucro: number; margem: number; documentos: number; ticket: number; vendas: number; os: number };
 
-export function totais(itens: ItemVendido[]): Totais {
-  const docs = new Set(itens.map((i) => `${i.origem}:${i.docId}`));
-  const receita = r2(itens.reduce((s, i) => s + i.receita, 0));
-  const custo = r2(itens.reduce((s, i) => s + i.custo, 0));
-  const os = r2(itens.filter((i) => i.origem === "OS").reduce((s, i) => s + i.receita, 0));
+/** Totais do período a partir dos documentos já somados no banco (docsVendidos). */
+export function totais(docs: DocVendido[]): Totais {
+  const receita = r2(docs.reduce((s, d) => s + d.receita, 0));
+  const custo = r2(docs.reduce((s, d) => s + d.custo, 0));
+  const os = r2(docs.filter((d) => d.origem === "OS").reduce((s, d) => s + d.receita, 0));
   return {
     receita, custo, lucro: r2(receita - custo), margem: receita > 0 ? (receita - custo) / receita : 0,
-    documentos: docs.size, ticket: docs.size ? r2(receita / docs.size) : 0, os, vendas: r2(receita - os),
+    documentos: docs.length, ticket: docs.length ? r2(receita / docs.length) : 0, os, vendas: r2(receita - os),
   };
 }
+
+type Somavel = { receita: number; custo: number };
+const doTipo = (itens: ItemSomado[], tipo: ItemSomado["tipo"]) => itens.filter((i) => i.tipo === tipo);
+const chaveItem = (i: ItemSomado): [string, string] => [i.itemId, i.nome];
 
 const ehMesCheio = (p: Periodo) => p.de.getUTCDate() === 1 && new Date(p.ate.getTime() + DIA).getUTCDate() === 1;
 
@@ -50,7 +54,7 @@ export function ultimos12(ref: Date) {
   });
 }
 
-function ranking(itens: ItemVendido[], chave: (i: ItemVendido) => [string, string] | null, n = 5) {
+function ranking<T extends Somavel>(itens: T[], chave: (i: T) => [string, string] | null, n = 5) {
   const m = new Map<string, { chave: string; rotulo: string; receita: number; lucro: number }>();
   for (const i of itens) {
     const k = chave(i);
@@ -72,7 +76,8 @@ export async function painelRelatorios(per: Periodo, f: FiltroVendas = {}, hoje 
   const ini24 = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth() - 23, 1));
   const fim24 = new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth() + 1, 0));
   // os 24 meses do gráfico já vêm somados por mês do banco (antes: todos os itens vendidos em dois anos, um por um)
-  const [atual, anterior, porMes] = await Promise.all([itensVendidos(per, f), itensVendidos(ant, f), vendidoPorMes({ de: ini24, ate: fim24 }, f)]);
+  // e os dois períodos chegam somados por documento, mais os produtos e serviços do período atual para os rankings
+  const [atual, anterior, itens, porMes] = await Promise.all([docsVendidos(per, f), docsVendidos(ant, f), itensSomados(per, f), vendidoPorMes({ de: ini24, ate: fim24 }, f)]);
 
   const anoAntes = (c: string) => `${Number(c.slice(0, 4)) - 1}${c.slice(4)}`;
   // as mesmas contas de totais(): somas arredondadas ao centavo, lucro e margem a partir delas
@@ -90,9 +95,9 @@ export async function painelRelatorios(per: Periodo, f: FiltroVendas = {}, hoje 
     anterior: totais(anterior),
     periodoAnterior: ant,
     mensal,
-    clientes: ranking(atual, (i) => [i.clienteId ?? "-", i.cliente ?? "Sem cliente"]),
-    produtos: ranking(atual, (i) => (i.tipo === "PRODUTO" ? [i.itemId, i.nome] : null)),
-    servicos: ranking(atual, (i) => (i.tipo === "SERVICO" ? [i.itemId, i.nome] : null)),
+    clientes: ranking(atual, (d) => [d.clienteId ?? "-", d.cliente ?? "Sem cliente"]),
+    produtos: ranking(doTipo(itens, "PRODUTO"), chaveItem),
+    servicos: ranking(doTipo(itens, "SERVICO"), chaveItem),
     vendedores,
   };
 }
@@ -109,9 +114,9 @@ async function vendedoresComVenda(desde: Date) {
 }
 
 /** Linhas "A × B" de um agrupamento: valor em cada período, ordenadas pelo maior dos dois. */
-function lado(a: ItemVendido[], b: ItemVendido[], chave: (i: ItemVendido) => [string, string] | null, n = 10) {
+function lado<T extends Somavel>(a: T[], b: T[], chave: (i: T) => [string, string] | null, n = 10) {
   const m = new Map<string, { chave: string; rotulo: string; a: number; b: number }>();
-  const somar = (itens: ItemVendido[], k: "a" | "b") => {
+  const somar = (itens: T[], k: "a" | "b") => {
     for (const i of itens) {
       const c = chave(i);
       if (!c) continue;
@@ -126,13 +131,14 @@ function lado(a: ItemVendido[], b: ItemVendido[], chave: (i: ItemVendido) => [st
 
 /** Compara dois períodos lado a lado (ex.: dois meses): totais, canais, clientes, produtos e vendedores. */
 export async function compararPeriodos(pa: Periodo, pb: Periodo, f: FiltroVendas = {}) {
-  const [a, b] = await Promise.all([itensVendidos(pa, f), itensVendidos(pb, f)]);
+  // somas prontas do banco: por documento (totais, canais, clientes, vendedores) e por produto e serviço
+  const [a, b, ia, ib] = await Promise.all([docsVendidos(pa, f), docsVendidos(pb, f), itensSomados(pa, f), itensSomados(pb, f)]);
   return {
     a: totais(a), b: totais(b),
-    canais: lado(a, b, (i) => [i.canal?.trim() || "Sem canal", i.canal?.trim() || "Sem canal"]),
-    clientes: lado(a, b, (i) => [i.clienteId ?? "-", i.cliente ?? "Sem cliente"]),
-    produtos: lado(a, b, (i) => (i.tipo === "PRODUTO" ? [i.itemId, i.nome] : null)),
-    servicos: lado(a, b, (i) => (i.tipo === "SERVICO" ? [i.itemId, i.nome] : null)),
-    vendedores: lado(a, b, (i) => [i.vendedorId ?? "-", i.vendedor ?? "Sem vendedor"]),
+    canais: lado(a, b, (d) => [d.canal?.trim() || "Sem canal", d.canal?.trim() || "Sem canal"]),
+    clientes: lado(a, b, (d) => [d.clienteId ?? "-", d.cliente ?? "Sem cliente"]),
+    produtos: lado(doTipo(ia, "PRODUTO"), doTipo(ib, "PRODUTO"), chaveItem),
+    servicos: lado(doTipo(ia, "SERVICO"), doTipo(ib, "SERVICO"), chaveItem),
+    vendedores: lado(a, b, (d) => [d.vendedorId ?? "-", d.vendedor ?? "Sem vendedor"]),
   };
 }
