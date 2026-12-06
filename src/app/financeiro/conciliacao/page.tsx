@@ -6,14 +6,13 @@ import { analisarExtrato, buscarRamosDaTela, conciliadasPorMes, type LinhaAnalis
 import { idInterAtual, interConfigurado } from "@/lib/financeiro/inter";
 import { garantirCategoriasPessoal, garantirPadroes } from "@/lib/financeiro/padroes";
 import { brl } from "@/lib/ui/format";
-import { normalizar } from "@/lib/migracao/planilha";
 import Desfazer from "./Desfazer";
 import { EnviarExtrato, PuxarInter, ReavaliarSugestoes } from "./Formularios";
 import TabelaConciliacao from "./TabelaConciliacao";
 import Navegando from "./Navegando";
 import FiltroMes from "./FiltroMes";
 import TabelaConciliados from "./TabelaConciliados";
-import { ORDEM_CONCILIADAS, PRIMEIRA_PARTE_DO_MES, SELECT_CONCILIADA, ehMes, faixaMes, horaSP, linhaConciliada } from "@/lib/financeiro/conciliados";
+import { LIMITE_DA_BUSCA, ORDEM_CONCILIADAS, PRIMEIRA_PARTE_DO_MES, SELECT_CONCILIADA, buscador, buscarConciliadas, ehMes, faixaMes, horaSP, linhaConciliada } from "@/lib/financeiro/conciliados";
 import Paginacao, { lerPagina } from "@/components/ui/Paginacao";
 
 export const dynamic = "force-dynamic";
@@ -42,18 +41,6 @@ const FILTROS: Record<string, (l: LinhaAnalise) => boolean> = {
 };
 const ehSugestao = (l: LinhaAnalise) => l.acao !== "REVISAR";
 
-/** Busca das abas: nome/descrição (sem acento), CPF/CNPJ ou valor ("1400", "1.400,00", "-1400"). */
-function buscador(q: string | undefined) {
-  const bruto = (q ?? "").trim();
-  if (!bruto) return null;
-  const texto = normalizar(bruto);
-  const num = /^-?[\d.,\s]+$/.test(bruto) ? Math.abs(Number(bruto.replace(/[\s.]/g, "").replace(",", "."))) : NaN;
-  const doc = bruto.replace(/\D/g, "");
-  return (campos: (string | null | undefined)[], valores: number[], docs: (string | null | undefined)[] = []) =>
-    (Number.isFinite(num) && num > 0 && valores.some((v) => Math.abs(Math.abs(v) - num) < 0.01))
-    || (doc.length >= 5 && docs.some((d) => d?.includes(doc)))
-    || normalizar(campos.filter(Boolean).join(" ")).includes(texto);
-}
 const ehAlta = (l: LinhaAnalise) => ehSugestao(l) && l.nivel === "alta";
 const ordemDe = (d: Date, dh: Date | null, criada: Date) => `${d.toISOString().slice(0, 10)}|${horaSP(dh) ?? "00:00"}|${criada.toISOString()}`;
 
@@ -76,17 +63,20 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
   // mês inteiro na aba Conciliados: a tela chega com a primeira parte e o resto vem em partes, com barra de progresso
   const mesEmPartes = aba === "conciliados" && !!mes && !sp.q;
   const pg = lerPagina(sp, POR_PAGINA_CONCILIADOS);
+  const achadasNoBanco = sp.q?.trim() ? buscarConciliadas({ q: sp.q, conta: sp.conta || undefined, mes: mes || undefined }) : Promise.resolve(null);
   const [contas, analiseToda, recentes, categorias, centros, inter, concPorMes] = await Promise.all([
     prisma.contaBancaria.findMany({ where: { ativa: true }, orderBy: { nome: "asc" } }),
     analisarExtrato({ contaBancariaId: sp.conta || undefined }),
-    aba === "conciliados" || aba === "geral" || sp.q
+    // com busca: o banco procura no extrato inteiro (ou no mês/conta escolhidos) e a tela recebe as mais recentes
+    // que casam; antes a busca só olhava dentro das 1.000 linhas mais recentes
+    achadasNoBanco.then((achou) => (aba === "conciliados" || aba === "geral" || achou
       ? prisma.transacaoBancaria.findMany({
-        where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}), ...noMes },
+        where: { situacao: { in: ["CONCILIADA", "IGNORADA"] }, ...(sp.conta ? { contaBancariaId: sp.conta } : {}), ...noMes, ...(achou ? { id: { in: achou.ids } } : {}) },
         select: SELECT_CONCILIADA,
         orderBy: ORDEM_CONCILIADAS,
-        skip: paginado ? pg.skip : 0, take: paginado ? pg.take : mesEmPartes ? PRIMEIRA_PARTE_DO_MES : mes ? 5000 : 1000,
+        skip: paginado ? pg.skip : 0, take: achou ? LIMITE_DA_BUSCA : paginado ? pg.take : mesEmPartes ? PRIMEIRA_PARTE_DO_MES : mes ? 5000 : 1000,
       })
-      : Promise.resolve([]),
+      : [])),
     prisma.categoriaFinanceira.findMany({ where: { ativa: true }, orderBy: [{ codigo: "asc" }, { nome: "asc" }], select: { id: true, nome: true, tipo: true, codigo: true } }),
     prisma.centroCusto.findMany({ where: { ativo: true }, orderBy: { nome: "asc" }, select: { id: true, nome: true } }),
     idInterAtual().then((id) => (id ? prisma.integracaoInter.findUnique({ where: { id }, select: { ultimoTesteOk: true, ultimoTesteMsg: true, ultimaSincEm: true, ultimaSincMsg: true } }) : null)),
@@ -121,8 +111,12 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
   const pct = (x: number) => (n ? (x / n) * 100 : 0);
   const soma = (ls: LinhaAnalise[]) => ls.reduce((s, l) => s + Math.abs(l.valor), 0);
   const urg = analise.filter(FILTROS.urgentes);
+  // a busca achou mais conciliados do que a tela traz: o número da aba é o total achado, e um aviso diz como chegar ao resto
+  const achou = await achadasNoBanco;
+  const concAchados = achou && achou.total > achou.ids.length ? achou.total : conciliadosBusca.length;
+  const buscaCortada = concAchados > conciliadosBusca.length;
   const contagem: Record<Aba, number> = bate
-    ? { revisar: revisar.length, sugestoes: sugestoes.length, conciliados: conciliadosBusca.length, geral: achadas.length + conciliadosBusca.length }
+    ? { revisar: revisar.length, sugestoes: sugestoes.length, conciliados: concAchados, geral: achadas.length + concAchados }
     : { revisar: revisar.length, sugestoes: sugestoes.length, conciliados: totalConc, geral: n + totalConc };
   const link = (mudar: Partial<Sp>) => {
     const q = new URLSearchParams(Object.entries({ aba: sp.aba, conta: sp.conta, ordem: sp.ordem, f: sp.f, q: sp.q, mes: mes || undefined, ...mudar } as Record<string, string | undefined>).filter((x): x is [string, string] => !!x[1]));
@@ -192,6 +186,7 @@ export default async function Conciliacao({ searchParams }: { searchParams: Prom
           <button className="btn-sec">Buscar</button>
           {sp.q && <Link href={link({ q: undefined })} className="text-[13px] underline">limpar busca</Link>}
           {sp.q && <span className="text-[13px] text-slate-600">{contagem.geral} lançamento{contagem.geral === 1 ? "" : "s"} com &quot;{sp.q}&quot; · os números das abas já mostram só o que bate</span>}
+          {buscaCortada && <span className="w-full text-[13px] text-amber-700">A busca achou {concAchados.toLocaleString("pt-BR")} conciliados no extrato inteiro; a lista mostra os {conciliadosBusca.length.toLocaleString("pt-BR")} mais recentes. Escolha o mês ou escreva mais para chegar aos outros.</span>}
         </form>
 
         <FiltroMes
