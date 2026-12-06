@@ -1,4 +1,4 @@
-import ExcelJS from "exceljs";
+import { baixarXlsx, planilhaDeLista } from "@/lib/exportar/planilha";
 import { prisma } from "@/lib/db";
 import { PAPEIS, TIPOS_PESSOA, type PapelPessoa } from "@/lib/cadastros/pessoas";
 import { formatarDoc, ordemPessoas, wherePessoas } from "@/lib/cadastros/filtros";
@@ -16,9 +16,8 @@ export async function GET(req: Request) {
     return new Response(csv, { headers: { "Content-Type": "text/csv; charset=utf-8", "Content-Disposition": `attachment; filename="emails-${cfg.base.slice(1)}.csv"` } });
   }
   const l = await prisma.pessoa.findMany({ where, orderBy: ordemPessoas(papel, sp.o), include: { vendedor: { select: { nome: true } } }, omit: { foto: true } });
-  const wb = new ExcelJS.Workbook();
-  const ws = wb.addWorksheet(cfg.plural);
-  ws.columns = [
+  const sigla = new Map(TIPOS_PESSOA.map((t) => [t.valor, t.sigla]));
+  const buf = await planilhaDeLista(cfg.plural, [
     { header: "Código", key: "codigo", width: 9 }, { header: "Tipo de pessoa", key: "tipo", width: 14 }, { header: "Nome", key: "nome", width: 40 },
     { header: "Nome fantasia", key: "fantasia", width: 30 }, { header: "CPF/CNPJ", key: "doc", width: 20 }, { header: "RG", key: "rg", width: 14 },
     { header: "Inscrição estadual", key: "ie", width: 16 }, { header: "Inscrição municipal", key: "im", width: 16 }, { header: "E-mail", key: "email", width: 30 },
@@ -27,17 +26,11 @@ export async function GET(req: Request) {
     { header: "Bairro", key: "bairro", width: 20 }, { header: "Cidade", key: "cidade", width: 20 }, { header: "UF", key: "uf", width: 5 },
     { header: "Ativo", key: "ativo", width: 7 }, ...(papel === "cliente" ? [{ header: "Vendedor", key: "vendedor", width: 22 }, { header: "Limite de crédito", key: "limite", width: 14 }] : []),
     { header: "Cadastrado em", key: "cadastrado", width: 18 },
-  ];
-  const sigla = new Map(TIPOS_PESSOA.map((t) => [t.valor, t.sigla]));
-  for (const p of l) ws.addRow({
+  ], l.map((p) => ({
     codigo: p[cfg.codigo], tipo: sigla.get(p.tipoPessoa), nome: p.nome, fantasia: p.fantasia, doc: formatarDoc(p.documento), rg: p.rg, ie: p.inscricaoEstadual,
     im: p.inscricaoMunicipal, email: p.email, telefone: p.telefone, celular: p.celular, cep: p.cep, logradouro: p.logradouro, numero: p.numero,
     complemento: p.complemento, bairro: p.bairro, cidade: p.cidade, uf: p.uf, ativo: p.ativo ? "Sim" : "Não", vendedor: p.vendedor?.nome,
     limite: p.limiteCredito != null ? Number(p.limiteCredito) : null, cadastrado: p.createdAt.toLocaleString("pt-BR", { timeZone: "America/Sao_Paulo" }),
-  });
-  ws.getRow(1).font = { bold: true };
-  const buf = await wb.xlsx.writeBuffer();
-  return new Response(buf as ArrayBuffer, {
-    headers: { "Content-Type": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Content-Disposition": `attachment; filename="${cfg.base.slice(1)}.xlsx"` },
-  });
+  })));
+  return baixarXlsx(buf, `${cfg.base.slice(1)}.xlsx`);
 }

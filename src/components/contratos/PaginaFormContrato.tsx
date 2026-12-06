@@ -1,5 +1,6 @@
 import { whatsappAtivo } from "@/lib/whatsapp/mxchat";
 import { notFound } from "next/navigation";
+import { centrosDeCustoUsados } from "@/lib/documentos/centros";
 import { prisma } from "@/lib/db";
 import { usuarioAtual } from "@/lib/auth/atual";
 import { boletosDisponiveis } from "@/lib/financeiro/boletos";
@@ -22,7 +23,7 @@ export default async function PaginaFormContrato({ id, clienteId }: { id?: strin
     prisma.usuario.findMany({ where: { ativo: true }, select: { id: true, nome: true }, orderBy: { nome: "asc" } }),
     prisma.formaPagamento.findMany({ where: { ativa: true }, select: { id: true, nome: true, boletoInter: true }, orderBy: { nome: "asc" } }),
     prisma.canalVenda.findMany({ orderBy: [{ ordem: "asc" }, { nome: "asc" }] }),
-    prisma.contrato.findMany({ where: { centroCusto: { not: null } }, distinct: ["centroCusto"], select: { centroCusto: true } }),
+    centrosDeCustoUsados("contrato"),
     proximoNumeroContrato(),
     configContratos(),
     boletosDisponiveis(),
@@ -65,7 +66,7 @@ export default async function PaginaFormContrato({ id, clienteId }: { id?: strin
   return (
     <Pagina titulo={`${acao} contrato`} icone="contratos" trilha={[{ rotulo: "Contratos", href: "/contratos" }, { rotulo: acao }]}>
       <FormContrato inicial={inicial} proximoNumero={proximo} interAtivo={interAtivo} whatsappAtivo={zapAtivo}
-        op={{ vendedores, formas, canais: canalLista(canais.map((c) => c.nome), inicial.canal), centros: centros.map((c) => c.centroCusto!) }} />
+        op={{ vendedores, formas, canais: canalLista(canais.map((c) => c.nome), inicial.canal), centros: centros }} />
     </Pagina>
   );
 }

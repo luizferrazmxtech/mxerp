@@ -34,7 +34,7 @@ export default async function FormasPagamento({ searchParams }: { searchParams: 
   const [formas, contas, categorias] = await Promise.all([
     prisma.formaPagamento.findMany({ orderBy: [{ ativa: "desc" }, { nome: "asc" }], include: { _count: { select: { lancamentos: true } } } }),
     prisma.contaBancaria.findMany({ where: { ativa: true }, orderBy: { nome: "asc" }, select: { id: true, nome: true } }),
-    prisma.$transaction((tx) => planoDeContas(tx, { tipo: "PAGAR", ativas: true })),
+    prisma.$transaction((tx) => planoDeContas(tx, { tipo: "PAGAR", ativas: true, semUsos: true })),
   ]);
   const contaNome = new Map(contas.map((c) => [c.id, c.nome]));
   const catNome = new Map(categorias.map((c) => [c.id, `${c.codigo ? `${c.codigo} ` : ""}${c.nome}`]));

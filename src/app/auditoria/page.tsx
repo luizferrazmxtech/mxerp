@@ -6,10 +6,13 @@ import { dataHora } from "@/lib/ui/format";
 import { Pagina } from "@/components/ui/Pagina";
 import SeletorPeriodo from "@/components/ui/SeletorPeriodo";
 import { cadaPalavra, contem } from "@/lib/busca/palavras";
+import Paginacao, { lerPagina } from "@/components/ui/Paginacao";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Registro de auditoria" };
 
+/** Registros por página (antes vinham 500 de uma vez, com os campos de cada um: 1 MB por abertura). */
+const POR_PAGINA = [50, 100, 200];
 const ACAO: Record<string, string> = { CRIAR: "Adicionar", ALTERAR: "Editar", EXCLUIR: "Excluir", ENTRAR: "Login", FALHA: "Login recusado" };
 const COR: Record<string, string> = { CRIAR: "text-emerald-700", ALTERAR: "text-sky-700", EXCLUIR: "text-red-700", FALHA: "text-red-700" };
 const modulo = (e: string) => AUDITADOS[e]?.rotulo ?? (e === "Migracao" ? "migração" : e === "Login" ? "acesso" : e);
@@ -27,8 +30,9 @@ export default async function Auditoria({ searchParams }: { searchParams: Promis
     ...(sp.acao ? { acao: sp.acao } : {}),
     AND: cadaPalavra(sp.q, (p) => [{ descricao: contem(p) }]),
   };
+  const { pagina, porPagina, skip, take } = lerPagina(sp, POR_PAGINA);
   const [lista, total, usuarios] = await Promise.all([
-    prisma.registroAuditoria.findMany({ where, orderBy: { createdAt: "desc" }, take: 500 }),
+    prisma.registroAuditoria.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip, take }),
     prisma.registroAuditoria.count({ where }),
     prisma.usuario.findMany({ where: { acessoSistema: true }, select: { id: true, nome: true }, orderBy: { nome: "asc" } }),
   ]);
@@ -79,7 +83,7 @@ export default async function Auditoria({ searchParams }: { searchParams: Promis
             {!lista.length && <tr><td colSpan={6} className="py-8 text-center text-slate-500">Nenhum registro no período.</td></tr>}
           </tbody>
         </table>
-        <div className="border-t px-3 py-2.5 text-[12px] text-slate-600">Registros <span className="mx-1 text-slate-300">|</span> <b>{total}</b> no total{total > lista.length && ` (mostrando os ${lista.length} mais recentes; use os filtros)`}</div>
+        <Paginacao base="/auditoria" params={params} total={total} pagina={pagina} porPagina={porPagina} opcoes={POR_PAGINA} />
       </div>
     </Pagina>
   );

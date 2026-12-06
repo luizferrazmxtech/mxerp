@@ -54,7 +54,8 @@ describe("comparar meses, exportar, favoritos e resumo semanal", () => {
     await wb.xlsx.load(await xlsx.arrayBuffer());
     const ws = wb.worksheets[0];
     expect(ws.getCell("A1").value).toBe("Lucro · Outubro de 2026");
-    expect(ws.getRow(4).values).toEqual([undefined, "Ana", "", 1, 30, 300, 120, 180, 60]);
+    // célula sem valor fica vazia de verdade na planilha (antes ia um texto vazio); no Excel é a mesma coisa
+    expect(ws.getRow(4).values).toEqual([undefined, "Ana", undefined, 1, 30, 300, 120, 180, 60]);
   });
 
   it("favoritos só aceitam endereços de relatório", () => {

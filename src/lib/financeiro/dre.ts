@@ -56,21 +56,25 @@ export async function calcularDre(ano: number, regime: Regime = "COMPETENCIA", c
   const local = (col: string) => Prisma.raw(`(${col} AT TIME ZONE 'UTC' AT TIME ZONE 'America/Sao_Paulo')`);
   const iniL = `${ano}-01-01`;
   const fimL = `${ano + 1}-01-01`;
+  // corte largo na própria coluna (um dia para cada lado) para o banco ir pelo índice da data; o ano exato, no
+  // horário de São Paulo, é conferido em seguida
+  const largoDe = new Date(Date.UTC(ano - 1, 11, 31)), largoAte = new Date(Date.UTC(ano + 1, 0, 2));
+  const largo = (col: string) => Prisma.sql`${Prisma.raw(col)} >= ${largoDe} AND ${Prisma.raw(col)} < ${largoAte} AND `;
   // CMV: custo das peças de vendas concluídas (data) e OS concluídas/faturadas (saída)
   const cmv = await prisma.$queryRaw<{ mes: number; valor: number }[]>`
     SELECT mes, SUM(valor)::float valor FROM (
       SELECT EXTRACT(MONTH FROM ${local("v.data")})::int mes, i.quantidade * i."custoUnit" valor
         FROM "VendaItem" i JOIN "Venda" v ON v.id = i."vendaId"
-       WHERE v.situacao = 'CONCLUIDA' AND ${local("v.data")} >= ${iniL}::date AND ${local("v.data")} < ${fimL}::date ${cv} ${lv}
+       WHERE v.situacao = 'CONCLUIDA' AND ${largo("v.data")}${local("v.data")} >= ${iniL}::date AND ${local("v.data")} < ${fimL}::date ${cv} ${lv}
       UNION ALL
       SELECT EXTRACT(MONTH FROM ${local("o.saida")})::int, i.quantidade * i."custoUnit"
         FROM "OsItemProduto" i JOIN "OrdemServico" o ON o.id = i."osId"
-       WHERE o.situacao IN ('CONCLUIDA','FATURADA') AND ${local("o.saida")} >= ${iniL}::date AND ${local("o.saida")} < ${fimL}::date ${co} ${lo}
+       WHERE o.situacao IN ('CONCLUIDA','FATURADA') AND ${largo("o.saida")}${local("o.saida")} >= ${iniL}::date AND ${local("o.saida")} < ${fimL}::date ${co} ${lo}
       UNION ALL
       -- peças devolvidas/trocadas voltaram ao estoque: saem do CMV no mês da devolução
       SELECT EXTRACT(MONTH FROM ${local("d.\"createdAt\"")})::int, -(di.quantidade * vi."custoUnit")
         FROM "DevolucaoItem" di JOIN "Devolucao" d ON d.id = di."devolucaoId" JOIN "VendaItem" vi ON vi.id = di."vendaItemId" JOIN "Venda" v ON v.id = vi."vendaId"
-       WHERE ${local("d.\"createdAt\"")} >= ${iniL}::date AND ${local("d.\"createdAt\"")} < ${fimL}::date ${cv} ${lv}
+       WHERE ${largo('d."createdAt"')}${local("d.\"createdAt\"")} >= ${iniL}::date AND ${local("d.\"createdAt\"")} < ${fimL}::date ${cv} ${lv}
     ) x GROUP BY mes`;
 
   const vazio = () => Array(12).fill(0) as number[];

@@ -2,9 +2,10 @@
  * Números da tela inicial (dashboard). Cada bloco só é calculado se a pessoa pode ver a área:
  * financeiro e vendas ficam com quem tem acesso a essas telas.
  */
-import { Prisma } from "@prisma/client";
+import { Prisma, SituacaoOs } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { lojaAtualId, sqlDaLoja } from "@/lib/empresa/loja";
+import { osComPecaEmFalta } from "@/lib/estoque/reservas";
 import { sqlServicosFora } from "@/lib/os/faturamento";
 import { diaSP, mesesRecentes, rotuloMesCurto, somarDias } from "@/lib/datas";
 import { saldosContas } from "@/lib/financeiro/lancamentos";
@@ -13,6 +14,8 @@ const FUSO = "America/Sao_Paulo";
 const ABERTAS = ["ABERTA", "EM_ANDAMENTO", "AGUARDANDO_PECA", "AGUARDANDO_APROVACAO"];
 /** Situações em que a OS saiu do fluxo (não aparecem em "OS por situação"). */
 const ENCERRADAS = ["FATURADA", "CANCELADA", "DEVOLVIDA_SEM_REPARO"];
+/** As que ainda estão no fluxo. Lista do que entra (e não do que sai) para o banco ir direto pelo índice da situação. */
+const NO_FLUXO = Object.values(SituacaoOs).filter((x) => !ENCERRADAS.includes(x));
 
 export type Mes = { chave: string; rotulo: string };
 export type OpcoesPainel = { financeiro: boolean; vendas: boolean; meses?: number; agora?: Date };
@@ -45,11 +48,15 @@ async function financeiro(meses: Mes[], hoje: Date) {
              COUNT(*) FILTER (WHERE vencimento < ${hoje})::int "nVencido",
              COALESCE(SUM(valor) FILTER (WHERE vencimento > ${hoje} AND vencimento <= ${somarDias(hoje, 7)}), 0)::float semana
         FROM "Lancamento" WHERE "pagoEm" IS NULL ${fl} GROUP BY 1`,
+    // baixadas no mês e as que vencem no mês, cada parte pelo seu índice (antes lia todas as contas da empresa)
     prisma.$queryRaw<{ tipo: string; feito: number; previsto: number }[]>`
-      SELECT tipo::text,
-             COALESCE(SUM(COALESCE("valorPago", valor)) FILTER (WHERE "pagoEm" >= ${iniMes} AND "pagoEm" < ${fimMes}), 0)::float feito,
-             COALESCE(SUM(valor) FILTER (WHERE vencimento >= ${iniMes} AND vencimento < ${fimMes}), 0)::float previsto
-        FROM "Lancamento" WHERE true ${fl} GROUP BY 1`,
+      SELECT tipo, SUM(feito)::float feito, SUM(previsto)::float previsto FROM (
+        SELECT tipo::text, COALESCE("valorPago", valor) feito, 0 previsto
+          FROM "Lancamento" WHERE "pagoEm" >= ${iniMes} AND "pagoEm" < ${fimMes} ${fl}
+        UNION ALL
+        SELECT tipo::text, 0, valor
+          FROM "Lancamento" WHERE tipo IN ('RECEBER', 'PAGAR') AND vencimento >= ${iniMes} AND vencimento < ${fimMes} ${fl}
+      ) x GROUP BY 1`,
     prisma.$transaction((tx) => saldosContas(tx)),
   ]);
   const f = porChave(fluxo);
@@ -110,36 +117,44 @@ async function ordens(meses: Mes[], agora: Date) {
     prisma.$queryRaw<{ id: string | null; nome: string; cor: string; n: number; total: number }[]>`
       SELECT s.id, COALESCE(s.nome, o.situacao::text) nome, COALESCE(s.cor, 'cinza') cor, COUNT(*)::int n, SUM(o.total)::float total
         FROM "OrdemServico" o LEFT JOIN "SituacaoOsConfig" s ON s.id = o."situacaoId"
-       WHERE o.situacao::text NOT IN (${ENCERRADAS[0]}, ${ENCERRADAS[1]}, ${ENCERRADAS[2]}) ${flo}
+       WHERE o.situacao = ANY(${NO_FLUXO}::"SituacaoOs"[]) ${flo}
        GROUP BY 1, 2, 3, s.ordem ORDER BY s.ordem NULLS LAST, 2`,
-    prisma.ordemServico.findMany({ where: { situacao: { in: ABERTAS as never } }, select: { previsao: true, total: true } }),
-    prisma.reserva.findMany({ where: { origemTipo: "OS", status: "ATIVA", localId: null }, select: { origemId: true }, distinct: ["origemId"] }),
+    prisma.$queryRaw<{ n: number; total: number; atrasadas: number }[]>`
+      SELECT COUNT(*)::int n, COALESCE(SUM(total), 0)::float total, COUNT(*) FILTER (WHERE previsao < ${agora})::int atrasadas
+        FROM "OrdemServico" WHERE situacao = ANY(${ABERTAS}::"SituacaoOs"[]) ${fl}`,
+    osComPecaEmFalta(),
   ]);
   const pm = porChave(porMes);
   return {
     porMes: meses.map((m) => ({ ...m, entradas: pm.get(m.chave)?.entradas ?? 0, concluidas: pm.get(m.chave)?.concluidas ?? 0 })),
     situacoes,
-    abertas: abertas.length,
-    valorAbertas: abertas.reduce((s, o) => s + Number(o.total), 0),
-    atrasadas: abertas.filter((o) => o.previsao && o.previsao < agora).length,
+    abertas: abertas[0]?.n ?? 0,
+    valorAbertas: abertas[0]?.total ?? 0,
+    atrasadas: abertas[0]?.atrasadas ?? 0,
     comFalta: falta.length,
   };
 }
 
+/** A tela mostra no máximo 8 linhas de cada lista: vêm só elas, com o total de cada uma (nFalta, nBaixo). */
+const LINHAS_ESTOQUE = 8;
+
 async function estoque() {
   const [falta, baixo] = await Promise.all([
-    prisma.$queryRaw<{ id: string; codigo: string; nome: string; unidade: string; falta: number; docs: number }[]>`
-      SELECT p.id, p.codigo, p.nome, p.unidade, SUM(r.quantidade)::float falta, COUNT(DISTINCT r."origemId")::int docs
-        FROM "Reserva" r JOIN "Produto" p ON p.id = r."produtoId"
-       WHERE r.status = 'ATIVA' AND r."localId" IS NULL
-       GROUP BY p.id ORDER BY docs DESC, falta DESC, p.nome`,
-    prisma.$queryRaw<{ id: string; codigo: string; nome: string; unidade: string; saldo: number; minimo: number }[]>`
-      SELECT p.id, p.codigo, p.nome, p.unidade, COALESCE(s.q, 0)::float saldo, p."estoqueMinimo"::float minimo
-        FROM "Produto" p LEFT JOIN (SELECT "produtoId", SUM(quantidade) q FROM "Saldo" GROUP BY 1) s ON s."produtoId" = p.id
+    prisma.$queryRaw<{ id: string; codigo: string; nome: string; unidade: string; falta: number; docs: number; n: number }[]>`
+      SELECT p.id, p.codigo, p.nome, p.unidade, f.falta::float falta, f.docs::int docs, COUNT(*) OVER ()::int n
+        FROM (SELECT r."produtoId", SUM(r.quantidade) falta, COUNT(DISTINCT r."origemId") docs
+                FROM "Reserva" r WHERE r.status = 'ATIVA' AND r."localId" IS NULL GROUP BY 1) f
+        JOIN "Produto" p ON p.id = f."produtoId"
+       ORDER BY f.docs DESC, f.falta DESC, p.nome LIMIT ${LINHAS_ESTOQUE}`,
+    // só os produtos com estoque mínimo preenchido (Produto_minimo_idx), com o saldo de cada um pelo índice
+    prisma.$queryRaw<{ id: string; codigo: string; nome: string; unidade: string; saldo: number; minimo: number; n: number }[]>`
+      SELECT p.id, p.codigo, p.nome, p.unidade, COALESCE(s.q, 0)::float saldo, p."estoqueMinimo"::float minimo, COUNT(*) OVER ()::int n
+        FROM "Produto" p LEFT JOIN LATERAL (SELECT SUM(quantidade) q FROM "Saldo" WHERE "produtoId" = p.id) s ON true
        WHERE p.ativo AND p."controlaEstoque" AND p."estoqueMinimo" > 0 AND COALESCE(s.q, 0) < p."estoqueMinimo"
-       ORDER BY COALESCE(s.q, 0) / p."estoqueMinimo", p.nome`,
+       ORDER BY COALESCE(s.q, 0) / p."estoqueMinimo", p.nome LIMIT ${LINHAS_ESTOQUE}`,
   ]);
-  return { falta, baixo };
+  const sem = <T extends { n: number }>(linha: T) => { const { n, ...r } = linha; void n; return r; };
+  return { falta: falta.map(sem), baixo: baixo.map(sem), nFalta: falta[0]?.n ?? 0, nBaixo: baixo[0]?.n ?? 0 };
 }
 
 /** Orçamento em aberto: ainda não virou venda/OS e a situação não é de fechamento (concretizado, cancelado, recusado…). */

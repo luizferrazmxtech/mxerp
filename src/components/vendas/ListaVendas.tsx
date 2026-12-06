@@ -1,4 +1,5 @@
 import Link from "@/components/Link";
+import { centrosDeCustoUsados } from "@/lib/documentos/centros";
 import { prisma } from "@/lib/db";
 import { usuarioAtual } from "@/lib/auth/atual";
 import { podeAcessar } from "@/lib/auth/permissoes";
@@ -7,15 +8,14 @@ import { cor } from "@/lib/orcamentos/tipos";
 import { situacoesFinanceiras } from "@/lib/financeiro/situacaoDocumento";
 import CelulaFinanceiro from "@/components/financeiro/CelulaFinanceiro";
 import { ordemVendas, whereVendas, type ParamsVendas } from "@/lib/vendas/pedidos";
-import { clonarVendaAcao, emitirNotaVendaAcao, excluirVendaAcao, excluirVendasAcao, alterarSituacaoVendaAcao, juntarVendasAcao, situacaoVendasEmMassaAcao } from "@/lib/vendas/acoes";
+import { excluirVendasAcao, alterarSituacaoVendaAcao, juntarVendasAcao, situacaoVendasEmMassaAcao } from "@/lib/vendas/acoes";
 import { colunasVisiveis } from "@/lib/ui/colunas";
 import { num2 } from "@/lib/ui/format";
 import { Pagina } from "@/components/ui/Pagina";
 import { LinkSuspenso, urlCom } from "@/components/ui/BarraLista";
 import GerenciarColunas from "@/components/ui/GerenciarColunas";
 import Paginacao, { Ordenar, lerPagina } from "@/components/ui/Paginacao";
-import BotaoExcluir from "@/components/ui/BotaoExcluir";
-import BotaoAcao from "@/components/ui/BotaoAcao";
+import MenuVenda from "./MenuVenda";
 import Suspenso from "@/components/ui/Suspenso";
 import FormSelecao from "@/components/ui/FormSelecao";
 import SeletorPeriodo from "@/components/ui/SeletorPeriodo";
@@ -59,16 +59,16 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
   const podeSangria = balcao && !!u && (await pode(u.papel, "pdv.sangria"));
   const where = await whereVendas(tipo, sp);
   const { pagina, porPagina, skip, take } = lerPagina(sp);
-  const [lista, total, soma, situacoes, empresas, cliente, produto, servico] = await Promise.all([
+  const [lista, soma, situacoes, empresas, cliente, produto, servico] = await Promise.all([
     prisma.venda.findMany({ where, orderBy: ordemVendas(sp.o), skip, take, include: { cliente: { select: { id: true, nome: true, fantasia: true } }, situacaoCfg: true } }),
-    prisma.venda.count({ where }),
-    prisma.venda.aggregate({ where, _sum: { total: true } }),
+    prisma.venda.aggregate({ where, _sum: { total: true }, _count: true }), // quantidade e soma na mesma consulta
     prisma.situacaoVendaConfig.findMany({ orderBy: { ordem: "asc" } }),
     prisma.empresa.findMany({ select: { id: true, nomeFantasia: true, razaoSocial: true } }),
     sp.cli ? prisma.pessoa.findUnique({ where: { id: sp.cli }, select: { id: true, nome: true } }) : null,
     sp.prod ? prisma.produto.findUnique({ where: { id: sp.prod }, select: { id: true, nome: true } }) : null,
     sp.serv ? prisma.servico.findUnique({ where: { id: sp.serv }, select: { id: true, nome: true } }) : null,
   ]);
+  const total = soma._count;
   // NF-e/NFC-e e NFS-e da venda (venda de serviço, como as de contrato, só tem NFS-e)
   const notas = await prisma.notaFiscal.findMany({ where: { origemTipo: "VENDA", origemId: { in: lista.map((v) => v.id) }, status: { in: ["AUTORIZADA", "ASSINADA", "ENVIADA"] } }, select: { id: true, origemId: true, modelo: true, numero: true, numeroNfse: true }, orderBy: { createdAt: "asc" } });
   const notaDe = new Map(notas.filter((n) => n.modelo !== "NFSE").map((n) => [n.origemId, n]));
@@ -80,7 +80,7 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
   const abertas = grupo(["ORCAMENTO", "ABERTA"]), feitas = grupo(["CONCLUIDA"]), canceladas = grupo(["CANCELADA"]);
   const pctV = (x: number) => (tudo.v > 0 ? (x / tudo.v) * 100 : 0);
   const qtdV = (n: number) => `${n} venda${n === 1 ? "" : "s"}`;
-  const centros = (await prisma.venda.findMany({ where: { centroCusto: { not: null } }, distinct: ["centroCusto"], select: { centroCusto: true } })).map((x) => x.centroCusto!);
+  const centros = await centrosDeCustoUsados("venda");
   const cols = balcao ? COLUNAS.filter((c) => !["nfe", "entrega"].includes(c.chave)) : COLUNAS;
   // a coluna "Conteúdo" (produtos/serviços) virou "Financeiro": quem tinha a antiga salva passa a ver a nova no lugar
   const prefs = u?.preferencias as { colunas?: Record<string, string[]> } | null | undefined;
@@ -136,19 +136,12 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
                   <div className="flex justify-end gap-1">
                     <Link href={`/vendas/${v.id}`} className="btn-icone" title="Visualizar"><Icone nome="ver" size={13} /></Link>
                     {!balcao && <Link href={`/vendas/${v.id}/editar`} className="btn-icone" title="Editar"><Icone nome="editar" size={13} /></Link>}
-                    <Suspenso direita classe="btn-icone" botao={<Icone nome="opcoes" size={13} />}>
-                      <a href={`/cobranca/${v.token}`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="dinheiro" size={15} /> Link de cobrança</a>
-                      <LinkSuspenso href={urlCom(base, sp, { situacao: v.id })} icone="atualizar">Alterar situação</LinkSuspenso>
-                      <a href={`/vendas/${v.id}/imprimir`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="imprimir" size={15} /> Imprimir</a>
-                      {balcao && <a href={`/pdv/cupom/${v.id}/imprimir`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="imprimir" size={15} /> Cupom de conferência</a>}
-                      <LinkSuspenso href={`/vendas/${v.id}?compartilhar=1`} icone="compartilhar">Compartilhar</LinkSuspenso>
-                      {v.situacao === "CONCLUIDA" && !nf && Number(v.totalProdutos) > 0 && <BotaoAcao acao={emitirNotaVendaAcao.bind(null, v.id, "NFE")} icone="notas" confirmar={`Emitir a NF-e da venda nº ${v.numero}?`}>Emitir NF-e</BotaoAcao>}
-                      {v.situacao === "CONCLUIDA" && !ns && Number(v.totalServicos) > 0 && <BotaoAcao acao={emitirNotaVendaAcao.bind(null, v.id, "NFSE")} icone="notas" confirmar={`Emitir a NFS-e da venda nº ${v.numero}?`}>Emitir NFS-e</BotaoAcao>}
-                      {!balcao && <BotaoAcao acao={clonarVendaAcao.bind(null, v.id)} icone="copiar">Gerar cópia</BotaoAcao>}
-                      {verFinanceiro && <LinkSuspenso href={`/financeiro?tipo=RECEBER&periodo=todos&doc=${v.id}`} icone="financeiro">Ver no financeiro</LinkSuspenso>}
-                      {podeCancelar && (balcao ? v.situacao === "CONCLUIDA" : v.situacao !== "CANCELADA") && <LinkSuspenso href={`/vendas/${v.id}?cancelar=1`} icone="fechar">Cancelar venda</LinkSuspenso>}
-                      <BotaoExcluir acao={excluirVendaAcao.bind(null, v.id)} pergunta={`Excluir a venda nº ${v.numero}? O estoque volta e as contas a receber em aberto são apagadas.`} rotulo="Excluir" />
-                    </Suspenso>
+                    <MenuVenda balcao={balcao} financeiro={verFinanceiro} v={{
+                      id: v.id, n: v.numero, tk: v.token, sit: urlCom(base, sp, { situacao: v.id }),
+                      ...(v.situacao === "CONCLUIDA" && !nf && Number(v.totalProdutos) > 0 ? { nfe: true } : {}),
+                      ...(v.situacao === "CONCLUIDA" && !ns && Number(v.totalServicos) > 0 ? { nfse: true } : {}),
+                      ...(podeCancelar && (balcao ? v.situacao === "CONCLUIDA" : v.situacao !== "CANCELADA") ? { canc: true } : {}),
+                    }} />
                   </div>
                 </td>
               </tr>

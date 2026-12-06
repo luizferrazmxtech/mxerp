@@ -1,4 +1,5 @@
 import Link from "@/components/Link";
+import { centrosDeCustoUsados } from "@/lib/documentos/centros";
 import { prisma } from "@/lib/db";
 import { usuarioAtual } from "@/lib/auth/atual";
 import { pode } from "@/lib/auth/permissoesAcao";
@@ -29,6 +30,8 @@ import { situacoesFinanceiras } from "@/lib/financeiro/situacaoDocumento";
 import CelulaFinanceiro from "@/components/financeiro/CelulaFinanceiro";
 import { empresaDosServicos } from "@/lib/os/faturamento";
 import { linkNaEmpresa } from "@/lib/empresa/abrirNaEmpresa";
+import { osComPecaEmFalta } from "@/lib/estoque/reservas";
+import { pessoasDaBusca } from "@/lib/busca/pessoas";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Ordens de serviços" };
@@ -50,19 +53,18 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
   const verResumo = !!u && (await pode(u.papel, "listas.resumo"));
   const pref = u ? await prisma.configuracao.findUnique({ where: { chave: `os-visualizacao:${u.id}` } }) : null;
   const kanban = (sp.v ?? pref?.valor) === "kanban";
-  let where = whereOrdens(sp);
+  const pessoas = await pessoasDaBusca(sp.q);
+  let where = whereOrdens(sp, pessoas);
   if (sp.falta) {
-    const ids = await prisma.reserva.findMany({ where: { origemTipo: "OS", status: "ATIVA", localId: null }, select: { origemId: true }, distinct: ["origemId"] });
-    where = { AND: [where, { id: { in: ids.map((r) => r.origemId) } }] };
+    where = { AND: [where, { id: { in: await osComPecaEmFalta() } }] };
   }
   const { pagina, porPagina, skip, take } = lerPagina(sp);
   const situacoesP = prisma.situacaoOsConfig.findMany({ orderBy: { ordem: "asc" } });
-  const [daPagina, quadroDados, total, soma, situacoes, empresas, usuarios, cliente, produto, servico] = await Promise.all([
+  const [daPagina, quadroDados, soma, situacoes, empresas, usuarios, cliente, produto, servico] = await Promise.all([
     kanban ? null : buscarOrdens(where, ordemOrdens(sp.o), { skip, take }),
     // quadro: só as OS que viram cartão (src/lib/os/quadro.ts); "?col=" é a coluna aberta por "Mostrar todas"
     kanban ? situacoesP.then((situacoes) => carregarQuadro({ where, orderBy: ordemOrdens(sp.o), situacoes, filtrada: sp.s, aberta: sp.col })) : null,
-    prisma.ordemServico.count({ where }),
-    prisma.ordemServico.aggregate({ where, _sum: { total: true } }),
+    prisma.ordemServico.aggregate({ where, _sum: { total: true }, _count: true }), // quantidade e soma na mesma consulta
     situacoesP,
     prisma.empresa.findMany({ select: { id: true, nomeFantasia: true, razaoSocial: true } }),
     prisma.usuario.findMany({ where: { ativo: true }, select: { id: true, nome: true, papel: true, tecnico: true }, orderBy: { nome: "asc" } }),
@@ -70,8 +72,9 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
     sp.prod ? prisma.produto.findUnique({ where: { id: sp.prod }, select: { id: true, nome: true } }) : null,
     sp.serv ? prisma.servico.findUnique({ where: { id: sp.serv }, select: { id: true, nome: true } }) : null,
   ]);
+  const total = soma._count;
   const lista = daPagina ?? quadroDados?.cartoes ?? [];
-  const centros = (await prisma.ordemServico.findMany({ where: { centroCusto: { not: null } }, distinct: ["centroCusto"], select: { centroCusto: true } })).map((x) => x.centroCusto!);
+  const centros = await centrosDeCustoUsados("os");
   const visSalvas = colunasVisiveis(u?.preferencias, base, COLUNAS, ["numero", "nfse", "nfe", "cliente", "entrada", "saida", "situacao", "financeiro", "valor"]);
   // coluna NF-e (nova): quem já tinha a NFS-e na lista passa a ver a NF-e ao lado
   const vis = visSalvas.includes("nfse") && !visSalvas.includes("nfe") ? visSalvas.flatMap((c) => (c === "nfse" ? ["nfse", "nfe"] : [c])) : visSalvas;
@@ -80,10 +83,9 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
     // notas das OS listadas, de qualquer empresa do grupo (a NFS-e dos serviços pode ter saído pela VFX): cada
     // origemId exato é referência, então a consulta não fica presa à loja atual
     !kanban && lista.length ? prisma.notaFiscal.findMany({ where: { origemTipo: "OS", OR: lista.map((o) => ({ origemId: o.id })), modelo: { in: ["NFSE", "NFE"] }, status: { in: ["AUTORIZADA", "ASSINADA", "ENVIADA"] } }, orderBy: { createdAt: "asc" }, select: { id: true, origemId: true, modelo: true, numero: true, numeroNfse: true, empresaId: true } }) : [],
-    prisma.ordemServico.groupBy({ by: ["situacao"], where: whereOrdens({ ...sp, s: undefined }), _sum: { total: true }, _count: true }),
+    prisma.ordemServico.groupBy({ by: ["situacao"], where: whereOrdens({ ...sp, s: undefined }, pessoas), _sum: { total: true }, _count: true }),
     // OS da empresa atual com peça em falta (a reserva não tem empresa: filtra pela OS)
-    prisma.reserva.findMany({ where: { origemTipo: "OS", status: "ATIVA", localId: null }, select: { origemId: true }, distinct: ["origemId"] })
-      .then((rs) => prisma.ordemServico.findMany({ where: { id: { in: rs.map((r) => r.origemId) } }, select: { id: true } })),
+    osComPecaEmFalta().then((ids) => prisma.ordemServico.findMany({ where: { id: { in: ids } }, select: { id: true } })),
   ]);
   // melhoria sobre o Gestão Click: mostra as OS com peça em falta (as mesmas do cartão "Peça em falta", sem outra consulta)
   const comFalta = new Set(faltaTotal.map((o) => o.id));

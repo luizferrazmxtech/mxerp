@@ -9,11 +9,14 @@ import SeletorPeriodo from "@/components/ui/SeletorPeriodo";
 import Icone from "@/components/Icone";
 import { usuarioAtual } from "@/lib/auth/atual";
 import { linksDeOrigem, type LinkOrigem } from "@/lib/financeiro/origemFluxo";
+import Paginacao, { paginar } from "@/components/ui/Paginacao";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Fluxo de caixa" };
 
 const ABAS = [["saldo", "Saldo"], ["diario", "Diário"], ["mensal", "Estatísticas"]] as const;
+/** Diário: dias com movimento por página. */
+const DIAS_POR_PAGINA = [31, 62, 93];
 const SEMANA = ["domingo", "segunda", "terça", "quarta", "quinta", "sexta", "sábado"];
 
 function Cartao({ rotulo, valor, cor = "", dica }: { rotulo: string; valor: number; cor?: string; dica?: React.ReactNode }) {
@@ -73,8 +76,13 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
   const filtro = { contaId: sp.conta || undefined, centroCustoId: sp.centro || undefined };
   const f = await fluxoCaixa({ de: per.de, ate: per.ate, hoje, ...filtro });
   const m = aba === "mensal" ? await fluxoMensal(per.ate, 12, filtro) : null;
+  // Os cartões e o gráfico somam o período inteiro; o extrato desenha uma página por vez (um ano inteiro numa tela
+  // só eram 41 MB): 100 lançamentos no Saldo, 31 dias com movimento no Diário.
+  const pgSaldo = paginar(aba === "saldo" ? f.linhas : [], sp);
+  const pgDias = paginar(aba === "diario" ? f.dias.filter((d) => d.linhas.length) : [], sp, DIAS_POR_PAGINA);
+  const naTela = aba === "saldo" ? pgSaldo.linhas : pgDias.linhas.flatMap((d) => d.linhas);
   // cada lançamento abre a origem (venda, OS, compra…) ou a própria conta
-  const links = aba === "mensal" ? new Map<string, LinkOrigem>() : await linksDeOrigem(f.linhas, (await usuarioAtual())?.papel ?? "OPERADOR");
+  const links = naTela.length ? await linksDeOrigem(naTela, (await usuarioAtual())?.papel ?? "OPERADOR") : new Map<string, LinkOrigem>();
   const params = Object.fromEntries(Object.entries(sp).filter(([, v]) => v)) as Record<string, string>;
   const url = (mudar: Record<string, string | undefined>) => {
     const p = new URLSearchParams();
@@ -92,9 +100,9 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
   return (
     <Pagina titulo="Fluxo de caixa" icone="dre" trilha={[{ rotulo: "Financeiro", href: "/financeiro" }, { rotulo: "Fluxo de caixa" }]}>
       <div className="no-print mb-3 flex flex-wrap items-center gap-2">
-        {ABAS.map(([k, r]) => <Link key={k} href={url({ aba: k })} className={k === aba ? "aba aba-ativa" : "aba"}>{r}</Link>)}
+        {ABAS.map(([k, r]) => <Link key={k} href={url({ aba: k, p: undefined, pp: undefined })} className={k === aba ? "aba aba-ativa" : "aba"}>{r}</Link>)}
         <form className="ml-auto flex flex-wrap items-center gap-2">
-          {Object.entries(params).filter(([k]) => !["conta", "centro"].includes(k)).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
+          {Object.entries(params).filter(([k]) => !["conta", "centro", "p"].includes(k)).map(([k, v]) => <input key={k} type="hidden" name={k} value={v} />)}
           <select name="conta" defaultValue={sp.conta ?? ""} className="campo w-44" aria-label="Conta bancária">
             <option value="">Todas as contas</option>
             {contas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}
@@ -129,7 +137,12 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
       )}
       {filtro.contaId === undefined && <p className="mb-3 text-[11px] text-slate-500">Com todas as contas, as transferências entre contas não entram (o dinheiro só mudou de lugar). Escolha uma conta para ver o extrato dela com as transferências.</p>}
 
-      {aba === "saldo" && <div className="cartao overflow-x-auto"><Extrato linhas={f.linhas} links={links} /></div>}
+      {aba === "saldo" && (
+        <div className="cartao overflow-x-auto">
+          <Extrato linhas={pgSaldo.linhas} links={links} />
+          <Paginacao base="/financeiro/fluxo" params={params} {...pgSaldo} />
+        </div>
+      )}
 
       {aba === "diario" && (
         <>
@@ -144,7 +157,7 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
               ]} />
           </div>
           <div className="space-y-3">
-            {f.dias.filter((d) => d.linhas.length).map((d) => (
+            {pgDias.linhas.map((d) => (
               <div key={d.dia.toISOString()} className="cartao overflow-x-auto">
                 <div className="flex flex-wrap items-center gap-3 border-b bg-[#f7f7f7] px-3 py-2 text-[13px]">
                   <b>{dia(d.dia)}</b><span className="text-slate-500">{SEMANA[d.dia.getUTCDay()]} · {d.linhas.length} lançamento{d.linhas.length > 1 ? "s" : ""}</span>
@@ -153,6 +166,7 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
                 <Extrato linhas={d.linhas} links={links} />
               </div>
             ))}
+            {pgDias.total > pgDias.porPagina && <div className="cartao"><Paginacao base="/financeiro/fluxo" params={params} {...pgDias} /></div>}
           </div>
         </>
       )}

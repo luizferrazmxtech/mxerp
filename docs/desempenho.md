@@ -1,0 +1,75 @@
+# Desempenho: como medir e o que não desfazer
+
+O sistema roda um Node por cliente, que atende todo mundo numa fila só. Tela lenta não é só a de quem abriu: enquanto o
+servidor monta uma página pesada ou uma planilha, as outras esperam. Por isso toda tela, busca e relatório novo segue as
+regras abaixo, e mudança de desempenho vem com número de antes e depois.
+
+## Medir
+
+1. Banco de teste com volume (nunca num banco de verdade):
+
+   ```
+   createdb mxerp_perf
+   DATABASE_URL=postgresql://.../mxerp_perf npx prisma migrate deploy
+   psql -v escala=10 -f scripts/volume-teste.sql postgresql://.../mxerp_perf
+   ```
+
+   `escala=1` é mais ou menos a MXTECH de dez/2026; `escala=10` são vários anos de uso. Os dados ficam espalhados em 36
+   meses, com situações e baixas variadas. Dado irreal engana: com metade das OS "em aberto" o banco escolhe outro caminho.
+
+2. Compilar o `main` e o branch (`npm run build`) e subir cada um numa porta (`next start -p 3100` / `-p 3200`), o
+   "antes" num banco semeado sem as migrações novas e o "depois" no banco com elas (`vacuum analyze` nos dois).
+
+3. `node scripts/medir-telas.mjs PORTA scripts/rotas-desempenho.txt saida.json 9` em cada porta. Sai, por tela: mediana
+   do tempo, tamanho do HTML, número de consultas, tempo no banco e linhas lidas varrendo tabela inteira (por tabela).
+   O cabeçalho do script diz o que o PostgreSQL de teste precisa ter ligado.
+
+4. Conferir que a tela continua mostrando a mesma coisa (texto visível, totais, menus).
+
+Na VPS, `./vps/mxerp.sh diagnostico` mostra o tempo de cada tela por empresa e as tabelas mais lidas sem índice. Os
+contadores do banco somam desde a data mostrada (não zeram ao reiniciar): depois de atualizar para uma versão que mexe
+em índices, rode `./vps/mxerp.sh diagnostico zerar` e olhe de novo depois de um dia de uso. Tabela pequena lida inteira
+(sessões, configurações) é normal; o que pesa é "linhas por leitura" alto em tabela grande.
+
+## Regras para código novo
+
+**Consultas**
+
+- Lista paginada busca só a página (`skip`/`take`) e termina a ordenação numa chave única (`id`), senão um registro
+  repete ou some ao trocar de página.
+- Total e soma dos cartões no banco (`aggregate`/`groupBy` com `_count` e `_sum` juntos), nunca trazendo as linhas.
+- Filtro por data usa a coluna pura (`data >= X AND data < Y`). Conta em cima da coluna (`AT TIME ZONE`, `::date`,
+  `lower()`, `coalesce()`) não usa índice: ponha junto um corte largo na coluna pura (ver `baseVendido` em
+  `src/lib/relatorios/relatorios.ts`) ou crie o índice da expressão.
+- Coluna que aparece em `where`, em `orderBy` de lista ou é chave de outra tabela (`...Id`) ganha `@@index`.
+- Índice parcial (`WHERE status = 'ATIVA'`) só é usado quando o valor vai escrito na consulta. Pelo Prisma o valor de
+  um enum vai como parâmetro e o banco ignora o índice: nesses casos a consulta é SQL escrito à mão
+  (`osComPecaEmFalta` em `src/lib/estoque/reservas.ts`).
+- Busca "digite para buscar" usa `wherePalavras`/`semAcento` (`src/lib/busca/palavras.ts`); a expressão tem índice de
+  texto (pg_trgm) em produto (nome, código, código de barras) e pessoa (nome, fantasia). Mudou a expressão, mude o
+  índice: `tests/desempenho-indices.test.ts` confere. Primeiro escolha os registros, depois calcule o resto (estoque,
+  financeiro) só para eles (`consultarEstoque` em `src/lib/estoque/consultas.ts`).
+- Busca das listas pelo cliente ou fornecedor: ache as pessoas antes (`pessoasDaBusca`/`daPessoa` em
+  `src/lib/busca/pessoas.ts`) e filtre o documento pelos ids. Pelo nome direto na relação (`cliente: { nome: ... }`) o
+  banco abre o cadastro do cliente de cada documento e compara o texto um por um.
+- Valor de enum pelo Prisma vai como parâmetro convertido, e o banco não sabe qual é ao planejar: filtro por uma
+  situação rara (poucos pendentes no meio de muitos concluídos) pode ler a tabela toda. Em consulta quente, SQL à mão
+  com o valor escrito.
+- O JIT do PostgreSQL fica desligado no banco (migração `indices_desempenho`): com consultas curtas ele custava mais
+  que a consulta. Ao medir num banco novo, confira `SHOW jit`.
+- Nunca procurar numa lista dentro de um laço (`lista.filter(...)` para cada documento): monte um `Map` antes.
+
+**Telas**
+
+- Relatório calcula totais e gráficos com tudo, mas a tabela desenha uma página (`paginar` em
+  `src/components/ui/Paginacao.tsx`). "Todo o período" numa tela só chegava a 47 MB e 10 s.
+- Menu ⋮ de linha é componente `"use client"` que recebe só dados curtos (modelos: `MenuOs`, `MenuVenda`,
+  `MenuConta`). Montado no servidor, o menu inteiro vai em todas as linhas mesmo fechado.
+- Link sempre de `@/components/Link` (sem pré-carregamento), nunca `next/link`.
+- Datas e valores: use `src/lib/ui/format.ts`. `toLocaleString` com opções também está acelerado no servidor inteiro
+  (`src/lib/desempenho/formatadores.ts`), mas no navegador não.
+
+**Planilhas e arquivos grandes**
+
+- Exportação para Excel usa `src/lib/exportar/planilha.ts`, que escreve em fluxo e devolve a vez ao servidor a cada
+  500 linhas. Montar a planilha inteira de uma vez parava todas as outras telas por segundos.

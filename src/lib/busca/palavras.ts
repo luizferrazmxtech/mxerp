@@ -18,8 +18,13 @@ export function palavras(q: string) {
 
 const escapar = (s: string) => s.replace(/[\\%_]/g, (c) => "\\" + c);
 
-/** SQL da coluna minúscula e sem acento. */
-export const semAcento = (coluna: Prisma.Sql) => Prisma.sql`translate(lower(coalesce(${coluna}, '')), ${COM}, ${SEM})`;
+/**
+ * SQL da coluna minúscula e sem acento. As duas listas de letras vão escritas no SQL (não como parâmetro) para a
+ * expressão ser sempre igual à dos índices de busca por texto (migração indices_desempenho: Produto nome/código/
+ * código de barras e Pessoa nome/fantasia). Com parâmetro o banco não reconhece o índice e lê o cadastro inteiro
+ * a cada tecla digitada. Mudou aqui, mude o índice (tests/desempenho-indices.test.ts confere).
+ */
+export const semAcento = (coluna: Prisma.Sql) => Prisma.sql`translate(lower(coalesce(${coluna}, '')), ${Prisma.raw(`'${COM}'`)}, ${Prisma.raw(`'${SEM}'`)})`;
 
 /** Condição SQL: toda palavra aparece em pelo menos uma das colunas. Sem palavras, TRUE. */
 export function wherePalavras(q: string, colunas: Prisma.Sql[]): Prisma.Sql {

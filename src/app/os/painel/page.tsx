@@ -9,6 +9,7 @@ import { brl, num2 } from "@/lib/ui/format";
 import { Pagina } from "@/components/ui/Pagina";
 import Icone from "@/components/Icone";
 import TelaCheia from "@/components/os/TelaCheia";
+import { osComPecaEmFalta } from "@/lib/estoque/reservas";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Painel de ordens de serviços" };
@@ -54,8 +55,7 @@ export default async function PainelOs() {
   const [abertas, falta, faturadas] = await Promise.all([
     prisma.ordemServico.findMany({ where: { situacao: { in: ABERTAS } }, select: { id: true, previsao: true, prioridade: true, total: true } }),
     // OS da empresa atual com peça em falta (a reserva não tem empresa: filtra pela OS)
-    prisma.reserva.findMany({ where: { origemTipo: "OS", status: "ATIVA", localId: null }, select: { origemId: true }, distinct: ["origemId"] })
-      .then((rs) => prisma.ordemServico.findMany({ where: { id: { in: rs.map((r) => r.origemId) } }, select: { id: true } })),
+    osComPecaEmFalta().then((ids) => prisma.ordemServico.findMany({ where: { id: { in: ids } }, select: { id: true } })),
     prisma.ordemServico.findMany({
       where: { situacao: { in: ["CONCLUIDA", "FATURADA"] }, saida: { gte: meses[0].inicio } },
       select: { total: true, saida: true, tecnico: { select: { nome: true } } },

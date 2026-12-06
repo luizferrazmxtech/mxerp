@@ -11,7 +11,7 @@ import { origemPelaDescricao } from "@/lib/financeiro/origem";
 import { boletoAbrivel, contaAvulsa, iconeForma, ordemContas, origemConta, situacaoConta, whereContas, whereSituacao, type ParamsContas } from "@/lib/financeiro/lista";
 import CampoFormaBaixa from "@/components/financeiro/CampoFormaBaixa";
 import { opcoesFormaBaixa } from "@/lib/financeiro/taxas";
-import { agruparContasAcao, baixarVariasAcao, estornarContaAcao, excluirContaAcao, excluirVariasAcao } from "./actions";
+import { agruparContasAcao, baixarVariasAcao, excluirVariasAcao } from "./actions";
 import { rotulosDocumentos } from "@/lib/financeiro/agrupar";
 import { usuarioAtual } from "@/lib/auth/atual";
 import { pode } from "@/lib/auth/permissoesAcao";
@@ -19,16 +19,16 @@ import { Pagina } from "@/components/ui/Pagina";
 import { LinkSuspenso, urlCom } from "@/components/ui/BarraLista";
 import Paginacao, { Ordenar, lerPagina } from "@/components/ui/Paginacao";
 import Resumo from "@/components/ui/Resumo";
+import MenuConta from "@/components/financeiro/MenuConta";
 import Suspenso from "@/components/ui/Suspenso";
 import SeletorPeriodo from "@/components/ui/SeletorPeriodo";
 import FormSelecao from "@/components/ui/FormSelecao";
-import BotaoAcao from "@/components/ui/BotaoAcao";
-import BotaoExcluir from "@/components/ui/BotaoExcluir";
 import BuscaPessoa from "@/components/orcamentos/BuscaPessoa";
 import Icone from "@/components/Icone";
 import { rotuloNota } from "@/lib/fiscal/numeroNota";
 import { lojaAtualId } from "@/lib/empresa/loja";
 import { linkNaEmpresa } from "@/lib/empresa/abrirNaEmpresa";
+import { pessoasDaBusca } from "@/lib/busca/pessoas";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Financeiro" };
@@ -56,7 +56,8 @@ export default async function Contas({ searchParams }: { searchParams: Promise<P
   // e formas dela: aqui ela aparece num aviso com o link que troca de empresa.
   const lojaDoc = sp.doc ? await lojaAtualId() : null;
   const daLoja = lojaDoc ? { OR: [{ empresaId: lojaDoc }, { empresaId: null }] } : null;
-  const filtro = daLoja ? { AND: [whereContas(tipo, params), daLoja] } : whereContas(tipo, params);
+  const doFiltro = whereContas(tipo, params, await pessoasDaBusca(params.q));
+  const filtro = daLoja ? { AND: [doFiltro, daLoja] } : doFiltro;
   const deOutras = lojaDoc
     ? await prisma.lancamento.groupBy({ by: ["empresaId"], where: { tipo, origemId: sp.doc, empresaId: { notIn: [lojaDoc] } }, _sum: { valor: true }, _count: true })
     : [];
@@ -66,10 +67,11 @@ export default async function Contas({ searchParams }: { searchParams: Promise<P
     : new Map<string, string>();
   const where = { AND: [filtro, whereSituacao(sp.f, hoje)] };
   const { pagina, porPagina, skip, take } = lerPagina(sp);
-  const soma = (w: object) => prisma.lancamento.aggregate({ where: { AND: [filtro, w] }, _sum: { valor: true }, _count: true });
   const periodo = periodoDia(sp.periodo, sp.pde, sp.pate);
 
-  const [lista, total, somaFiltro, totPeriodo, totVenc, totHoje, totAVencer, totPagos, vencAntes, contas, categorias, formas, centros, avisos, pessoa] = await Promise.all([
+  // Cartões e total: duas consultas (as baixadas somadas; as em aberto por dia de vencimento, que depois viram
+  // vencidas/hoje/a vencer). Eram seis somas, cada uma relendo todas as contas do período.
+  const [lista, pagasBanco, abertasPorDia, vencAntes, contas, categorias, formas, centros, avisos, pessoa] = await Promise.all([
     prisma.lancamento.findMany({
       where, orderBy: ordemContas(sp.o), skip, take,
       include: {
@@ -78,18 +80,30 @@ export default async function Contas({ searchParams }: { searchParams: Promise<P
         agrupados: { select: { origemTipo: true, origemId: true, descricao: true, parcela: true, totalParcelas: true }, orderBy: [{ vencimento: "asc" }, { createdAt: "asc" }] },
       },
     }),
-    prisma.lancamento.count({ where }),
-    prisma.lancamento.aggregate({ where, _sum: { valor: true } }),
-    soma({}), soma(whereSituacao("vencidos", hoje)), soma(whereSituacao("hoje", hoje)), soma(whereSituacao("avencer", hoje)), soma(whereSituacao("pagos", hoje)),
+    prisma.lancamento.aggregate({ where: { AND: [filtro, { pagoEm: { not: null } }] }, _sum: { valor: true }, _count: true }),
+    prisma.lancamento.groupBy({ by: ["vencimento"], where: { AND: [filtro, { pagoEm: null }] }, _sum: { valor: true }, _count: true }),
     // vencidos de antes do período escolhido (melhoria: o Gestão Click só mostra os do mês)
     periodo ? prisma.lancamento.aggregate({ where: { tipo, pagoEm: null, vencimento: { lt: periodo.de < hoje ? periodo.de : hoje } }, _sum: { valor: true }, _count: true }) : null,
     prisma.contaBancaria.findMany({ where: { ativa: true }, orderBy: { nome: "asc" }, select: { id: true, nome: true } }),
-    prisma.$transaction((tx) => planoDeContas(tx, { tipo, ativas: true })),
+    prisma.$transaction((tx) => planoDeContas(tx, { tipo, ativas: true, semUsos: true })),
     prisma.formaPagamento.findMany({ where: { ativa: true }, orderBy: { nome: "asc" }, select: { id: true, nome: true } }),
     prisma.centroCusto.findMany({ where: { ativo: true }, orderBy: { nome: "asc" }, select: { id: true, nome: true } }),
     pagar ? 0 : avisosPendentes(),
     sp.cli ? prisma.pessoa.findUnique({ where: { id: sp.cli }, select: { id: true, nome: true } }) : null,
   ]);
+  // soma em centavos para não acumular erro de arredondamento
+  type Soma = { _sum: { valor: number }; _count: number };
+  const somar = (gs: { c: number; n: number }[]): Soma => ({ _sum: { valor: gs.reduce((a, g) => a + g.c, 0) / 100 }, _count: gs.reduce((a, g) => a + g.n, 0) });
+  const abertas = abertasPorDia.map((g) => ({ dia: g.vencimento.getTime(), c: Math.round(Number(g._sum.valor ?? 0) * 100), n: g._count }));
+  const totVenc = somar(abertas.filter((g) => g.dia < hoje.getTime()));
+  const totHoje = somar(abertas.filter((g) => g.dia === hoje.getTime()));
+  const totAVencer = somar(abertas.filter((g) => g.dia > hoje.getTime()));
+  const totAbertas = somar(abertas);
+  const totPagos = somar([{ c: Math.round(Number(pagasBanco._sum.valor ?? 0) * 100), n: pagasBanco._count }]);
+  const totPeriodo = somar([totAbertas, totPagos].map((t) => ({ c: Math.round(t._sum.valor * 100), n: t._count })));
+  // total da lista filtrada: o cartão escolhido (ou tudo)
+  const somaFiltro = sp.f === "vencidos" ? totVenc : sp.f === "hoje" ? totHoje : sp.f === "avencer" ? totAVencer : sp.f === "abertos" ? totAbertas : sp.f === "pagos" ? totPagos : totPeriodo;
+  const total = somaFiltro._count;
 
   const formasBaixa = sp.acao === "baixar" ? await opcoesFormaBaixa() : [];
 
@@ -190,15 +204,12 @@ export default async function Contas({ searchParams }: { searchParams: Promise<P
                     {l.pagoEm
                       ? <span className="btn-icone cursor-not-allowed opacity-40" title="Conta baixada: estorne para editar"><Icone nome="editar" size={13} /></span>
                       : <Link href={`/financeiro/lancamentos/${l.id}/editar`} className="btn-icone" title="Editar"><Icone nome="editar" size={13} /></Link>}
-                    <Suspenso direita classe="btn-icone" botao={<Icone nome="opcoes" size={13} />}>
-                      {!l.pagoEm && <LinkSuspenso href={`/financeiro/lancamentos/${l.id}#baixa`} icone="confirmado">{pagar ? "Confirmar pagamento" : "Confirmar recebimento"}</LinkSuspenso>}
-                      {l.pagoEm && !l.transferenciaId && <BotaoAcao acao={estornarContaAcao.bind(null, l.id)} icone="atualizar" confirmar={`Estornar a baixa de "${l.descricao}"? A conta volta a ficar em aberto.`}>Estornar baixa</BotaoAcao>}
-                      {!pagar && pdf && <a href={pdf} target="_blank" rel="noreferrer" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="boleto" size={15} /> Abrir boleto</a>}
-                      {!pagar && !l.pagoEm && <LinkSuspenso href={`/financeiro/lancamentos/${l.id}#boleto`} icone="envios">{pdf ? "Enviar ou cancelar boleto" : "Emitir boleto"}</LinkSuspenso>}
-                      {orig && <LinkSuspenso href={orig.href} icone={orig.icone}>{orig.rotulo}</LinkSuspenso>}
-                      <LinkSuspenso href={`/financeiro/adicionar?tipo=${tipo}&copia=${l.id}`} icone="copiar">Duplicar</LinkSuspenso>
-                      {!l.pagoEm && contaAvulsa(l) && <BotaoExcluir acao={excluirContaAcao.bind(null, l.id)} pergunta={`Excluir "${l.descricao}" (${brl(l.valor)})?`} rotulo="Excluir" />}
-                    </Suspenso>
+                    <MenuConta pagar={pagar} l={{
+                      id: l.id, d: l.descricao,
+                      ...(l.pagoEm ? { pg: true } : {}), ...(l.pagoEm && !l.transferenciaId ? { est: true } : {}), ...(!pagar && pdf ? { pdf } : {}),
+                      ...(orig ? { orig: [orig.href, orig.icone, orig.rotulo] as [string, string, string] } : {}),
+                      ...(!l.pagoEm && contaAvulsa(l) ? { exc: brl(l.valor) } : {}),
+                    }} />
                   </div>
                 </td>
               </tr>

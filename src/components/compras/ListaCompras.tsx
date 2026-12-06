@@ -1,18 +1,18 @@
 import Link from "@/components/Link";
+import { centrosDeCustoUsados } from "@/lib/documentos/centros";
 import { prisma } from "@/lib/db";
 import { usuarioAtual } from "@/lib/auth/atual";
 import { cor } from "@/lib/orcamentos/tipos";
 import { ordemCompras, whereCompras, type ParamsCompras } from "@/lib/compras/compras";
 import { rotuloLancamento } from "@/lib/compras/tipos";
-import { alterarSituacaoCompraAcao, clonarCompraAcao, excluirCompraAcao, excluirComprasAcao, situacaoComprasEmMassaAcao } from "@/lib/compras/acoes";
+import { alterarSituacaoCompraAcao, excluirComprasAcao, situacaoComprasEmMassaAcao } from "@/lib/compras/acoes";
 import { colunasVisiveis } from "@/lib/ui/colunas";
 import { brl, num2 } from "@/lib/ui/format";
 import { Pagina } from "@/components/ui/Pagina";
 import { LinkSuspenso, urlCom } from "@/components/ui/BarraLista";
 import GerenciarColunas from "@/components/ui/GerenciarColunas";
 import Paginacao, { Ordenar, lerPagina } from "@/components/ui/Paginacao";
-import BotaoExcluir from "@/components/ui/BotaoExcluir";
-import BotaoAcao from "@/components/ui/BotaoAcao";
+import MenuCompra from "./MenuCompra";
 import Suspenso from "@/components/ui/Suspenso";
 import FormSelecao from "@/components/ui/FormSelecao";
 import SeletorPeriodo from "@/components/ui/SeletorPeriodo";
@@ -22,6 +22,7 @@ import FormSituacao from "@/components/orcamentos/FormSituacao";
 import { baseCompras, tituloCompras } from "./PaginaFormCompra";
 import Resumo from "@/components/ui/Resumo";
 import { pode } from "@/lib/auth/permissoesAcao";
+import { pessoasDaBusca } from "@/lib/busca/pessoas";
 
 const COLUNAS = [
   { chave: "codigo", rotulo: "Código" }, { chave: "fornecedor", rotulo: "Fornecedor" }, { chave: "data", rotulo: "Data" }, { chave: "situacao", rotulo: "Situação" },
@@ -37,19 +38,20 @@ export default async function ListaCompras({ tipo, sp }: { tipo: "PRODUTO" | "SE
   const u = await usuarioAtual();
   // cartões de resumo com totais são gerenciais (permissão "listas.resumo"; padrão: administrador e gerente)
   const verResumo = !!u && (await pode(u.papel, "listas.resumo"));
-  const where = whereCompras(tipo, sp);
+  const pessoas = await pessoasDaBusca(sp.q);
+  const where = whereCompras(tipo, sp, pessoas);
   const { pagina, porPagina, skip, take } = lerPagina(sp);
-  const [lista, total, soma, situacoes, empresas, fornecedor, produto, servico] = await Promise.all([
+  const [lista, soma, situacoes, empresas, fornecedor, produto, servico] = await Promise.all([
     prisma.compra.findMany({ where, orderBy: ordemCompras(sp.o), skip, take, include: { fornecedor: { select: { id: true, nome: true, fantasia: true } }, situacaoCfg: true } }),
-    prisma.compra.count({ where }),
-    prisma.compra.aggregate({ where, _sum: { total: true } }),
+    prisma.compra.aggregate({ where, _sum: { total: true }, _count: true }), // quantidade e soma na mesma consulta
     prisma.situacaoCompraConfig.findMany({ orderBy: { ordem: "asc" } }),
     prisma.empresa.findMany({ select: { id: true, nomeFantasia: true, razaoSocial: true } }),
     sp.forn ? prisma.pessoa.findUnique({ where: { id: sp.forn }, select: { id: true, nome: true } }) : null,
     sp.prod ? prisma.produto.findUnique({ where: { id: sp.prod }, select: { id: true, nome: true } }) : null,
     sp.serv ? prisma.servico.findUnique({ where: { id: sp.serv }, select: { id: true, nome: true } }) : null,
   ]);
-  const centros = (await prisma.compra.findMany({ where: { centroCusto: { not: null } }, distinct: ["centroCusto"], select: { centroCusto: true } })).map((x) => x.centroCusto!);
+  const total = soma._count;
+  const centros = await centrosDeCustoUsados("compra");
   const vis = colunasVisiveis(u?.preferencias, base, COLUNAS, ["fornecedor", "data", "situacao", "valor", "nfe"]);
   const tem = (c: string) => vis.includes(c);
   const loja = () => { const e = empresas[0]; return e ? e.nomeFantasia || e.razaoSocial : ""; };
@@ -61,7 +63,7 @@ export default async function ListaCompras({ tipo, sp }: { tipo: "PRODUTO" | "SE
   const opcoesSit = situacoes.map((s) => ({ id: s.id, nome: s.nome, aviso: rotuloLancamento(s.lancamento).toLowerCase() }));
 
   // cartões de resumo do período (sem o filtro de situação)
-  const resumo = await prisma.compra.findMany({ where: whereCompras(tipo, { ...sp, s: undefined }), select: { total: true, recebida: true, situacaoCfg: { select: { nome: true } } } });
+  const resumo = await prisma.compra.findMany({ where: whereCompras(tipo, { ...sp, s: undefined }, pessoas), select: { total: true, recebida: true, situacaoCfg: { select: { nome: true } } } });
   const cancelada = (c: (typeof resumo)[number]) => /cancel/i.test(c.situacaoCfg?.nome ?? "");
   const somaC = (f: (c: (typeof resumo)[number]) => boolean) => resumo.filter(f).reduce((a, c) => ({ n: a.n + 1, v: a.v + Number(c.total) }), { n: 0, v: 0 });
   const tudoC = somaC(() => true), pendentes = somaC((c) => !c.recebida && !cancelada(c)), recebidas = somaC((c) => c.recebida && !cancelada(c)), canceladas = somaC(cancelada);
@@ -101,15 +103,7 @@ export default async function ListaCompras({ tipo, sp }: { tipo: "PRODUTO" | "SE
                   <div className="flex justify-end gap-1">
                     <Link href={`/compras/${c.id}`} className="btn-icone" title="Visualizar"><Icone nome="ver" size={13} /></Link>
                     <Link href={`/compras/${c.id}/editar`} className="btn-icone" title="Editar"><Icone nome="editar" size={13} /></Link>
-                    <Suspenso direita classe="btn-icone" botao={<Icone nome="opcoes" size={13} />}>
-                      <LinkSuspenso href={urlCom(base, sp, { situacao: c.id })} icone="atualizar">Alterar situação</LinkSuspenso>
-                      <LinkSuspenso href={`/financeiro?tipo=PAGAR&periodo=todos&doc=${c.id}`} icone="financeiro">Ver no financeiro</LinkSuspenso>
-                      <LinkSuspenso href={`/compras/${c.id}?compartilhar=1`} icone="compartilhar">Compartilhar</LinkSuspenso>
-                      <a href={`/compras/${c.id}/imprimir`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="imprimir" size={15} /> Imprimir</a>
-                      <LinkSuspenso href={`/compras/${c.id}?aba=anexos`} icone="anexos">Documentos</LinkSuspenso>
-                      <BotaoAcao acao={clonarCompraAcao.bind(null, c.id)} icone="copiar">Cópia</BotaoAcao>
-                      <BotaoExcluir acao={excluirCompraAcao.bind(null, c.id)} pergunta={`Excluir a compra nº ${c.numero}? O estoque lançado sai e as contas a pagar em aberto são apagadas.`} rotulo="Excluir" />
-                    </Suspenso>
+                    <MenuCompra c={{ id: c.id, n: c.numero, sit: urlCom(base, sp, { situacao: c.id }) }} />
                   </div>
                 </td>
               </tr>

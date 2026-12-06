@@ -150,6 +150,7 @@ model Sessao {
   createdAt DateTime @default(now())
 
   @@index([usuarioId])
+  @@index([expira])
 }
 
 /// Sessão do cliente na Área do Cliente (separada da sessão dos funcionários).
@@ -600,6 +601,7 @@ model Produto {
 
   @@index([nome])
   @@index([paiId])
+  @@index([gtin])
 }
 
 model Servico {
@@ -755,6 +757,8 @@ model MovimentoEstoque {
 
   @@index([produtoId, createdAt])
   @@index([origemTipo, origemId])
+  @@index([localId, createdAt])
+  @@index([createdAt])
 }
 
 // ───────────────────────── Ordem de serviço ─────────────────────────
@@ -889,6 +893,9 @@ model OrdemServico {
   @@index([empresaServicosId])
   @@index([equipeId])
   @@index([agendaInicio])
+  @@index([entrada])
+  @@index([saida])
+  @@index([juntadaEmId])
 }
 
 /// Equipe de técnicos (Cadastros › Equipes). A OS da equipe aparece para todos os membros na tela do técnico.
@@ -954,6 +961,7 @@ model OsItemServico {
   instaladoPorId String?
 
   @@index([osId])
+  @@index([servicoId])
 }
 
 /// Situação de OS configurável (Opções auxiliares › Situações), como no Gestão Click.
@@ -1233,6 +1241,9 @@ model Venda {
   @@unique([empresaId, numero])
   @@index([empresaId])
   @@index([clienteId])
+  @@index([data])
+  @@index([juntadaEmId])
+  @@index([caixaId])
 }
 
 model VendaParcela {
@@ -1348,6 +1359,7 @@ model VendaItemServico {
   detalhes   String?
 
   @@index([vendaId])
+  @@index([servicoId])
 }
 
 model VendaPagamento {
@@ -1540,6 +1552,7 @@ model AjusteEstoqueItem {
   ordem      Int           @default(0)
 
   @@index([ajusteId])
+  @@index([produtoId])
 }
 
 /// Transferência entre depósitos (as "lojas" do Gestão Click).
@@ -1571,6 +1584,7 @@ model TransferenciaEstoqueItem {
   ordem           Int                  @default(0)
 
   @@index([transferenciaId])
+  @@index([produtoId])
 }
 
 model Inventario {
@@ -1607,6 +1621,7 @@ model InventarioItem {
   custoUnit    Decimal    @default(0) @db.Decimal(14, 4)
 
   @@unique([inventarioId, produtoId])
+  @@index([produtoId])
 }
 
 model Cotacao {
@@ -1929,6 +1944,8 @@ model Lancamento {
   @@index([empresaId])
   @@index([pessoaId])
   @@index([transacaoId])
+  @@index([categoriaId])
+  @@index([origemId])
 }
 
 /// Centro de custo (departamento, filial, projeto) para separar resultados no financeiro e na DRE.
@@ -2032,6 +2049,9 @@ model NotaFiscal {
   @@unique([empresaId, modelo, serie, numero, ambiente])
   @@index([origemTipo, origemId])
   @@index([empresaId])
+  @@index([emitidaEm])
+  @@index([createdAt])
+  @@index([origemId])
 }
 
 /// Registro de auditoria: quem criou, alterou ou excluiu o quê (gravado automaticamente em src/lib/db.ts).
@@ -2143,6 +2163,7 @@ model TransacaoBancaria {
 
   @@unique([contaBancariaId, chave])
   @@index([situacao])
+  @@index([contaBancariaId, data])
 }
 
 /// O que fazer com um favorecido do extrato: aprendida ao confirmar um lançamento avulso ou criada na tela de regras.
@@ -2266,6 +2287,8 @@ model Orcamento {
   @@index([data])
   @@index([clienteId])
   @@index([empresaId])
+  @@index([vendaId])
+  @@index([osId])
 }
 
 model OrcamentoItem {
@@ -2284,6 +2307,7 @@ model OrcamentoItem {
   subtotal    Decimal   @db.Decimal(14, 2)
 
   @@index([orcamentoId])
+  @@index([produtoId])
 }
 
 model OrcamentoServico {
@@ -2300,6 +2324,7 @@ model OrcamentoServico {
   subtotal    Decimal   @db.Decimal(14, 2)
 
   @@index([orcamentoId])
+  @@index([servicoId])
 }
 
 model OrcamentoParcela {

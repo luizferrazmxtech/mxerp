@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { diaSP, periodoDia } from "@/lib/datas";
 import { cadaPalavra, contem } from "@/lib/busca/palavras";
+import { daPessoa, type PessoasDaBusca } from "@/lib/busca/pessoas";
 
 /** Situação de uma conta como nas listas do Gestão Click (Confirmado, Atrasado, Vence hoje, Em aberto). */
 export function situacaoConta(l: { pagoEm: Date | null; vencimento: Date }, hoje = diaSP()) {
@@ -52,7 +53,8 @@ export const FILTROS_SITUACAO = ["vencidos", "hoje", "avencer", "abertos", "pago
  * Filtros da lista de contas, sem a situação (os cartões de resumo usam isto para somar cada situação).
  * O período é sobre o vencimento.
  */
-export function whereContas(tipo: "PAGAR" | "RECEBER", sp: ParamsContas): Prisma.LancamentoWhereInput {
+/** `pessoas`: clientes/fornecedores já achados para as palavras de sp.q (pessoasDaBusca). */
+export function whereContas(tipo: "PAGAR" | "RECEBER", sp: ParamsContas, pessoas?: PessoasDaBusca): Prisma.LancamentoWhereInput {
   const and: Prisma.LancamentoWhereInput[] = [{ tipo }];
   const p = periodoDia(sp.periodo, sp.pde, sp.pate);
   if (p) and.push({ vencimento: { gte: p.de, lte: p.ate } });
@@ -67,9 +69,7 @@ export function whereContas(tipo: "PAGAR" | "RECEBER", sp: ParamsContas): Prisma
   // cada palavra em qualquer ordem: descrição ("Venda de nº 8698"), cliente/fornecedor ou o valor
   and.push(...cadaPalavra(q, (p): Prisma.LancamentoWhereInput[] => {
     const valor = Number(p.replace(/\./g, "").replace(",", "."));
-    const d = p.replace(/\D/g, "");
-    return [{ descricao: contem(p) }, { pessoa: { nome: contem(p) } }, { pessoa: { fantasia: contem(p) } },
-      ...(d.length >= 3 ? [{ pessoa: { documento: { contains: d } } }] : []),
+    return [{ descricao: contem(p) }, ...daPessoa<Prisma.LancamentoWhereInput>(pessoas, p, "pessoaId", "pessoa"),
       ...(/^[\d.,]+$/.test(p) && valor > 0 ? [{ valor }] : [])];
   }));
   return { AND: and };

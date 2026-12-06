@@ -29,12 +29,18 @@ const local = (col: string) => Prisma.raw(`(${col} AT TIME ZONE 'UTC' AT TIME ZO
 const RECEITA = Prisma.raw(`it.subtotal * CASE WHEN d.bruto > 0 THEN GREATEST(d.bruto - d.desconto, 0) / d.bruto ELSE 1 END`);
 
 /**
- * Base comum dos relatórios de venda: `docs` (vendas concretizadas e OS concluídas/faturadas do período, da loja
- * atual) e `itens` (produtos e serviços de cada documento). `li` é o filtro por item da loja (OS com os serviços
+ * Base comum dos relatórios de venda: `cte` com `docs` (vendas concretizadas e OS concluídas/faturadas do período, da
+ * loja atual) e `itens`, a junção com os produtos e serviços de cada documento (`FROM docs d ${itens}`). `li` é o filtro por item da loja (OS com os serviços
  * faturados por outra empresa: as peças contam numa e os serviços na outra).
  */
 async function baseVendido(p: Periodo, f: FiltroVendas) {
   const fim = new Date(p.ate.getTime() + 86400000);
+  // O dia que vale é o de São Paulo, calculado em cima da coluna (o banco não usa índice para isso). Por isso vai
+  // junto um corte largo na própria coluna, um dia para cada lado: o índice da data separa o período e a conta
+  // exata do dia roda só nesses documentos, em vez de na tabela inteira a cada relatório.
+  const largoDe = new Date(p.de.getTime() - 86400000), largoAte = new Date(fim.getTime() + 86400000);
+  const largoV = Prisma.sql`v.data >= ${largoDe} AND v.data < ${largoAte} AND `;
+  const largoO = Prisma.sql`COALESCE(o.saida, o.entrada) >= ${largoDe} AND COALESCE(o.saida, o.entrada) < ${largoAte} AND `;
   const lv = await sqlDaLoja(`v."empresaId"`);
   // OS com os serviços por outra empresa (ex.: VFX): as peças contam na empresa da OS e os serviços na dos serviços
   const loja = await lojaAtualId();
@@ -48,24 +54,37 @@ async function baseVendido(p: Periodo, f: FiltroVendas) {
              v."empresaId" "empProd", v."empresaId" "empServ",
              NULL::timestamp "osEntrada", NULL::timestamp "osPrevisao", NULL::timestamp "osSaida",
              COALESCE((SELECT SUM(subtotal) FROM "VendaItem" WHERE "vendaId" = v.id), 0) + COALESCE((SELECT SUM(subtotal) FROM "VendaItemServico" WHERE "vendaId" = v.id), 0) bruto
-        FROM "Venda" v WHERE v.situacao = 'CONCLUIDA' AND ${local("v.data")} >= ${p.de}::date AND ${local("v.data")} < ${fim}::date${lv}${vv}
+        FROM "Venda" v WHERE v.situacao = 'CONCLUIDA' AND ${largoV}${local("v.data")} >= ${p.de}::date AND ${local("v.data")} < ${fim}::date${lv}${vv}
       UNION ALL
       SELECT 'OS', o.id, o.numero, ${local('COALESCE(o.saida, o.entrada)')}, o."clienteId", o."vendedorId", o."tecnicoId", o.canal, 'OS', o.desconto,
              o."empresaId", COALESCE(o."empresaServicosId", o."empresaId"),
              o.entrada, o.previsao, o.saida,
              COALESCE((SELECT SUM(subtotal) FROM "OsItemProduto" WHERE "osId" = o.id), 0) + COALESCE((SELECT SUM(subtotal) FROM "OsItemServico" WHERE "osId" = o.id), 0)
-        FROM "OrdemServico" o WHERE o.situacao IN ('CONCLUIDA','FATURADA') AND ${local('COALESCE(o.saida, o.entrada)')} >= ${p.de}::date AND ${local('COALESCE(o.saida, o.entrada)')} < ${fim}::date${lo}${vo}
-    ), itens AS (
+        FROM "OrdemServico" o WHERE o.situacao IN ('CONCLUIDA','FATURADA') AND ${largoO}${local('COALESCE(o.saida, o.entrada)')} >= ${p.de}::date AND ${local('COALESCE(o.saida, o.entrada)')} < ${fim}::date${lo}${vo}
+    )`;
+  // Itens de cada documento. Em período curto (até ~3 meses) vão buscados pelo índice do documento (LATERAL): como
+  // lista única de todos os itens juntada aos documentos, o banco lia as quatro tabelas de itens inteiras até para
+  // o relatório de um dia. Em período longo (12 meses, "Todos") ler as tabelas uma vez é o mais rápido (medido:
+  // 12 meses em 160 ms contra 230 ms buscando documento a documento), e aí fica a junção com a lista única.
+  const curto = fim.getTime() - p.de.getTime() <= 100 * 86400000;
+  const itens = curto
+    ? Prisma.sql`JOIN LATERAL (
+      SELECT 'PRODUTO' tipo, i."produtoId" item, i.quantidade, i.subtotal, i.quantidade * i."custoUnit" custo FROM "VendaItem" i WHERE d.origem = 'VENDA' AND i."vendaId" = d.id
+      UNION ALL SELECT 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "VendaItemServico" s WHERE d.origem = 'VENDA' AND s."vendaId" = d.id
+      UNION ALL SELECT 'PRODUTO', i."produtoId", i.quantidade, i.subtotal, i.quantidade * i."custoUnit" FROM "OsItemProduto" i WHERE d.origem = 'OS' AND i."osId" = d.id
+      UNION ALL SELECT 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "OsItemServico" s WHERE d.origem = 'OS' AND s."osId" = d.id
+    ) it ON TRUE`
+    : Prisma.sql`JOIN (
       SELECT 'VENDA' origem, i."vendaId" doc, 'PRODUTO' tipo, i."produtoId" item, i.quantidade, i.subtotal, i.quantidade * i."custoUnit" custo FROM "VendaItem" i
       UNION ALL SELECT 'VENDA', s."vendaId", 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "VendaItemServico" s
       UNION ALL SELECT 'OS', i."osId", 'PRODUTO', i."produtoId", i.quantidade, i.subtotal, i.quantidade * i."custoUnit" FROM "OsItemProduto" i
       UNION ALL SELECT 'OS', s."osId", 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "OsItemServico" s
-    )`;
-  return { cte, li };
+    ) it ON it.origem = d.origem AND it.doc = d.id`;
+  return { cte, itens, li };
 }
 
 export async function itensVendidos(p: Periodo, f: FiltroVendas = {}): Promise<ItemVendido[]> {
-  const { cte, li } = await baseVendido(p, f);
+  const { cte, itens, li } = await baseVendido(p, f);
   const rows = await prisma.$queryRaw<ItemVendido[]>`${cte}
     SELECT d.origem, d.id "docId", d.numero, d.dia::timestamp AT TIME ZONE 'UTC' "data", d."clienteId", c.nome cliente,
            d."vendedorId", u.nome vendedor, d."tecnicoId", t.nome tecnico, d.canal, d."tipoDoc", it.tipo, it.item "itemId",
@@ -73,7 +92,7 @@ export async function itensVendidos(p: Periodo, f: FiltroVendas = {}): Promise<I
            COALESCE(pr.codigo, sv.codigo, '') codigo, COALESCE(pr.nome, sv.nome, '') nome, it.quantidade::float quantidade,
            (${RECEITA})::float receita,
            it.custo::float custo
-      FROM docs d JOIN itens it ON it.origem = d.origem AND it.doc = d.id
+      FROM docs d ${itens}
       LEFT JOIN "Pessoa" c ON c.id = d."clienteId"
       LEFT JOIN "Usuario" u ON u.id = d."vendedorId"
       LEFT JOIN "Usuario" t ON t.id = d."tecnicoId"
@@ -89,10 +108,10 @@ export async function itensVendidos(p: Periodo, f: FiltroVendas = {}): Promise<I
  * anos de vendas e OS (com cliente, vendedor e produto de cada um) só para somar por mês.
  */
 export async function vendidoPorMes(p: Periodo, f: FiltroVendas = {}): Promise<Map<string, { receita: number; custo: number }>> {
-  const { cte, li } = await baseVendido(p, f);
+  const { cte, itens, li } = await baseVendido(p, f);
   const rows = await prisma.$queryRaw<{ mes: string; receita: number; custo: number }[]>`${cte}
     SELECT to_char(d.dia, 'YYYY-MM') mes, SUM(${RECEITA})::float receita, SUM(it.custo)::float custo
-      FROM docs d JOIN itens it ON it.origem = d.origem AND it.doc = d.id${li}
+      FROM docs d ${itens}${li}
      GROUP BY 1`;
   return new Map(rows.map((r) => [r.mes, { receita: r.receita, custo: r.custo }]));
 }
@@ -231,18 +250,27 @@ export async function relatorioComissoes(p: Periodo, usuarioId?: string) {
     docs.set(k, d);
   }
   const usuarios = await prisma.usuario.findMany({ where: { id: { in: [...new Set([...docs.values()].map((d) => d.funcionario).filter(Boolean) as string[])] } }, select: { id: true, nome: true, comissao: true, liberacaoComissao: true } });
-  const lancs = await prisma.lancamento.findMany({
-    where: { tipo: "RECEBER", OR: [{ origemTipo: "VENDA", origemId: { in: [...docs.values()].filter((d) => d.origem === "VENDA").map((d) => d.docId) } }, { origemTipo: "OS", origemId: { in: [...docs.values()].filter((d) => d.origem === "OS").map((d) => d.docId) } }] },
-    select: { origemTipo: true, origemId: true, parcela: true, valor: true, valorPago: true, pagoEm: true },
-    orderBy: { parcela: "asc" },
-  });
+  // só os documentos de quem tem comissão a mostrar (os outros são descartados logo abaixo)
+  const comFuncionario = [...docs.values()].filter((d) => d.funcionario && (!usuarioId || d.funcionario === usuarioId));
+  const idsDe = (origem: "VENDA" | "OS") => comFuncionario.filter((d) => d.origem === origem).map((d) => d.docId);
+  const lancs = await prisma.$queryRaw<{ origemTipo: string; origemId: string; valor: number; pagoEm: Date | null }[]>`
+    SELECT "origemTipo"::text "origemTipo", "origemId", valor::float valor, "pagoEm" FROM "Lancamento"
+     WHERE tipo = 'RECEBER' AND (("origemTipo" = 'VENDA' AND "origemId" = ANY(${idsDe("VENDA")}::text[])) OR ("origemTipo" = 'OS' AND "origemId" = ANY(${idsDe("OS")}::text[])))
+           ${await sqlDaLoja(`"empresaId"`)}
+     ORDER BY parcela`;
+  // parcelas de cada documento (antes procurava em todos os lançamentos para cada documento: 40 mil × 50 mil comparações)
+  const lancsDe = new Map<string, typeof lancs>();
+  for (const l of lancs) {
+    const k = `${l.origemTipo}:${l.origemId}`, g = lancsDe.get(k);
+    if (g) g.push(l); else lancsDe.set(k, [l]);
+  }
+  const usuarioDe = new Map(usuarios.map((u) => [u.id, u]));
   const porFunc = new Map<string, { usuarioId: string; nome: string; percentual: number; regra: string; linhas: LinhaComissao[] }>();
-  for (const d of docs.values()) {
-    if (!d.funcionario || (usuarioId && d.funcionario !== usuarioId)) continue;
-    const u = usuarios.find((x) => x.id === d.funcionario);
+  for (const d of comFuncionario) {
+    const u = usuarioDe.get(d.funcionario!);
     if (!u) continue;
     const pct = Number(u.comissao ?? 0);
-    const ls = lancs.filter((l) => l.origemTipo === d.origem && l.origemId === d.docId);
+    const ls = lancsDe.get(`${d.origem}:${d.docId}`) ?? [];
     const total = ls.reduce((s, l) => s + Number(l.valor), 0);
     const recebido = ls.reduce((s, l) => s + (l.pagoEm ? Number(l.valor) : 0), 0);
     const comissao = r2((d.base * pct) / 100);

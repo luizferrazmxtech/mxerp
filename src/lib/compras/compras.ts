@@ -11,6 +11,7 @@ import { configEstoque } from "@/lib/estoque/config";
 import { atualizarCustoPorEntrada } from "@/lib/estoque/custo";
 import { estoquesDeEntrada, resolvedorDeLocal } from "@/lib/estoque/entrada";
 import { cadaPalavra, contem, numeroPalavra } from "@/lib/busca/palavras";
+import { daPessoa, type PessoasDaBusca } from "@/lib/busca/pessoas";
 
 /**
  * Compra de produtos/serviços (padrão Gestão Click). A situação decide o que é lançado:
@@ -313,15 +314,15 @@ export async function dadosDaCompra(id: string, copia = false): Promise<DadosCom
 
 export type ParamsCompras = Record<string, string | undefined>;
 
-export function whereCompras(tipo: "PRODUTO" | "SERVICO", sp: ParamsCompras): Prisma.CompraWhereInput {
+/** `pessoas`: fornecedores já achados para as palavras de sp.q (pessoasDaBusca). */
+export function whereCompras(tipo: "PRODUTO" | "SERVICO", sp: ParamsCompras, pessoas?: PessoasDaBusca): Prisma.CompraWhereInput {
   const w: Prisma.CompraWhereInput[] = [{ tipo }];
   const buscando = !!(sp.q || sp.codigo || sp.de || sp.ate || sp.forn || sp.nfe || sp.prod || sp.serv || sp.cc);
   const per = buscando && !sp.periodo ? null : periodoDia(sp.periodo, sp.pde, sp.pate);
   if (per) w.push({ data: { gte: per.de, lte: per.ate } });
   w.push(...cadaPalavra(sp.q, (p): Prisma.CompraWhereInput[] => {
-    const num = numeroPalavra(p), d = p.replace(/\D/g, "");
-    return [...(num ? [{ numero: num }] : []), { numeroNfe: { contains: p } }, { fornecedor: { nome: contem(p) } }, { fornecedor: { fantasia: contem(p) } },
-      ...(d.length >= 3 ? [{ fornecedor: { documento: { contains: d } } }] : [])];
+    const num = numeroPalavra(p);
+    return [...(num ? [{ numero: num }] : []), { numeroNfe: { contains: p } }, ...daPessoa<Prisma.CompraWhereInput>(pessoas, p, "fornecedorId", "fornecedor")];
   }));
   if (sp.codigo) w.push({ numero: Number(sp.codigo) || -1 });
   if (sp.de || sp.ate) w.push({ data: { ...(sp.de ? { gte: parseDia(sp.de) } : {}), ...(sp.ate ? { lte: parseDia(sp.ate) } : {}) } });
@@ -338,9 +339,12 @@ export function whereCompras(tipo: "PRODUTO" | "SERVICO", sp: ParamsCompras): Pr
 export function ordemCompras(o?: string): Prisma.CompraOrderByWithRelationInput[] {
   const dir = o?.startsWith("-") ? "desc" : o ? "asc" : "desc";
   const c = o?.replace(/^-/, "");
-  if (c === "fornecedor") return [{ fornecedor: { nome: dir } }];
-  if (c === "valor") return [{ total: dir }];
-  if (c === "situacao") return [{ situacaoCfg: { nome: dir } }];
-  if (c === "codigo") return [{ numero: dir }];
-  return [{ data: dir }, { numero: dir }];
+  // desempate fixo (nº e, por fim, o id), para uma compra não repetir nem faltar ao trocar de página
+  const id: Prisma.CompraOrderByWithRelationInput = { id: "asc" };
+  const empate = [{ numero: "desc" as const }, id];
+  if (c === "fornecedor") return [{ fornecedor: { nome: dir } }, ...empate];
+  if (c === "valor") return [{ total: dir }, ...empate];
+  if (c === "situacao") return [{ situacaoCfg: { nome: dir } }, ...empate];
+  if (c === "codigo") return [{ numero: dir }, id];
+  return [{ data: dir }, { numero: dir }, id];
 }

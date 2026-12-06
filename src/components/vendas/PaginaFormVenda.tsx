@@ -1,4 +1,5 @@
 import { notFound } from "next/navigation";
+import { centrosDeCustoUsados } from "@/lib/documentos/centros";
 import { prisma } from "@/lib/db";
 import { usuarioAtual } from "@/lib/auth/atual";
 import { colunasVisiveis } from "@/lib/ui/colunas";
@@ -26,7 +27,7 @@ export default async function PaginaFormVenda({ tipo, id, clienteId }: { tipo?: 
     prisma.formaPagamento.findMany({ where: { ativa: true }, select: { id: true, nome: true, tPag: true, taxa: true, taxas: true }, orderBy: { nome: "asc" } }).then((fs) => fs.map((f) => ({ ...f, taxa: Number(f.taxa) }))),
     prisma.tipoValor.findMany({ orderBy: [{ padrao: "desc" }, { nome: "asc" }], select: { id: true, nome: true, padrao: true } }),
     prisma.campoExtra.findMany({ where: { entidade: "VENDA" }, orderBy: [{ ordem: "asc" }, { nome: "asc" }], select: { id: true, nome: true } }),
-    prisma.venda.findMany({ where: { centroCusto: { not: null } }, distinct: ["centroCusto"], select: { centroCusto: true } }),
+    centrosDeCustoUsados("venda"),
     proximoNumeroVenda(),
     configVenda(),
     prisma.canalVenda.findMany({ orderBy: [{ ordem: "asc" }, { nome: "asc" }] }),
@@ -80,7 +81,7 @@ export default async function PaginaFormVenda({ tipo, id, clienteId }: { tipo?: 
   return (
     <Pagina titulo={`${acao} venda`} trilha={[{ rotulo: tituloVendas(tl), href: baseVendas(tl) }, { rotulo: acao }]}>
       <FormOrcamento inicial={inicial} modo="venda"
-        op={{ vendedores, situacoes: situacoes.map((s) => ({ id: s.id, nome: `${s.nome} (${avisoSituacao(s)})` })), formas, tiposValor, campos, centros: centros.map((c) => c.centroCusto!), canais: canalLista(canais.map((c) => c.nome), inicial.canal), freteMelhorEnvio: await freteAtivo() }}
+        op={{ vendedores, situacoes: situacoes.map((s) => ({ id: s.id, nome: `${s.nome} (${avisoSituacao(s)})` })), formas, tiposValor, campos, centros: centros, canais: canalLista(canais.map((c) => c.nome), inicial.canal), freteMelhorEnvio: await freteAtivo() }}
         vis={{
           dados: colunasVisiveis(u?.preferencias, "venda-campos", CAMPOS_VENDA, CAMPOS_VENDA.map((c) => c.chave)),
           itens: colunasVisiveis(u?.preferencias, "venda-itens", COLUNAS_ITENS, COLUNAS_ITENS.map((c) => c.chave)),
