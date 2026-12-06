@@ -23,7 +23,7 @@ export default function GerenciarColunas({ lista, colunas, visiveis, titulo = "G
     <Suspenso direita classe={classe} titulo={titulo} botao={<Icone nome="lista" size={16} />}>
       <div className="px-3 pb-1 pt-1.5 text-[11px] font-semibold uppercase text-slate-500">{titulo}</div>
       {colunas.map((c) => (
-        <label key={c.chave} onClick={(e) => e.stopPropagation()} className="flex cursor-pointer items-center gap-2 px-3 py-[6px] hover:bg-slate-100">
+        <label key={c.chave} className="flex cursor-pointer items-center gap-2 px-3 py-[6px] hover:bg-slate-100">
           <input type="checkbox" checked={sel.includes(c.chave)} onChange={() => alternar(c.chave)} /> {c.rotulo}
         </label>
       ))}
