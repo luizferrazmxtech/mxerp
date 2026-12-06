@@ -1,6 +1,7 @@
 import { AsyncLocalStorage } from "node:async_hooks";
 import { createHash } from "node:crypto";
 import { Prisma, type PrismaClient } from "@prisma/client";
+import { aoAvisoDosIrmaos, avisarIrmaos } from "@/lib/processos/irmaos";
 
 /**
  * Multiempresa ("lojas", como no Gestão Click): cada CNPJ é uma Empresa.
@@ -76,11 +77,16 @@ type EmpresaResumo = { id: string; ativa: boolean; vendeProdutos?: boolean };
 let cacheEmpresas: { lista: EmpresaResumo[]; ate: number } | null = null;
 const cacheUsuario = new Map<string, { lojas: string[]; ate: number }>();
 
-/** Esquece o cache (depois de cadastrar/alterar empresa ou usuário). */
-export function limparCacheLojas() {
+function esquecerLojas() {
   cacheEmpresas = null;
   cacheUsuario.clear();
 }
+/** Esquece o cache (depois de cadastrar/alterar empresa ou usuário), neste processo e nos outros do mesmo cliente. */
+export function limparCacheLojas() {
+  esquecerLojas();
+  avisarIrmaos("lojas");
+}
+aoAvisoDosIrmaos("lojas", esquecerLojas);
 
 async function empresas(base: PrismaClient): Promise<EmpresaResumo[]> {
   if (cacheEmpresas && cacheEmpresas.ate > Date.now()) return cacheEmpresas.lista;

@@ -3,6 +3,7 @@ import { LOJA_ATUAL } from "@/lib/empresa/loja";
 import { prisma, type Tx } from "@/lib/db";
 import { diaSP } from "@/lib/datas";
 import { normalizar } from "@/lib/migracao/planilha";
+import { aoAvisoDosIrmaos, avisarIrmaos } from "@/lib/processos/irmaos";
 import { CATEGORIAS_PESSOAL, garantirCategoriasPessoal, type TipoPagamentoPessoal } from "./padroes";
 
 /**
@@ -979,11 +980,16 @@ const VALIDADE_ANALISE = 10 * 60000;
 /** Sobe a cada "esquecer tudo": uma análise que já estava correndo leu antes da mudança e não pode ser guardada. */
 let geracaoAnalise = 0;
 
-/** Esquece as análises guardadas (depois de confirmar, ignorar ou desfazer na conciliação). */
-export function limparAnaliseConciliacao() {
+function esquecerAnalises() {
   cacheAnalise.clear();
   geracaoAnalise++;
 }
+/** Esquece as análises guardadas (depois de confirmar, ignorar ou desfazer na conciliação), neste processo e nos outros do cliente. */
+export function limparAnaliseConciliacao() {
+  esquecerAnalises();
+  avisarIrmaos("conciliacao-limpar");
+}
+aoAvisoDosIrmaos("conciliacao-limpar", esquecerAnalises);
 
 /**
  * Depois de confirmar ou ignorar linhas: tira as linhas resolvidas das análises guardadas, em vez de refazer tudo.
@@ -992,6 +998,16 @@ export function limparAnaliseConciliacao() {
  * análise é refeita na próxima abertura.
  */
 export async function tirarDaAnaliseGuardada(transacaoIds: string[], lancamentoIds: string[] = []) {
+  // os outros processos do cliente fazem o mesmo com a análise que tiverem guardada, senão refariam tudo
+  avisarIrmaos("conciliacao-tirar", { transacaoIds, lancamentoIds });
+  await tirarDaAnaliseLocal(transacaoIds, lancamentoIds);
+}
+aoAvisoDosIrmaos("conciliacao-tirar", (d) => {
+  const { transacaoIds, lancamentoIds } = (d ?? {}) as { transacaoIds?: string[]; lancamentoIds?: string[] };
+  return tirarDaAnaliseLocal(transacaoIds ?? [], lancamentoIds ?? []);
+});
+
+async function tirarDaAnaliseLocal(transacaoIds: string[], lancamentoIds: string[]) {
   const txs = new Set(transacaoIds), ls = new Set(lancamentoIds);
   for (const [chave, e] of [...cacheAnalise]) {
     const linhas = e.linhas.filter((l) => !txs.has(l.transacaoId));

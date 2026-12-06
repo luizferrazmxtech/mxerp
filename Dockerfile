@@ -12,5 +12,5 @@ COPY . .
 RUN npx prisma generate && npm run build
 ENV NODE_ENV=production PORT=3000
 EXPOSE 3000
-# aplica as migrações do banco e sobe o sistema
-CMD ["sh", "-c", "npx prisma migrate deploy && npx next start -p 3000"]
+# aplica as migrações do banco e sobe o sistema (um processo, ou vários com PROCESSOS=2: ver scripts/iniciar.mjs)
+CMD ["sh", "-c", "npx prisma migrate deploy && exec node scripts/iniciar.mjs"]

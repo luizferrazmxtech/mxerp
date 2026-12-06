@@ -73,6 +73,19 @@ em índices, rode `./vps/mxerp.sh diagnostico zerar` e olhe de novo depois de um
   uma vez e agrupe no período longo, como em `docsVendidos`.
 - Nunca procurar numa lista dentro de um laço (`lista.filter(...)` para cada documento): monte um `Map` antes.
 
+**Memória do processo**
+
+- Um cliente pode rodar com mais de um processo (`PROCESSOS`, ver docs/instalar-vps.md). O que fica guardado em
+  variável do módulo (sessão, permissões, lista de empresas, análise da conciliação) existe uma vez em cada processo.
+- Guardou algo na memória que é esquecido quando o dado muda? Avise os outros processos: a função que esquece chama
+  `avisarIrmaos("nome")` e o módulo registra `aoAvisoDosIrmaos("nome", esquecerAqui)` (`src/lib/processos/irmaos.ts`;
+  modelos: `limparCacheSessoes`, `limparCachePermissoes`). Sem isso a pessoa grava, a tela seguinte cai no outro
+  processo e mostra o valor antigo até a validade vencer.
+- Número que precisa somar todos os processos (o medidor): `perguntarAosIrmaos`.
+- Trava para "só um por vez" nunca na memória: no banco (`SELECT ... FOR UPDATE`), como as vendas e as OS já fazem.
+- Memória cara de refazer e grande demais para viajar entre processos (a análise da conciliação): a tela fica
+  presa a um processo só, pelo caminho, no Caddyfile gerado pelo `vps/mxerp.sh`.
+
 **Telas**
 
 - Relatório calcula totais e gráficos com tudo, mas a tabela desenha uma página (`paginar` em

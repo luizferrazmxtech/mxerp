@@ -1,6 +1,7 @@
 import { Prisma, PrismaClient } from "@prisma/client";
 import { extensaoAuditoria } from "@/lib/auditoria/registro";
 import { extensaoLoja } from "@/lib/empresa/loja";
+import { avisarIrmaos } from "@/lib/processos/irmaos";
 
 const GRAVACOES = new Set(["create", "createMany", "createManyAndReturn", "update", "updateMany", "updateManyAndReturn", "upsert", "delete", "deleteMany"]);
 // login (sessão) e a licença guardada continuam gravando no modo só leitura
@@ -32,6 +33,7 @@ const extensaoSessoes = Prisma.defineExtension({
           // mesma memória de src/lib/auth/sessao.ts (pelo globalThis, para não importar um do outro)
           const m = (globalThis as unknown as { __mxSessoes?: { mapa: Map<string, unknown>; pausaAte: number } }).__mxSessoes;
           if (m) { m.mapa.clear(); m.pausaAte = Date.now() + 6_000; }
+          avisarIrmaos("sessoes"); // os outros processos do cliente esquecem também
         }
         return r;
       },

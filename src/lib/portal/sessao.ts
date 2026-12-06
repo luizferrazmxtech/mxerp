@@ -2,6 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { conferirSenha, hashSenha } from "@/lib/auth/senha";
 import { comUsuario, semAuditoria } from "@/lib/auditoria/registro";
+import { aoAvisoDosIrmaos, avisarIrmaos } from "@/lib/processos/irmaos";
 
 /**
  * Área do Cliente: o cliente final entra com CPF/CNPJ (ou e-mail) e uma senha própria, que ele mesmo cria
@@ -47,6 +48,10 @@ export async function encerrarSessaoCliente(token: string | undefined | null) {
 
 // tentativas erradas por login+ip: 5 erros bloqueiam por 15 minutos (e 20 por login, de qualquer IP)
 const falhas = new Map<string, { n: number; ate: number }>();
+const contarFalha = (k: string) => { const f = falhas.get(k); falhas.set(k, { n: (f && f.ate > Date.now() ? f.n : 0) + 1, ate: Date.now() + 15 * 60000 }); };
+// com mais de um processo no cliente, o erro contado num vale nos outros
+aoAvisoDosIrmaos("portal-falha", (ks) => { for (const k of Array.isArray(ks) ? ks : []) contarFalha(String(k)); });
+aoAvisoDosIrmaos("portal-ok", (ks) => { for (const k of Array.isArray(ks) ? ks : []) falhas.delete(String(k)); });
 
 /** Acha o cliente pelo CPF/CNPJ (só dígitos) ou pelo e-mail. Com o mesmo e-mail em mais de um cadastro, exige o documento. */
 async function acharCliente(login: string) {
@@ -71,13 +76,12 @@ export async function autenticarCliente(login: string, senha: string, ip: string
   const p = await acharCliente(login);
   const ok = !!p && p.areaCliente && p.ativo && !!p.portalSenhaHash && (await conferirSenha(senha, p.portalSenhaHash));
   if (!ok) {
-    for (const { k } of chaves) {
-      const f = falhas.get(k);
-      falhas.set(k, { n: (f && f.ate > Date.now() ? f.n : 0) + 1, ate: Date.now() + 15 * 60000 });
-    }
+    for (const { k } of chaves) contarFalha(k);
+    avisarIrmaos("portal-falha", chaves.map((c) => c.k));
     return null;
   }
   for (const { k } of chaves) falhas.delete(k);
+  avisarIrmaos("portal-ok", chaves.map((c) => c.k));
   return p!;
 }
 

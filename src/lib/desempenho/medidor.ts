@@ -11,6 +11,8 @@
  * Limite superior (ms) de cada faixa do histograma; a última faixa é "acima do último limite". Os degraus sobem de
  * 25% em 25%, mais ou menos: "metade em até 65 ms" quer dizer que a metade real está entre 50 e 65 ms.
  */
+import { aoAvisoDosIrmaos, avisarIrmaos, perguntarAosIrmaos } from "@/lib/processos/irmaos";
+
 export const FAIXAS_MS = [
   5, 10, 15, 20, 25, 30, 40, 50, 65, 80, 100, 125, 150, 200, 250, 300, 400, 500, 650, 800,
   1000, 1300, 1600, 2000, 2500, 3200, 4000, 5000, 6500, 8000, 10000, 15000, 30000,
@@ -19,7 +21,8 @@ export const FAIXAS_MS = [
 export type TipoPedido = "tela" | "navegação" | "ação" | "api" | "busca antecipada";
 export type LinhaMedida = { rota: string; empresa: string; tipo: TipoPedido; n: number; totalMs: number; maxMs: number; faixas: number[]; erros: number };
 export type PedidoLento = { quando: number; rota: string; empresa: string; tipo: TipoPedido; ms: number; status: number };
-export type Travada = { quando: number; ms: number };
+/** `processo` só aparece quando o cliente roda com mais de um: qual deles ficou parado (os outros seguiram atendendo). */
+export type Travada = { quando: number; ms: number; processo?: number };
 export type Estado = {
   desde: number;
   linhas: Map<string, LinhaMedida>;
@@ -41,6 +44,52 @@ export const novoEstado = (agora = Date.now()): Estado => ({ desde: agora, linha
 const g = globalThis as unknown as { __mxDesempenho?: Estado };
 export const estado = (): Estado => (g.__mxDesempenho ??= novoEstado());
 export function zerar() { g.__mxDesempenho = novoEstado(); }
+
+/** O estado em formato que viaja entre processos (o Map vira lista). */
+export type EstadoSolto = Omit<Estado, "linhas"> & { linhas: LinhaMedida[]; processo?: number };
+export const soltar = (e: Estado, processo?: number): EstadoSolto => ({ ...e, linhas: [...e.linhas.values()], processo });
+
+/**
+ * Soma os números de vários processos do mesmo cliente num estado só: cada um mede os pedidos que atendeu. As
+ * paradas ficam marcadas com o processo em que aconteceram, porque com mais de um os outros seguiram atendendo.
+ */
+export function juntarEstados(partes: EstadoSolto[]): Estado {
+  const e = novoEstado(Math.min(...partes.map((p) => p.desde)));
+  const varios = partes.length > 1;
+  for (const p of partes) {
+    e.pedidos += p.pedidos;
+    if (p.maiorTravadaMs > e.maiorTravadaMs) e.maiorTravadaMs = p.maiorTravadaMs;
+    for (const l of p.linhas) {
+      const chave = `${l.tipo}|${l.empresa}|${l.rota}`;
+      const a = e.linhas.get(chave);
+      if (!a) { e.linhas.set(chave, { ...l, faixas: [...l.faixas] }); continue; }
+      a.n += l.n; a.totalMs += l.totalMs; a.erros += l.erros;
+      if (l.maxMs > a.maxMs) a.maxMs = l.maxMs;
+      l.faixas.forEach((v, i) => { a.faixas[i] = (a.faixas[i] ?? 0) + v; });
+    }
+    e.lentos.push(...p.lentos);
+    e.travadas.push(...p.travadas.map((t) => (varios && p.processo ? { ...t, processo: p.processo } : t)));
+  }
+  e.lentos = e.lentos.sort((a, b) => a.quando - b.quando).slice(-MAX_LISTA);
+  e.travadas = e.travadas.sort((a, b) => a.quando - b.quando).slice(-MAX_LISTA);
+  return e;
+}
+
+const esteProcesso = () => Number(process.env.MXERP_PROCESSO ?? 0) + 1;
+aoAvisoDosIrmaos("medidor", () => soltar(estado(), esteProcesso()));
+aoAvisoDosIrmaos("medidor-zerar", zerar);
+
+/** Os números do cliente inteiro: os deste processo somados aos dos outros (com um processo só, é o próprio estado). */
+export async function estadoDeTodos(): Promise<Estado> {
+  const outros = await perguntarAosIrmaos<EstadoSolto>("medidor");
+  return outros.length ? juntarEstados([soltar(estado(), esteProcesso()), ...outros]) : estado();
+}
+
+/** Recomeça a contagem em todos os processos do cliente. */
+export function zerarEmTodos() {
+  zerar();
+  avisarIrmaos("medidor-zerar");
+}
 
 /** Endereço sem o que identifica um registro: "/vendas/cmx9…/editar?x=1" → "/vendas/:id/editar". Null = não medir. */
 export function rotaDe(url: string): string | null {

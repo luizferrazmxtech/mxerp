@@ -1,5 +1,6 @@
 import type { PapelUsuario } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { aoAvisoDosIrmaos, avisarIrmaos } from "@/lib/processos/irmaos";
 
 /**
  * Permissões por ação: o que cada papel pode fazer além de entrar na tela (excluir, cancelar, estornar, dar desconto…).
@@ -52,7 +53,9 @@ export type ChaveAcao = keyof typeof ACOES;
 export const PAPEIS_CONFIGURAVEIS: PapelUsuario[] = ["GERENTE", "OPERADOR", "TECNICO", "CAIXA"];
 
 let cache: { mapa: Map<string, boolean>; ate: number } | null = null;
-export const limparCachePermissoes = () => { cache = null; };
+/** Esquece as permissões guardadas, neste processo e nos outros do mesmo cliente. */
+export const limparCachePermissoes = () => { cache = null; avisarIrmaos("permissoes"); };
+aoAvisoDosIrmaos("permissoes", () => { cache = null; });
 
 async function excecoes() {
   if (cache && cache.ate > Date.now()) return cache.mapa;

@@ -40,15 +40,37 @@ em_mb() { awk -v v="$1" 'BEGIN{ n=v+0; u=tolower(substr(v,length(v))); if(u=="g"
 # Recursos do sistema de um cliente (cliente.env > vps/.env > padrão). A MXTECH é a casa: mais memória, mais CPU e
 # prioridade quando a máquina aperta (cpu_shares), para um cliente da revenda nunca deixar o sistema dela lento.
 #   MEMORIA=2g    memória máxima      CPUS=2    núcleos no máximo (a VPS tem 4)      PESO=1024    prioridade de CPU
+#   PROCESSOS=2   quantos processos atendem o cliente. Cada processo do Node atende um pedido por vez: com dois, uma
+#                 tela pesada de uma pessoa não segura a fila de todos. Sem PROCESSOS (nem PROCESSOS_POR_CLIENTE no
+#                 vps/.env, para a revenda), sai da memória e dos núcleos: um processo para cada núcleo inteiro e
+#                 para cada 1 GB, no máximo 4. A MXTECH (3 núcleos, 2,5 GB) fica com 2; a revenda padrão
+#                 (1,5 núcleo, 1 GB) com 1, como sempre foi.
 recursos() {
-  local c=$1 mem cpus peso
+  local c=$1 mem cpus peso procs="" mb total
   if [ "$c" = mxtech ]; then mem=2560m; cpus=3; peso=2048
-  else mem=$(geral MEMORIA_POR_CLIENTE); cpus=$(geral CPUS_POR_CLIENTE); peso=1024; fi
+  else mem=$(geral MEMORIA_POR_CLIENTE); cpus=$(geral CPUS_POR_CLIENTE); peso=1024; procs=$(geral PROCESSOS_POR_CLIENTE); fi
   mem=$(valor "$c" MEMORIA | grep . || echo "${mem:-1g}")
   cpus=$(valor "$c" CPUS | grep . || echo "${cpus:-1.5}")
   peso=$(valor "$c" PESO | grep . || echo "$peso")
-  R_MEM=$mem; R_CPUS=$cpus; R_PESO=$peso
-  R_HEAP=$(( $(em_mb "$mem") * 3 / 4 ))
+  procs=$(valor "$c" PROCESSOS | grep . || echo "$procs")
+  mb=$(em_mb "$mem")
+  procs=$(awk -v p="$procs" -v cpus="$cpus" -v mb="$mb" 'BEGIN{
+    if (p ~ /^[0-9]+$/ && p+0 >= 1) n = p+0;
+    else { n = int(cpus+0); m = int(mb/1024); if (m < n) n = m; if (n > 4) n = 4 }
+    if (n < 1) n = 1; if (n > 8) n = 8; print n }')
+  R_MEM=$mem; R_CPUS=$cpus; R_PESO=$peso; R_PROCS=$procs
+  # memória do Node: 3/4 da do contêiner. Com mais de um processo, cada um pode chegar ao total menos 512 MB por
+  # irmão (uma tarefa grande cabe num deles enquanto os outros estão no normal), nunca menos que a divisão igual.
+  total=$(( mb * 3 / 4 ))
+  R_HEAP=$(( total - 512 * (procs - 1) ))
+  if [ "$R_HEAP" -lt $(( total / procs )) ]; then R_HEAP=$(( total / procs )); fi
+}
+
+# "app-c:3000 app-c:3001 ...": um endereço por processo do cliente
+enderecos() {
+  local c=$1 n=$2 i l=""
+  for ((i = 0; i < n; i++)); do l="$l app-$c:$((3000 + i))"; done
+  echo "${l# }"
 }
 
 gerar() {
@@ -71,7 +93,19 @@ gerar() {
         echo "	header Content-Type \"text/html; charset=utf-8\""
         echo "	respond \"<h2 style='font-family:sans-serif'>Sistema suspenso. Fale com a MXTECH.</h2>\" 503"
       else
-        echo "	reverse_proxy app-$c:3000"
+        recursos "$c"
+        if [ "$R_PROCS" -le 1 ]; then
+          echo "	reverse_proxy app-$c:3000"
+        else
+          # Mais de um processo: cada pedido vai para o processo com menos pedidos em andamento (quem está preso
+          # numa tela pesada não recebe o próximo). Se um deles estiver reiniciando, o pedido tenta o outro.
+          # A conciliação fica sempre no primeiro: a análise do extrato é guardada na memória do processo, e
+          # alternando entre dois ela seria refeita em cada um.
+          local ends; ends=$(enderecos "$c" "$R_PROCS")
+          printf '\t@conciliacao path /financeiro/conciliacao /financeiro/conciliacao/*\n'
+          printf '\thandle @conciliacao {\n\t\treverse_proxy %s {\n\t\t\tlb_policy first\n\t\t\tlb_try_duration 5s\n\t\t\tlb_try_interval 250ms\n\t\t\tfail_duration 10s\n\t\t}\n\t}\n' "$ends"
+          printf '\thandle {\n\t\treverse_proxy %s {\n\t\t\tlb_policy least_conn\n\t\t\tlb_try_duration 5s\n\t\t\tlb_try_interval 250ms\n\t\t\tfail_duration 10s\n\t\t}\n\t}\n' "$ends"
+        fi
       fi
       echo "}"
     done
@@ -97,11 +131,12 @@ gerar() {
     cpu_shares: $R_PESO
 EOF
       # o Node só usa o que o NODE_OPTIONS deixa (padrão ~1/4 da máquina, sem olhar o limite do contêiner):
-      # sem NODE_OPTIONS no cliente.env, 3/4 da memória dele
-      [ -z "$(valor "$c" NODE_OPTIONS)" ] && printf '    environment:\n      NODE_OPTIONS: "--max-old-space-size=%s"\n' "$R_HEAP"
+      # sem NODE_OPTIONS no cliente.env, 3/4 da memória dele (ver recursos)
+      printf '    environment:\n      PROCESSOS: "%s"\n' "$R_PROCS"
+      if [ -z "$(valor "$c" NODE_OPTIONS)" ]; then printf '      NODE_OPTIONS: "--max-old-space-size=%s"\n' "$R_HEAP"; fi
       cat <<EOF
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://localhost:3000/api/saude').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "Promise.all([...Array($R_PROCS)].map((_,i)=>fetch('http://localhost:'+(3000+i)+'/api/saude').then(r=>{if(!r.ok)throw 0}))).then(()=>process.exit(0),()=>process.exit(1))"]
       interval: 15s
       timeout: 5s
       retries: 3
@@ -358,12 +393,13 @@ cmd_atualizar() {
 }
 
 cmd_status() {
-  printf '%-14s %-36s %-10s %s\n' CLIENTE ENDEREÇO SITUAÇÃO "ÚLTIMO BACKUP"
+  printf '%-14s %-36s %-10s %-10s %s\n' CLIENTE ENDEREÇO SITUAÇÃO PROCESSOS "ÚLTIMO BACKUP"
   for c in $(clientes); do
     local s="suspenso"
     [ "$(valor "$c" SUSPENSO)" = "1" ] || s=$(docker inspect -f '{{.State.Health.Status}}' "mxerp-app-$c-1" 2>/dev/null || echo parado)
     local u; u=$(ls -1t "$VPS/backups/$c"/*.dump 2>/dev/null | head -1 | xargs -r basename || true)
-    printf '%-14s %-36s %-10s %s\n' "$c" "$(valor "$c" DOMINIOS)" "$s" "${u:--}"
+    recursos "$c"
+    printf '%-14s %-36s %-10s %-10s %s\n' "$c" "$(valor "$c" DOMINIOS)" "$s" "$R_PROCS" "${u:--}"
   done
   echo; df -h / | tail -1 | awk '{print "Disco: "$3" usados de "$2" ("$5")"}'
   free -h | awk '/Mem:/{print "Memória: "$3" usados de "$2}'
