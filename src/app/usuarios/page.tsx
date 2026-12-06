@@ -3,7 +3,7 @@ import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { ROTULO_PAPEL } from "@/lib/auth/permissoes";
 import { dataHora } from "@/lib/ui/format";
-import { alterarUsuario } from "./actions";
+import { alterarUsuario, zerarDoisFatores } from "./actions";
 import { NovoUsuario, RedefinirSenha } from "./Forms";
 
 export const dynamic = "force-dynamic";
@@ -24,7 +24,7 @@ export default async function Usuarios() {
       <NovoUsuario papeis={papeis} />
       <div className="cartao overflow-x-auto">
         <table className="tabela">
-          <thead><tr><th>Nome</th><th>Acesso</th><th>Último login</th><th>Senha</th></tr></thead>
+          <thead><tr><th>Nome</th><th>Acesso</th><th>Último login</th><th>Google Authenticator</th><th>Senha</th></tr></thead>
           <tbody>
             {usuarios.map((u) => (
               <tr key={u.id} className={u.ativo ? "" : "opacity-60"}>
@@ -42,6 +42,15 @@ export default async function Usuarios() {
                   </form>
                 </td>
                 <td className="text-sm text-slate-600">{u.sessoes[0] ? dataHora(u.sessoes[0].createdAt) : "—"}</td>
+                <td className="text-sm">
+                  {u.totpAtivo ? (
+                    <form action={zerarDoisFatores} className="flex items-center gap-2">
+                      <input type="hidden" name="id" value={u.id} />
+                      <span className="text-emerald-700">Ativo</span>
+                      <button className="btn-sec" title="Celular perdido ou trocado: no próximo login a pessoa cadastra o aplicativo de novo">Zerar</button>
+                    </form>
+                  ) : <span className="text-slate-500">Cadastra no próximo login</span>}
+                </td>
                 <td><RedefinirSenha id={u.id} /></td>
               </tr>
             ))}

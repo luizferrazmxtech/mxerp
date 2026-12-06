@@ -6,6 +6,8 @@ import { prisma } from "@/lib/db";
 import { exigirUsuario } from "@/lib/auth/atual";
 import { hashSenha } from "@/lib/auth/senha";
 import { conferirLimiteUsuarios } from "@/lib/licenca/licenca";
+import { limparCacheSessoes } from "@/lib/auth/sessao";
+import { registrarAuditoria } from "@/lib/auditoria/registro";
 
 export type Estado = { ok: boolean; mensagem: string } | null;
 const str = (x: FormDataEntryValue | null) => String(x ?? "").trim();
@@ -70,4 +72,21 @@ export async function salvarPermissoesAcao(_: { ok: boolean; mensagem: string; i
   }
   revalidatePath("/usuarios/permissoes");
   return { ok: true, mensagem: form.get("padrao") === "1" ? "Permissões voltaram ao padrão" : "Permissões salvas" };
+}
+
+/**
+ * Zera o Google Authenticator de um usuário (celular perdido ou trocado): no próximo login ele cadastra o aplicativo
+ * de novo. As sessões abertas dele caem.
+ */
+export async function zerarDoisFatores(form: FormData) {
+  const eu = await exigirUsuario(["ADMIN"]);
+  const id = str(form.get("id"));
+  const u = await prisma.usuario.findUnique({ where: { id }, select: { nome: true } });
+  if (!u) return;
+  // SQL direto: o segredo não passa pela auditoria automática
+  await prisma.$executeRaw`UPDATE "Usuario" SET "totpAtivo" = false, "totpSegredo" = NULL, "totpUltimoPasso" = NULL, "totpRecuperacao" = '{}' WHERE id = ${id}`;
+  await prisma.sessao.deleteMany({ where: { usuarioId: id } });
+  limparCacheSessoes();
+  await registrarAuditoria(eu, { entidade: "Usuario", entidadeId: id, acao: "ALTERAR", descricao: `Zerou o Google Authenticator de ${u.nome}` });
+  revalidatePath("/usuarios");
 }

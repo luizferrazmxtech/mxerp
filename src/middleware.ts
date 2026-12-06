@@ -26,7 +26,7 @@ async function portal(req: NextRequest, caminho: string) {
 }
 
 /** Toda página, ação e API exige login, menos a tela de login, a rota do agendador e o webhook do Inter (que têm senha própria). */
-const LIVRES = ["/login", "/api/saude", "/api/inter/sincronizar", "/api/contratos/processar", "/api/dfe/sincronizar", "/api/frete/sincronizar", "/api/pagseguro/sincronizar", "/api/contador/processar", "/api/openfinance/sincronizar", "/api/agenda/sincronizar", "/api/mercadolivre/sincronizar", "/api/conciliacao/aviso", "/api/relatorios/resumo", "/api/desempenho"];
+const LIVRES = ["/login", "/login/2fa", "/api/saude", "/api/inter/sincronizar", "/api/contratos/processar", "/api/dfe/sincronizar", "/api/frete/sincronizar", "/api/pagseguro/sincronizar", "/api/contador/processar", "/api/openfinance/sincronizar", "/api/agenda/sincronizar", "/api/mercadolivre/sincronizar", "/api/conciliacao/aviso", "/api/relatorios/resumo", "/api/desempenho"];
 
 export async function middleware(req: NextRequest) {
   // Next 15.5 com middleware em Node: o corpo é copiado para o middleware e devolvido à rota sem esperar a cópia
@@ -36,8 +36,12 @@ export async function middleware(req: NextRequest) {
   const caminho = req.nextUrl.pathname;
   if (caminho === "/area-cliente" || caminho.startsWith("/area-cliente/")) return portal(req, caminho);
   if (LIVRES.includes(caminho) || caminho.startsWith("/api/inter/webhook/") || caminho.startsWith("/api/contador/arquivo/") || caminho.startsWith("/api/mercadolivre/notificacoes/") || ["/proposta/", "/cobranca/", "/compra/", "/cotacao/", "/marca/"].some((p) => caminho.startsWith(p))) return NextResponse.next(); // links públicos (proposta, cobrança, compra e cotação) e o logo (tela de login)
-  const usuario = await usuarioDoToken(req.cookies.get(COOKIE)?.value);
   const api = caminho.startsWith("/api/");
+  // conta como uso da pessoa (para a saída por inatividade): abrir tela, gravar e o aviso de "mexeu na tela".
+  // Pré-carregamento de links e chamadas automáticas de /api (consultas em segundo plano) não contam.
+  const prefetch = !!req.headers.get("next-router-prefetch") || req.headers.get("purpose") === "prefetch";
+  const atividade = caminho === "/api/sessao/ativo" || (!api && !prefetch);
+  const usuario = await usuarioDoToken(req.cookies.get(COOKIE)?.value, { atividade });
   if (!usuario) {
     if (api) return NextResponse.json({ erro: "faça login" }, { status: 401 });
     const url = new URL("/login", req.url);

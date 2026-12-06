@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { prisma } from "@/lib/db";
 import { conferirSenha, hashSenha } from "@/lib/auth/senha";
 import { comUsuario, semAuditoria } from "@/lib/auditoria/registro";
-import { aoAvisoDosIrmaos, avisarIrmaos } from "@/lib/processos/irmaos";
+import { BloqueioLogin, conferirBloqueio, contarFalhas, limparFalhas } from "@/lib/auth/tentativas";
 
 /**
  * Área do Cliente: o cliente final entra com CPF/CNPJ (ou e-mail) e uma senha própria, que ele mesmo cria
@@ -46,12 +46,7 @@ export async function encerrarSessaoCliente(token: string | undefined | null) {
   if (token) await prisma.sessaoCliente.deleteMany({ where: { tokenHash: hash(token) } });
 }
 
-// tentativas erradas por login+ip: 5 erros bloqueiam por 15 minutos (e 20 por login, de qualquer IP)
-const falhas = new Map<string, { n: number; ate: number }>();
-const contarFalha = (k: string) => { const f = falhas.get(k); falhas.set(k, { n: (f && f.ate > Date.now() ? f.n : 0) + 1, ate: Date.now() + 15 * 60000 }); };
-// com mais de um processo no cliente, o erro contado num vale nos outros
-aoAvisoDosIrmaos("portal-falha", (ks) => { for (const k of Array.isArray(ks) ? ks : []) contarFalha(String(k)); });
-aoAvisoDosIrmaos("portal-ok", (ks) => { for (const k of Array.isArray(ks) ? ks : []) falhas.delete(String(k)); });
+// tentativas erradas por login+ip: 5 erros bloqueiam por 15 minutos (e 20 por login, de qualquer IP), contadas no banco
 
 /** Acha o cliente pelo CPF/CNPJ (só dígitos) ou pelo e-mail. Com o mesmo e-mail em mais de um cadastro, exige o documento. */
 async function acharCliente(login: string) {
@@ -68,20 +63,20 @@ async function acharCliente(login: string) {
 
 export async function autenticarCliente(login: string, senha: string, ip: string) {
   const id = login.toLowerCase().replace(/[.\-/\s]/g, "");
-  const chaves = [{ k: `${id}|${ip}`, max: 5 }, { k: `${id}|*`, max: 20 }];
-  for (const { k, max } of chaves) {
-    const f = falhas.get(k);
-    if (f && f.n >= max && f.ate > Date.now()) throw new PortalError("Muitas tentativas. Espere 15 minutos e tente de novo.");
+  const chaves = [{ k: `portal|${id}|${ip}`, max: 5 }, { k: `portal|${id}|*`, max: 20 }];
+  try {
+    await conferirBloqueio(chaves);
+  } catch (e) {
+    if (e instanceof BloqueioLogin) throw new PortalError(e.message);
+    throw e;
   }
   const p = await acharCliente(login);
   const ok = !!p && p.areaCliente && p.ativo && !!p.portalSenhaHash && (await conferirSenha(senha, p.portalSenhaHash));
   if (!ok) {
-    for (const { k } of chaves) contarFalha(k);
-    avisarIrmaos("portal-falha", chaves.map((c) => c.k));
+    await contarFalhas(chaves.map((c) => c.k));
     return null;
   }
-  for (const { k } of chaves) falhas.delete(k);
-  avisarIrmaos("portal-ok", chaves.map((c) => c.k));
+  await limparFalhas(chaves.map((c) => c.k));
   return p!;
 }
 

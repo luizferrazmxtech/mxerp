@@ -6,6 +6,7 @@ import { useEffect, useRef, useState } from "react";
 import Icone from "@/components/Icone";
 import { MODULOS, type ItemMenu, type SubItem } from "./menu";
 import { RegistroNavegacao } from "@/components/ui/BotaoVoltar";
+import Inatividade from "./Inatividade";
 
 type Props = {
   menu: ItemMenu[];
@@ -92,6 +93,7 @@ export default function AppShell({ menu, usuario, empresa, lojas = [], trocarLoj
 
   return (
     <div className="min-h-screen">
+      <Inatividade />
       <header className="no-print fixed inset-x-0 top-0 z-40 flex h-[50px] items-center gap-3 bg-topo px-3 text-white">
         <Link href="/" className="flex h-full items-center" title="Início">
           {/* eslint-disable-next-line @next/next/no-img-element */}
