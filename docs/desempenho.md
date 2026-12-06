@@ -26,6 +26,11 @@ regras abaixo, e mudança de desempenho vem com número de antes e depois.
 
 4. Conferir que a tela continua mostrando a mesma coisa (texto visível, totais, menus).
 
+5. Consulta escrita à mão com data como parâmetro: repita pelo menos 9 vezes na mesma conexão e rode de novo com
+   `?options=-c%20plan_cache_mode%3Dforce_generic_plan` no `DATABASE_URL`. Na sexta vez o PostgreSQL pode trocar para
+   um plano que não olha os valores, e é esse que fica valendo em produção. Uma medida de 5 repetições não vê a troca
+   (o lucro por venda do mês passava de 15 ms para 850 ms na sexta).
+
 Na VPS, `./vps/mxerp.sh diagnostico` mostra o tempo de cada tela por empresa e as tabelas mais lidas sem índice. Os
 contadores do banco somam desde a data mostrada (não zeram ao reiniciar): depois de atualizar para uma versão que mexe
 em índices, rode `./vps/mxerp.sh diagnostico zerar` e olhe de novo depois de um dia de uso. Tabela pequena lida inteira
@@ -57,6 +62,15 @@ em índices, rode `./vps/mxerp.sh diagnostico zerar` e olhe de novo depois de um
   com o valor escrito.
 - O JIT do PostgreSQL fica desligado no banco (migração `indices_desempenho`): com consultas curtas ele custava mais
   que a consulta. Ao medir num banco novo, confira `SHOW jit`.
+- Relatório que só mostra somas pede as somas ao banco (`docsVendidos`, `itensSomados`, `vendidoPorMes`,
+  `vendidoPorGrupo`, `tempoOs` em `src/lib/relatorios/relatorios.ts`). Trazer linha por linha para somar no servidor
+  custa mais na viagem e na montagem dos objetos do que na consulta: o histórico das OS de "Todos" levava 30 ms no
+  banco e 500 ms para virar objeto.
+- Em consulta de relatório, uma junção só entre as duas listas grandes (documentos e itens). O banco erra muito a
+  quantidade de documentos de um período (a data passa pelo fuso) e, com duas listas calculadas para casar (por
+  exemplo documentos de um lado e a soma dos itens do outro), pode refazer uma inteira para cada linha da outra:
+  aconteceu, 70 s num relatório de 12 meses. Some por documento pelo índice (`LATERAL`) no período curto, ou junte
+  uma vez e agrupe no período longo, como em `docsVendidos`.
 - Nunca procurar numa lista dentro de um laço (`lista.filter(...)` para cada documento): monte um `Map` antes.
 
 **Telas**

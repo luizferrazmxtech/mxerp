@@ -48,39 +48,54 @@ async function baseVendido(p: Periodo, f: FiltroVendas) {
   const li = loja ? Prisma.sql` WHERE (CASE WHEN it.tipo = 'SERVICO' THEN d."empServ" ELSE d."empProd" END) IS NULL OR (CASE WHEN it.tipo = 'SERVICO' THEN d."empServ" ELSE d."empProd" END) = ${loja}` : Prisma.empty;
   const vv = f.vendedorId ? Prisma.sql` AND v."vendedorId" = ${f.vendedorId}` : Prisma.empty;
   const vo = f.vendedorId ? Prisma.sql` AND o."vendedorId" = ${f.vendedorId}` : Prisma.empty;
-  const cte = Prisma.sql`
-    WITH docs AS (
+  const curto = fim.getTime() - p.de.getTime() <= 100 * 86400000;
+  // Os documentos do período. `bruto` é a coluna do valor bruto (soma dos itens, base do rateio do desconto geral),
+  // quando ela sai junto com o documento.
+  const docsCom = (brutoV: Prisma.Sql, brutoO: Prisma.Sql) => Prisma.sql`
       SELECT 'VENDA' origem, v.id, v.numero, ${local("v.data")} dia, v."clienteId", v."vendedorId", NULL::text "tecnicoId", v.canal, v.tipo::text "tipoDoc", v.desconto,
              v."empresaId" "empProd", v."empresaId" "empServ",
-             NULL::timestamp "osEntrada", NULL::timestamp "osPrevisao", NULL::timestamp "osSaida",
-             COALESCE((SELECT SUM(subtotal) FROM "VendaItem" WHERE "vendaId" = v.id), 0) + COALESCE((SELECT SUM(subtotal) FROM "VendaItemServico" WHERE "vendaId" = v.id), 0) bruto
+             NULL::timestamp "osEntrada", NULL::timestamp "osPrevisao", NULL::timestamp "osSaida"${brutoV}
         FROM "Venda" v WHERE v.situacao = 'CONCLUIDA' AND ${largoV}${local("v.data")} >= ${p.de}::date AND ${local("v.data")} < ${fim}::date${lv}${vv}
       UNION ALL
       SELECT 'OS', o.id, o.numero, ${local('COALESCE(o.saida, o.entrada)')}, o."clienteId", o."vendedorId", o."tecnicoId", o.canal, 'OS', o.desconto,
              o."empresaId", COALESCE(o."empresaServicosId", o."empresaId"),
-             o.entrada, o.previsao, o.saida,
-             COALESCE((SELECT SUM(subtotal) FROM "OsItemProduto" WHERE "osId" = o.id), 0) + COALESCE((SELECT SUM(subtotal) FROM "OsItemServico" WHERE "osId" = o.id), 0)
-        FROM "OrdemServico" o WHERE o.situacao IN ('CONCLUIDA','FATURADA') AND ${largoO}${local('COALESCE(o.saida, o.entrada)')} >= ${p.de}::date AND ${local('COALESCE(o.saida, o.entrada)')} < ${fim}::date${lo}${vo}
+             o.entrada, o.previsao, o.saida${brutoO}
+        FROM "OrdemServico" o WHERE o.situacao IN ('CONCLUIDA','FATURADA') AND ${largoO}${local('COALESCE(o.saida, o.entrada)')} >= ${p.de}::date AND ${local('COALESCE(o.saida, o.entrada)')} < ${fim}::date${lo}${vo}`;
+  const docsSemBruto = docsCom(Prisma.empty, Prisma.empty);
+  // Todos os itens, de todos os documentos, numa lista só (período longo)
+  const todosItens = Prisma.sql`
+      SELECT 'VENDA' origem, i."vendaId" doc, 'PRODUTO' tipo, i."produtoId" item, i.quantidade, i.subtotal, i.quantidade * i."custoUnit" custo FROM "VendaItem" i
+      UNION ALL SELECT 'VENDA', s."vendaId", 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "VendaItemServico" s
+      UNION ALL SELECT 'OS', i."osId", 'PRODUTO', i."produtoId", i.quantidade, i.subtotal, i.quantidade * i."custoUnit" FROM "OsItemProduto" i
+      UNION ALL SELECT 'OS', s."osId", 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "OsItemServico" s`;
+  const juntaTodos = Prisma.sql`JOIN (${todosItens}
+    ) it ON it.origem = d.origem AND it.doc = d.id`;
+  // Os itens de um documento, buscados pelo índice dele (período curto)
+  const itensDoDoc = Prisma.sql`
+      SELECT 'PRODUTO' tipo, i."produtoId" item, i.quantidade, i.subtotal, i.quantidade * i."custoUnit" custo FROM "VendaItem" i WHERE d.origem = 'VENDA' AND i."vendaId" = d.id
+      UNION ALL SELECT 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "VendaItemServico" s WHERE d.origem = 'VENDA' AND s."vendaId" = d.id
+      UNION ALL SELECT 'PRODUTO', i."produtoId", i.quantidade, i.subtotal, i.quantidade * i."custoUnit" FROM "OsItemProduto" i WHERE d.origem = 'OS' AND i."osId" = d.id
+      UNION ALL SELECT 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "OsItemServico" s WHERE d.origem = 'OS' AND s."osId" = d.id`;
+  // O valor bruto vai somado documento a documento, pelo índice.
+  const cte = Prisma.sql`
+    WITH docs AS (${docsCom(
+      Prisma.sql`,
+             COALESCE((SELECT SUM(subtotal) FROM "VendaItem" WHERE "vendaId" = v.id), 0) + COALESCE((SELECT SUM(subtotal) FROM "VendaItemServico" WHERE "vendaId" = v.id), 0) bruto`,
+      Prisma.sql`,
+             COALESCE((SELECT SUM(subtotal) FROM "OsItemProduto" WHERE "osId" = o.id), 0) + COALESCE((SELECT SUM(subtotal) FROM "OsItemServico" WHERE "osId" = o.id), 0)`)}
     )`;
   // Itens de cada documento. Em período curto (até ~3 meses) vão buscados pelo índice do documento (LATERAL): como
   // lista única de todos os itens juntada aos documentos, o banco lia as quatro tabelas de itens inteiras até para
   // o relatório de um dia. Em período longo (12 meses, "Todos") ler as tabelas uma vez é o mais rápido (medido:
   // 12 meses em 160 ms contra 230 ms buscando documento a documento), e aí fica a junção com a lista única.
-  const curto = fim.getTime() - p.de.getTime() <= 100 * 86400000;
+  // Tentado e desfeito: tirar o valor bruto da mesma leitura dos itens. Com a soma dos itens numa lista à parte,
+  // o banco chegou a refazer a lista inteira para cada documento (70 s num relatório de 12 meses); por janela na
+  // própria junção não há esse risco, mas o ganho foi de 5% e não pagava a complicação.
   const itens = curto
-    ? Prisma.sql`JOIN LATERAL (
-      SELECT 'PRODUTO' tipo, i."produtoId" item, i.quantidade, i.subtotal, i.quantidade * i."custoUnit" custo FROM "VendaItem" i WHERE d.origem = 'VENDA' AND i."vendaId" = d.id
-      UNION ALL SELECT 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "VendaItemServico" s WHERE d.origem = 'VENDA' AND s."vendaId" = d.id
-      UNION ALL SELECT 'PRODUTO', i."produtoId", i.quantidade, i.subtotal, i.quantidade * i."custoUnit" FROM "OsItemProduto" i WHERE d.origem = 'OS' AND i."osId" = d.id
-      UNION ALL SELECT 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "OsItemServico" s WHERE d.origem = 'OS' AND s."osId" = d.id
+    ? Prisma.sql`JOIN LATERAL (${itensDoDoc}
     ) it ON TRUE`
-    : Prisma.sql`JOIN (
-      SELECT 'VENDA' origem, i."vendaId" doc, 'PRODUTO' tipo, i."produtoId" item, i.quantidade, i.subtotal, i.quantidade * i."custoUnit" custo FROM "VendaItem" i
-      UNION ALL SELECT 'VENDA', s."vendaId", 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "VendaItemServico" s
-      UNION ALL SELECT 'OS', i."osId", 'PRODUTO', i."produtoId", i.quantidade, i.subtotal, i.quantidade * i."custoUnit" FROM "OsItemProduto" i
-      UNION ALL SELECT 'OS', s."osId", 'SERVICO', s."servicoId", s.quantidade, s.subtotal, 0 FROM "OsItemServico" s
-    ) it ON it.origem = d.origem AND it.doc = d.id`;
-  return { cte, itens, li };
+    : juntaTodos;
+  return { cte, itens, li, curto, loja, itensDoDoc, juntaTodos, docsSemBruto };
 }
 
 export async function itensVendidos(p: Periodo, f: FiltroVendas = {}): Promise<ItemVendido[]> {
@@ -136,6 +151,98 @@ export async function vendidoPorGrupo(p: Periodo, f: FiltroVendas = {}): Promise
      GROUP BY d.origem, d.canal, d."tipoDoc", d."tecnicoId"`;
 }
 
+/** Um documento vendido (venda concretizada ou OS concluída/faturada) com os itens já somados no banco. */
+export type DocVendido = {
+  origem: "VENDA" | "OS"; docId: string; numero: number; data: Date; clienteId: string | null; cliente: string | null;
+  vendedorId: string | null; vendedor: string | null; tecnicoId: string | null; canal: string | null;
+  quantidade: number; receita: number; custo: number;
+  /** parte da receita que veio de produtos (o resto é serviço) */
+  produtos: number;
+  osEntrada: Date | null; osPrevisao: Date | null; osSaida: Date | null;
+};
+
+/**
+ * A mesma conta de itensVendidos, somada no banco por documento, na mesma ordem (dia e número). É a base dos
+ * relatórios que não mostram item por item (lucro por venda/OS, cliente ou vendedor, comissões, curva ABC de
+ * clientes, painel): com o período "Todos", trazer cada item com cliente, vendedor, produto e serviço era o
+ * triplo de linhas, cada uma com cinco junções, só para o servidor somar de novo.
+ */
+export async function docsVendidos(p: Periodo, f: FiltroVendas = {}): Promise<DocVendido[]> {
+  const b = await baseVendido(p, f);
+  // Uma soma só por documento, separada em produtos e serviços. A receita do item é o subtotal vezes o fator do
+  // desconto geral do documento, e o fator é o mesmo para todos os itens dele: somar os subtotais e multiplicar
+  // uma vez dá exatamente o mesmo número, sem juntar os itens aos documentos duas vezes (uma para achar o valor
+  // bruto, outra para somar).
+  const somas = Prisma.sql`SUM(it.subtotal) bt,
+             COALESCE(SUM(it.subtotal) FILTER (WHERE it.tipo = 'PRODUTO'), 0) sp, COALESCE(SUM(it.subtotal) FILTER (WHERE it.tipo = 'SERVICO'), 0) ss,
+             COALESCE(SUM(it.quantidade) FILTER (WHERE it.tipo = 'PRODUTO'), 0) qp, COALESCE(SUM(it.quantidade) FILTER (WHERE it.tipo = 'SERVICO'), 0) qs,
+             COALESCE(SUM(it.custo) FILTER (WHERE it.tipo = 'PRODUTO'), 0) cp,
+             COUNT(*) FILTER (WHERE it.tipo = 'PRODUTO') np, COUNT(*) FILTER (WHERE it.tipo = 'SERVICO') ns`;
+  // OS com os serviços por outra empresa: nesta empresa contam só as peças ou só os serviços (o `li` das outras consultas)
+  const p0 = b.loja ? Prisma.sql`(d."empProd" IS NULL OR d."empProd" = ${b.loja})` : Prisma.sql`TRUE`;
+  const s0 = b.loja ? Prisma.sql`(d."empServ" IS NULL OR d."empServ" = ${b.loja})` : Prisma.sql`TRUE`;
+  // As duas formas abaixo têm uma junção só entre documentos e itens, de propósito. O banco erra muito a conta de
+  // quantos documentos o período tem (a data passa pelo fuso), e depois de repetir a consulta algumas vezes ele
+  // troca para um plano que nem olha as datas. Com documentos de um lado e a soma pronta do outro, esse plano
+  // refazia a soma inteira para cada documento: o mês passava de 15 ms para 850 ms na sexta vez que abria.
+  const somados = b.curto
+    // Período curto: a soma de cada documento sai dos itens dele, pelo índice.
+    ? Prisma.sql`
+      SELECT d.*, t.* FROM (${b.docsSemBruto}
+      ) d CROSS JOIN LATERAL (
+        SELECT ${somas} FROM (${b.itensDoDoc}
+        ) it
+      ) t`
+    // Período longo: as tabelas de itens são lidas uma vez e somadas por documento.
+    : Prisma.sql`
+      SELECT ANY_VALUE(d.origem) origem, ANY_VALUE(d.id) id, ANY_VALUE(d.numero) numero, ANY_VALUE(d.dia) dia, ANY_VALUE(d."clienteId") "clienteId", ANY_VALUE(d."vendedorId") "vendedorId",
+             ANY_VALUE(d."tecnicoId") "tecnicoId", ANY_VALUE(d.canal) canal, ANY_VALUE(d.desconto) desconto, ANY_VALUE(d."empProd") "empProd", ANY_VALUE(d."empServ") "empServ",
+             ANY_VALUE(d."osEntrada") "osEntrada", ANY_VALUE(d."osPrevisao") "osPrevisao", ANY_VALUE(d."osSaida") "osSaida",
+             ${somas}
+        FROM (${b.docsSemBruto}
+        ) d ${b.juntaTodos}
+       GROUP BY d.id COLLATE "C", d.origem`;
+  return prisma.$queryRaw<DocVendido[]>`
+    SELECT d.origem, d.id "docId", d.numero, d.dia::timestamp AT TIME ZONE 'UTC' "data", d."clienteId", c.nome cliente,
+           d."vendedorId", u.nome vendedor, d."tecnicoId", d.canal, d."osEntrada", d."osPrevisao", d."osSaida",
+           (x.qp + x.qs)::float quantidade, ((x.sp + x.ss) * x.fator)::float receita, x.cp::float custo, (x.sp * x.fator)::float produtos
+      FROM (${somados}
+      ) d
+      CROSS JOIN LATERAL (
+        SELECT CASE WHEN ${p0} THEN d.sp ELSE 0 END sp, CASE WHEN ${s0} THEN d.ss ELSE 0 END ss,
+               CASE WHEN ${p0} THEN d.qp ELSE 0 END qp, CASE WHEN ${s0} THEN d.qs ELSE 0 END qs, CASE WHEN ${p0} THEN d.cp ELSE 0 END cp,
+               CASE WHEN d.bt > 0 THEN GREATEST(d.bt - d.desconto, 0) / d.bt ELSE 1 END fator
+      ) x
+      LEFT JOIN "Pessoa" c ON c.id = d."clienteId"
+      LEFT JOIN "Usuario" u ON u.id = d."vendedorId"
+     WHERE (${p0} AND d.np > 0) OR (${s0} AND d.ns > 0)
+     ORDER BY d.dia, d.numero, d.origem, d.id`;
+}
+
+/** Um produto ou serviço com tudo o que vendeu no período. */
+export type ItemSomado = { tipo: "PRODUTO" | "SERVICO"; itemId: string; codigo: string; nome: string; quantidade: number; receita: number; custo: number; documentos: number };
+
+/**
+ * A mesma conta de itensVendidos, somada no banco por produto e por serviço, na ordem em que cada um aparece pela
+ * primeira vez no período (a mesma em que a soma item por item os encontrava).
+ */
+export async function itensSomados(p: Periodo, f: FiltroVendas = {}): Promise<ItemSomado[]> {
+  const { cte, itens, li } = await baseVendido(p, f);
+  return prisma.$queryRaw<ItemSomado[]>`${cte}, soma AS (
+      SELECT it.tipo, it.item, SUM(it.quantidade) quantidade, SUM(${RECEITA}) receita, SUM(it.custo) custo,
+             COUNT(DISTINCT d.origem || ':' || d.id)::int documentos,
+             MIN(to_char(d.dia, 'YYYYMMDD') || lpad(d.numero::text, 12, '0')) ordem
+        FROM docs d ${itens}${li}
+       GROUP BY it.tipo, it.item
+    )
+    SELECT s.tipo, s.item "itemId", COALESCE(pr.codigo, sv.codigo, '') codigo, COALESCE(pr.nome, sv.nome, '') nome,
+           s.quantidade::float quantidade, s.receita::float receita, s.custo::float custo, s.documentos
+      FROM soma s
+      LEFT JOIN "Produto" pr ON s.tipo = 'PRODUTO' AND pr.id = s.item
+      LEFT JOIN "Servico" sv ON s.tipo = 'SERVICO' AND sv.id = s.item
+     ORDER BY s.ordem, s.tipo, s.item`;
+}
+
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
 /** Faturamento e lucro ao longo do período: por dia até 62 dias, senão por mês. */
@@ -167,44 +274,49 @@ export type LinhaLucro = { chave: string; rotulo: string; detalhe?: string; href
 
 export type AgruparLucro = "documento" | "cliente" | "vendedor" | "produto" | "servico";
 
-/** Lucro bruto (receita − custo das peças) do período, agrupado. */
+/** Lucro bruto (receita − custo das peças) do período, agrupado. As somas vêm prontas do banco (docsVendidos, itensSomados). */
 export async function relatorioLucro(p: Periodo, por: AgruparLucro = "documento", f: FiltroVendas = {}) {
-  const itens = await itensVendidos(p, f);
-  const grupos = new Map<string, LinhaLucro & { docs: Set<string> }>();
-  for (const i of itens) {
-    if (por === "produto" && i.tipo !== "PRODUTO") continue;
-    if (por === "servico" && i.tipo !== "SERVICO") continue;
-    const [chave, rotulo, detalhe, href] =
-      por === "documento" ? [`${i.origem}:${i.docId}`, `${i.origem === "OS" ? "OS" : "Venda"} nº ${i.numero}`, i.cliente ?? "Sem cliente", i.origem === "OS" ? `/os/${i.docId}` : `/vendas/${i.docId}`]
-      : por === "cliente" ? [i.clienteId ?? "-", i.cliente ?? "Sem cliente", undefined, i.clienteId ? `/clientes/${i.clienteId}` : undefined]
-      : por === "vendedor" ? [i.vendedorId ?? "-", i.vendedor ?? "Sem vendedor", undefined, undefined]
-      : [i.itemId, i.nome, i.codigo, undefined];
-    const g = grupos.get(chave) ?? { chave, rotulo, detalhe, href, quantidade: 0, receita: 0, custo: 0, lucro: 0, margem: 0, documentos: 0, docs: new Set<string>(),
-      prazo: por === "documento" && i.origem === "OS" && i.osEntrada ? prazoOs({ entrada: i.osEntrada, previsao: i.osPrevisao, saida: i.osSaida }) : undefined };
-    g.quantidade += i.quantidade;
-    g.receita += i.receita;
-    g.custo += i.custo;
-    g.docs.add(`${i.origem}:${i.docId}`);
-    grupos.set(chave, g);
-  }
-  const linhas: LinhaLucro[] = [...grupos.values()].map(({ docs, ...g }) => ({
+  const porItem = por === "produto" || por === "servico";
+  const [docs, somados] = await Promise.all([docsVendidos(p, f), porItem ? itensSomados(p, f) : null]);
+  type Grupo = Omit<LinhaLucro, "lucro" | "margem">;
+  const pronta = (g: Grupo): LinhaLucro => ({
     ...g, quantidade: Math.round(g.quantidade * 1e4) / 1e4, receita: r2(g.receita), custo: r2(g.custo), lucro: r2(g.receita - g.custo),
-    margem: g.receita > 0 ? (g.receita - g.custo) / g.receita : 0, documentos: docs.size,
-  }));
-  linhas.sort((a, b) => (por === "documento" ? 0 : b.receita - a.receita));
-  const docs = new Set(itens.map((i) => `${i.origem}:${i.docId}`));
-  const receita = r2(itens.reduce((s, i) => s + i.receita, 0));
-  const custo = r2(itens.reduce((s, i) => s + i.custo, 0));
-  const produtos = r2(itens.filter((i) => i.tipo === "PRODUTO").reduce((s, i) => s + i.receita, 0));
+    margem: g.receita > 0 ? (g.receita - g.custo) / g.receita : 0,
+  });
+  let linhas: LinhaLucro[];
+  if (somados) {
+    const tipo = por === "produto" ? "PRODUTO" : "SERVICO";
+    linhas = somados.filter((i) => i.tipo === tipo).map((i) => pronta({ chave: i.itemId, rotulo: i.nome, detalhe: i.codigo, href: undefined, quantidade: i.quantidade, receita: i.receita, custo: i.custo, documentos: i.documentos }));
+  } else if (por === "documento") {
+    linhas = docs.map((d) => pronta({
+      chave: `${d.origem}:${d.docId}`, rotulo: `${d.origem === "OS" ? "OS" : "Venda"} nº ${d.numero}`, detalhe: d.cliente ?? "Sem cliente", href: d.origem === "OS" ? `/os/${d.docId}` : `/vendas/${d.docId}`,
+      quantidade: d.quantidade, receita: d.receita, custo: d.custo, documentos: 1,
+      prazo: d.origem === "OS" && d.osEntrada ? prazoOs({ entrada: d.osEntrada, previsao: d.osPrevisao, saida: d.osSaida }) : undefined,
+    }));
+  } else {
+    const grupos = new Map<string, Grupo>();
+    for (const d of docs) {
+      const [chave, rotulo, href] = por === "cliente"
+        ? [d.clienteId ?? "-", d.cliente ?? "Sem cliente", d.clienteId ? `/clientes/${d.clienteId}` : undefined]
+        : [d.vendedorId ?? "-", d.vendedor ?? "Sem vendedor", undefined];
+      let g = grupos.get(chave);
+      if (!g) grupos.set(chave, g = { chave, rotulo, detalhe: undefined, href, quantidade: 0, receita: 0, custo: 0, documentos: 0, prazo: undefined });
+      g.quantidade += d.quantidade; g.receita += d.receita; g.custo += d.custo; g.documentos += 1;
+    }
+    linhas = [...grupos.values()].map(pronta);
+  }
+  if (por !== "documento") linhas.sort((a, b) => b.receita - a.receita);
+  const receita = r2(docs.reduce((s, d) => s + d.receita, 0));
+  const custo = r2(docs.reduce((s, d) => s + d.custo, 0));
+  const produtos = r2(docs.reduce((s, d) => s + d.produtos, 0));
   // OS do período que passaram da previsão (conta uma vez por OS, em qualquer visão)
-  const osDoPeriodo = new Map<string, PrazoOs>();
-  for (const i of itens) if (i.origem === "OS" && i.osEntrada && !osDoPeriodo.has(i.docId)) osDoPeriodo.set(i.docId, prazoOs({ entrada: i.osEntrada, previsao: i.osPrevisao, saida: i.osSaida }));
-  const fora = [...osDoPeriodo.values()].filter(atrasada);
+  const prazos = docs.filter((d) => d.origem === "OS" && d.osEntrada).map((d) => prazoOs({ entrada: d.osEntrada!, previsao: d.osPrevisao, saida: d.osSaida }));
+  const fora = prazos.filter(atrasada);
   return {
     linhas,
-    prazo: { os: osDoPeriodo.size, atrasadas: fora.length, mediaDias: fora.length ? Math.round(fora.reduce((s, p) => s + p.dias, 0) / fora.length) : 0, maiorDias: fora.reduce((m, p) => Math.max(m, p.dias), 0) },
-    evolucao: evolucao(p, itens),
-    totais: { documentos: docs.size, receita, custo, lucro: r2(receita - custo), margem: receita > 0 ? (receita - custo) / receita : 0, ticket: docs.size ? r2(receita / docs.size) : 0, produtos, servicos: r2(receita - produtos) },
+    prazo: { os: prazos.length, atrasadas: fora.length, mediaDias: fora.length ? Math.round(fora.reduce((s, x) => s + x.dias, 0) / fora.length) : 0, maiorDias: fora.reduce((m, x) => Math.max(m, x.dias), 0) },
+    evolucao: evolucao(p, docs),
+    totais: { documentos: docs.length, receita, custo, lucro: r2(receita - custo), margem: receita > 0 ? (receita - custo) / receita : 0, ticket: docs.length ? r2(receita / docs.length) : 0, produtos, servicos: r2(receita - produtos) },
   };
 }
 
@@ -227,13 +339,18 @@ export function classificarAbc<T extends { base: number }>(linhas: T[], limiteA 
 }
 
 export async function curvaAbc(p: Periodo, por: "produtos" | "clientes" | "servicos", criterio: CriterioAbc = "valor", f: FiltroVendas = {}) {
-  const itens = (await itensVendidos(p, f)).filter((i) => (por === "produtos" ? i.tipo === "PRODUTO" : por === "servicos" ? i.tipo === "SERVICO" : true));
+  // somas prontas do banco: por cliente a partir dos documentos, por produto ou serviço direto
   const m = new Map<string, { chave: string; rotulo: string; detalhe?: string; valor: number; quantidade: number; lucro: number }>();
-  for (const i of itens) {
-    const chave = por === "clientes" ? i.clienteId ?? "-" : i.itemId;
-    const g = m.get(chave) ?? { chave, rotulo: por === "clientes" ? i.cliente ?? "Sem cliente" : i.nome, detalhe: por === "clientes" ? undefined : i.codigo, valor: 0, quantidade: 0, lucro: 0 };
-    g.valor += i.receita; g.quantidade += i.quantidade; g.lucro += i.receita - i.custo;
-    m.set(chave, g);
+  if (por === "clientes") {
+    for (const d of await docsVendidos(p, f)) {
+      const chave = d.clienteId ?? "-";
+      let g = m.get(chave);
+      if (!g) m.set(chave, g = { chave, rotulo: d.cliente ?? "Sem cliente", detalhe: undefined, valor: 0, quantidade: 0, lucro: 0 });
+      g.valor += d.receita; g.quantidade += d.quantidade; g.lucro += d.receita - d.custo;
+    }
+  } else {
+    const tipo = por === "produtos" ? "PRODUTO" : "SERVICO";
+    for (const i of await itensSomados(p, f)) if (i.tipo === tipo) m.set(i.itemId, { chave: i.itemId, rotulo: i.nome, detalhe: i.codigo, valor: i.receita, quantidade: i.quantidade, lucro: i.receita - i.custo });
   }
   const linhas = classificarAbc([...m.values()].map((g) => ({ ...g, valor: r2(g.valor), lucro: r2(g.lucro), base: criterio === "quantidade" ? g.quantidade : criterio === "lucro" ? g.lucro : g.valor })));
   const resumo = (["A", "B", "C"] as const).map((c) => {
@@ -261,14 +378,9 @@ const REGRA: Record<string, string> = {
  * Liberação conforme o cadastro: integral ao gerar financeiro, na 1ª parcela, na última, ou proporcional ao recebido.
  */
 export async function relatorioComissoes(p: Periodo, usuarioId?: string) {
-  const itens = await itensVendidos(p);
-  const docs = new Map<string, { origem: "VENDA" | "OS"; docId: string; numero: number; data: Date; cliente: string | null; funcionario: string | null; base: number }>();
-  for (const i of itens) {
-    const k = `${i.origem}:${i.docId}`;
-    const d = docs.get(k) ?? { origem: i.origem, docId: i.docId, numero: i.numero, data: i.data, cliente: i.cliente, funcionario: i.vendedorId ?? (i.origem === "OS" ? i.tecnicoId : null), base: 0 };
-    d.base += i.receita;
-    docs.set(k, d);
-  }
+  // a base de cada documento já vem somada do banco
+  const docs = new Map((await docsVendidos(p)).map((d) => [`${d.origem}:${d.docId}`,
+    { origem: d.origem, docId: d.docId, numero: d.numero, data: d.data, cliente: d.cliente, funcionario: d.vendedorId ?? (d.origem === "OS" ? d.tecnicoId : null), base: d.receita }] as const));
   const usuarios = await prisma.usuario.findMany({ where: { id: { in: [...new Set([...docs.values()].map((d) => d.funcionario).filter(Boolean) as string[])] } }, select: { id: true, nome: true, comissao: true, liberacaoComissao: true } });
   // só os documentos de quem tem comissão a mostrar (os outros são descartados logo abaixo)
   const comFuncionario = [...docs.values()].filter((d) => d.funcionario && (!usuarioId || d.funcionario === usuarioId));
@@ -319,35 +431,49 @@ export type TempoSituacao = { situacao: string; horas: number; vezes: number; me
  */
 export async function tempoOs(p: Periodo) {
   const fim = new Date(p.ate.getTime() + 86400000);
-  const oss = await prisma.ordemServico.findMany({
-    where: { situacao: { in: ["CONCLUIDA", "FATURADA"] }, saida: { gte: new Date(p.de.getTime() + 3 * 3600000), lt: new Date(fim.getTime() + 3 * 3600000) } },
-    select: { id: true, numero: true, entrada: true, saida: true, previsao: true, tecnico: { select: { id: true, nome: true } }, cliente: { select: { nome: true } },
-      historico: { where: { situacao: { not: null } }, orderBy: { createdAt: "asc" }, select: { situacao: true, createdAt: true } } },
-    orderBy: { saida: "asc" },
-  });
-  const porSit = new Map<string, { horas: number; vezes: number }>();
+  const de = new Date(p.de.getTime() + 3 * 3600000), ate = new Date(fim.getTime() + 3 * 3600000);
+  const lo = await sqlDaLoja(`o."empresaId"`);
+  const entregues = Prisma.sql`o.situacao IN ('CONCLUIDA','FATURADA') AND o.saida >= ${de} AND o.saida < ${ate}${lo}`;
+  // As OS vêm numa consulta enxuta e o tempo em cada situação já vem somado do banco. Antes vinha o histórico
+  // inteiro de cada OS para somar aqui: com o período "Todos" eram 37 mil linhas de histórico montadas uma a uma
+  // (0,5 s) para chegar a meia dúzia de somas.
+  const [oss, sits] = await Promise.all([
+    prisma.$queryRaw<{ id: string; numero: number; cliente: string; tecnicoId: string | null; tecnico: string | null; entrada: Date; saida: Date; previsao: Date | null }[]>`
+      SELECT o.id, o.numero, c.nome cliente, o."tecnicoId", t.nome tecnico, o.entrada, o.saida, o.previsao
+        FROM "OrdemServico" o JOIN "Pessoa" c ON c.id = o."clienteId" LEFT JOIN "Usuario" t ON t.id = o."tecnicoId"
+       WHERE ${entregues}
+       ORDER BY o.saida, o.id`,
+    // Cada troca de situação abre um trecho que vai até a troca seguinte (ou até a saída da OS). Lançamentos
+    // seguidos na mesma situação contam como um trecho só. O histórico é juntado à OS uma vez só, e a saída vai
+    // junto na mesma linha, para o banco não ter duas listas grandes para casar.
+    prisma.$queryRaw<{ situacao: string; horas: number; vezes: number }[]>`
+      SELECT m.situacao, (SUM(EXTRACT(EPOCH FROM (m.ate - m.ini))) / 3600)::float8 horas, COUNT(*)::int vezes
+        FROM (
+          SELECT x.situacao, x."createdAt" ini, COALESCE(LEAD(x."createdAt") OVER (PARTITION BY x."osId" ORDER BY x."createdAt", x.id), x.saida) ate
+            FROM (
+              SELECT h.id, h."osId", h.situacao, h."createdAt", o.saida, LAG(h.situacao) OVER (PARTITION BY h."osId" ORDER BY h."createdAt", h.id) ant
+                FROM "OrdemServico" o JOIN "OsHistorico" h ON h."osId" = o.id AND h.situacao IS NOT NULL
+               WHERE ${entregues}
+            ) x
+           WHERE x.ant IS NULL OR x.ant <> x.situacao
+        ) m
+       WHERE m.ate > m.ini
+       GROUP BY m.situacao`,
+  ]);
   const porTec = new Map<string, { tecnico: string; os: number; horas: number; atrasadas: number }>();
   const linhas = oss.map((o) => {
-    const horas = (o.saida!.getTime() - o.entrada.getTime()) / 3600000;
-    const marcos = o.historico.filter((h, i, a) => i === 0 || h.situacao !== a[i - 1].situacao);
-    for (let i = 0; i < marcos.length; i++) {
-      const ini = marcos[i].createdAt, ate = i + 1 < marcos.length ? marcos[i + 1].createdAt : o.saida!;
-      if (ate <= ini) continue;
-      const s = porSit.get(marcos[i].situacao!) ?? { horas: 0, vezes: 0 };
-      s.horas += (ate.getTime() - ini.getTime()) / 3600000; s.vezes += 1;
-      porSit.set(marcos[i].situacao!, s);
-    }
-    const atrasada = !!o.previsao && o.saida! > o.previsao;
-    const t = porTec.get(o.tecnico?.id ?? "-") ?? { tecnico: o.tecnico?.nome ?? "Sem técnico", os: 0, horas: 0, atrasadas: 0 };
+    const horas = (o.saida.getTime() - o.entrada.getTime()) / 3600000;
+    const atrasada = !!o.previsao && o.saida > o.previsao;
+    const t = porTec.get(o.tecnicoId ?? "-") ?? { tecnico: o.tecnico ?? "Sem técnico", os: 0, horas: 0, atrasadas: 0 };
     t.os += 1; t.horas += horas; if (atrasada) t.atrasadas += 1;
-    porTec.set(o.tecnico?.id ?? "-", t);
-    return { id: o.id, numero: o.numero, cliente: o.cliente.nome, tecnico: o.tecnico?.nome ?? null, entrada: o.entrada, saida: o.saida!, previsao: o.previsao, horas, atrasada };
+    porTec.set(o.tecnicoId ?? "-", t);
+    return { id: o.id, numero: o.numero, cliente: o.cliente, tecnico: o.tecnico, entrada: o.entrada, saida: o.saida, previsao: o.previsao, horas, atrasada };
   });
   const ordenadas = linhas.map((l) => l.horas).sort((a, b) => a - b);
   const mediana = ordenadas.length ? (ordenadas.length % 2 ? ordenadas[(ordenadas.length - 1) / 2] : (ordenadas[ordenadas.length / 2 - 1] + ordenadas[ordenadas.length / 2]) / 2) : 0;
   return {
     linhas,
-    situacoes: [...porSit.entries()].map(([situacao, s]) => ({ situacao, horas: s.horas, vezes: s.vezes, media: s.horas / s.vezes })).sort((a, b) => b.horas - a.horas) as TempoSituacao[],
+    situacoes: sits.map((s) => ({ situacao: s.situacao, horas: s.horas, vezes: s.vezes, media: s.horas / s.vezes })).sort((a, b) => b.horas - a.horas || a.situacao.localeCompare(b.situacao)) as TempoSituacao[],
     tecnicos: [...porTec.values()].map((t) => ({ ...t, media: t.horas / t.os })).sort((a, b) => b.os - a.os),
     resumo: { os: linhas.length, mediaHoras: linhas.length ? linhas.reduce((s, l) => s + l.horas, 0) / linhas.length : 0, medianaHoras: mediana, atrasadas: linhas.filter((l) => l.atrasada).length },
   };
