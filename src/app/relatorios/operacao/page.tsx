@@ -8,7 +8,7 @@ import { Kpi, brl, pct } from "@/components/relatorios/Barra";
 import BotaoImprimir from "@/app/os/[id]/separacao/BotaoImprimir";
 import { paramsDe, periodoRelatorio } from "@/lib/relatorios/periodo";
 import { clientesNovosERecorrentes, estoqueParado, osPorTecnicoEEquipamento, vendasPorCanal } from "@/lib/relatorios/operacao";
-import { tempoOs, duracao } from "@/lib/relatorios/relatorios";
+import { tempoOs, duracao, vendidoPorGrupo } from "@/lib/relatorios/relatorios";
 import { data, qtd } from "@/lib/ui/format";
 
 export const dynamic = "force-dynamic";
@@ -20,8 +20,10 @@ export default async function Operacao({ searchParams }: { searchParams: Promise
   const sp = await searchParams;
   const per = periodoRelatorio(sp);
   const params = paramsDe(sp);
+  // canais e técnicos saem da mesma soma do período, feita uma vez no banco
+  const grupos = vendidoPorGrupo(per);
   const [canal, os, tempo, estoque, clientes] = await Promise.all([
-    vendasPorCanal(per), osPorTecnicoEEquipamento(per), tempoOs(per), estoqueParado(90), clientesNovosERecorrentes(),
+    vendasPorCanal(per, {}, grupos), osPorTecnicoEEquipamento(per, grupos), tempoOs(per), estoqueParado(90), clientesNovosERecorrentes(),
   ]);
   const doMes = clientes.meses.at(-1)!;
 

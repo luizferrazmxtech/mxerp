@@ -398,3 +398,15 @@ export async function sqlDoGrupo(coluna: string) {
   const loja = await lojaAtualId();
   return loja ? Prisma.sql` AND (coalesce(cardinality(${Prisma.raw(coluna)}), 0) = 0 OR ${loja} = ANY(${Prisma.raw(coluna)}))` : Prisma.empty;
 }
+
+/**
+ * Como sqlDoGrupo, para listas de produtos em SQL puro: na empresa que não vende produtos (só de serviços) não
+ * devolve nenhum, igual ao filtro que o Prisma aplica ao modelo Produto.
+ */
+export async function sqlDeProdutos(colunaLojas: string) {
+  const loja = await lojaAtualId();
+  if (!loja) return Prisma.empty;
+  const { prisma } = await import("@/lib/db");
+  if (!(await lojaVendeProdutos(prisma as unknown as PrismaClient, loja))) return Prisma.sql` AND FALSE`;
+  return sqlDoGrupo(colunaLojas);
+}

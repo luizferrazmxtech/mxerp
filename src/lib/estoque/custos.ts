@@ -1,6 +1,7 @@
 import { idsPorPalavras } from "@/lib/itens/filtros";
-import type { Prisma } from "@prisma/client";
+import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
+import { sqlDaLoja, sqlDeProdutos } from "@/lib/empresa/loja";
 import { parseDia } from "@/lib/datas";
 import { textoConversao } from "@/lib/itens/unidades";
 
@@ -38,6 +39,10 @@ export type LinhaFornecedor = {
 const r4 = (v: number) => Math.round(v * 10000) / 10000;
 const pct = (a: number, b: number) => (b ? r4(((a - b) / b) * 100) : null);
 
+/** Acima disto, as consultas não filtram por produto (ver relatorioCustos). */
+const MAX_IDS = 2000;
+const ALFABETICA = new Intl.Collator("pt-BR");
+
 export function periodoCustos(sp: ParamsCustos) {
   const hoje = new Date(Date.now() - 3 * 3600_000).toISOString().slice(0, 10);
   const umAno = new Date(Date.now() - 3 * 3600_000 - 365 * 86400_000).toISOString().slice(0, 10);
@@ -51,21 +56,28 @@ export async function relatorioCustos(sp: ParamsCustos) {
   const margemMax = Number((sp.margemMax ?? "20").replace(",", ".")) || 20;
   const q = (sp.q ?? "").trim();
 
-  const wProd: Prisma.ProdutoWhereInput[] = [{ possuiComposicao: false }];
-  if (sp.inativos !== "1") wProd.push({ ativo: true });
-  if (q) wProd.push({ id: { in: await idsPorPalavras("Produto", q, ["nome", "codigo", "gtin"], "gtin") } });
-  if (sp.grupo) wProd.push({ OR: [{ grupoId: sp.grupo }, { grupo: { paiId: sp.grupo } }] });
-  if (sp.filtro === "conversao") wProd.push({ unidadeCompra: { not: null } });
-  if (sp.filtro === "semCusto") wProd.push({ custo: { lte: 0 } });
-
-  const produtos = await prisma.produto.findMany({
-    where: { AND: wProd }, orderBy: { nome: "asc" },
-    select: { id: true, codigo: true, nome: true, unidade: true, unidadeCompra: true, fatorConversao: true, custo: true, precoVenda: true, controlaEstoque: true, grupo: { select: { nome: true } } },
-  });
+  // Produtos em SQL direto: a lista é o cadastro quase inteiro e, pelo Prisma, montar cada registro (com os valores
+  // em Decimal) custava 4 vezes o tempo da consulta. O filtro por empresa é o mesmo que o Prisma aplica ao Produto (sqlDeProdutos).
+  const cond: Prisma.Sql[] = [Prisma.sql`NOT p."possuiComposicao"`];
+  if (sp.inativos !== "1") cond.push(Prisma.sql`p."ativo"`);
+  if (q) cond.push(Prisma.sql`p."id" = ANY(${await idsPorPalavras("Produto", q, ["nome", "codigo", "gtin"], "gtin")}::text[])`);
+  if (sp.grupo) cond.push(Prisma.sql`(p."grupoId" = ${sp.grupo} OR g."paiId" = ${sp.grupo})`);
+  if (sp.filtro === "conversao") cond.push(Prisma.sql`p."unidadeCompra" IS NOT NULL`);
+  if (sp.filtro === "semCusto") cond.push(Prisma.sql`p."custo" <= 0`);
+  const produtos = await prisma.$queryRaw<{ id: string; codigo: string; nome: string; unidade: string; unidadeCompra: string | null; fatorConversao: number; custo: number; precoVenda: number; controlaEstoque: boolean; grupo: string | null }[]>`
+    SELECT p."id", p."codigo", p."nome", p."unidade", p."unidadeCompra", p."fatorConversao"::float "fatorConversao", p."custo"::float "custo",
+           p."precoVenda"::float "precoVenda", p."controlaEstoque", g."nome" "grupo"
+      FROM "Produto" p LEFT JOIN "GrupoProduto" g ON g."id" = p."grupoId"
+     WHERE ${Prisma.join(cond, " AND ")}${await sqlDeProdutos("p.lojas")}
+     ORDER BY p."nome"`;
   const ids = produtos.map((p) => p.id);
+  // Com poucos produtos (busca, grupo), o banco filtra por eles. Com o cadastro quase inteiro, mandar milhares de
+  // ids em cada consulta custava mais que ler as compras do período e separar aqui (o que sobra é descartado
+  // adiante: só entram nas contas os produtos da lista).
+  const doProduto = ids.length <= MAX_IDS ? { produtoId: { in: ids } } : {};
   const itens = ids.length ? await prisma.compraItem.findMany({
     where: {
-      produtoId: { in: ids },
+      ...doProduto,
       compra: { recebida: true, tipo: "PRODUTO", data: { gte: parseDia(de), lte: parseDia(ate) }, ...(sp.forn ? { fornecedorId: sp.forn } : {}) },
     },
     include: { compra: { select: { id: true, numero: true, data: true, createdAt: true, frete: true, impostos: true, desconto: true, totalProdutos: true, fornecedorId: true, fornecedor: { select: { nome: true, fantasia: true } } } } },
@@ -86,10 +98,22 @@ export async function relatorioCustos(sp: ParamsCustos) {
     };
   }).sort((a, b) => b.data.getTime() - a.data.getTime() || b.numero - a.numero);
   const porProduto = new Map<string, CompraCusto[]>();
-  for (const c of compras) porProduto.set(c.produtoId, [...(porProduto.get(c.produtoId) ?? []), c]);
+  for (const c of compras) {
+    const lista = porProduto.get(c.produtoId);
+    if (lista) lista.push(c); else porProduto.set(c.produtoId, [c]);
+  }
 
   const est = new Map<string, number>();
-  if (ids.length) for (const s of await prisma.saldo.groupBy({ by: ["produtoId"], where: { produtoId: { in: ids } }, _sum: { quantidade: true } })) est.set(s.produtoId, Number(s._sum.quantidade ?? 0));
+  // saldo somado por produto, nos depósitos da empresa atual (mesma regra que o Prisma aplica ao Saldo)
+  if (ids.length) {
+    const doSaldo = ids.length <= MAX_IDS ? Prisma.sql` AND s."produtoId" = ANY(${ids}::text[])` : Prisma.empty;
+    const saldos = await prisma.$queryRaw<{ produtoId: string; quantidade: number }[]>`
+      SELECT s."produtoId", SUM(s."quantidade")::float "quantidade"
+        FROM "Saldo" s JOIN "Local" l ON l."id" = s."localId" JOIN "Deposito" d ON d."id" = l."depositoId"
+       WHERE TRUE${await sqlDaLoja(`d."empresaId"`)}${doSaldo}
+       GROUP BY 1`;
+    for (const x of saldos) est.set(x.produtoId, x.quantidade ?? 0);
+  }
 
   let linhas: LinhaCusto[] = produtos.map((p) => {
     const cs = (porProduto.get(p.id) ?? []).filter((c) => c.quantidade > 0);
@@ -102,7 +126,7 @@ export async function relatorioCustos(sp: ParamsCustos) {
     const b = { CADASTRO: custoCadastro || null, ULTIMA: ultima?.custo ?? null, MEDIA: media, MENOR: menor, MAIOR: maior }[base];
     const estoque = p.controlaEstoque ? est.get(p.id) ?? 0 : 0;
     return {
-      id: p.id, codigo: p.codigo, nome: p.nome, grupo: p.grupo?.nome ?? null, unidade: p.unidade,
+      id: p.id, codigo: p.codigo, nome: p.nome, grupo: p.grupo, unidade: p.unidade,
       conversao: p.unidadeCompra ? textoConversao(p.unidadeCompra, Number(p.fatorConversao), p.unidade) : null,
       custoCadastro, preco, estoque, ultima, media, menor, maior, qtdComprada: r4(qt), nCompras: new Set(cs.map((c) => c.compraId)).size, nFornecedores: new Set(cs.map((c) => c.fornecedorId)).size,
       base: b, margem: b != null && preco > 0 ? r4(((preco - b) / preco) * 100) : null, markup: b ? pct(preco, b) : null,
@@ -124,12 +148,18 @@ export async function relatorioCustos(sp: ParamsCustos) {
     margem: (l) => l.margem ?? 9e9, variacao: (l) => l.variacao ?? -9e9, divergencia: (l) => Math.abs(l.divergencia ?? 0), estoque: (l) => l.valorEstoque, compras: (l) => l.nCompras,
   };
   const k = chave[ord] ?? chave.nome;
-  linhas.sort((a, b) => { const x = k(a), y = k(b); return (typeof x === "string" ? x.localeCompare(y as string, "pt-BR") : x - (y as number)) * dir; });
+  // um comparador só para a lista toda: localeCompare com o idioma monta um novo a cada comparação (com 27 mil
+  // produtos a ordenação por nome levava meio segundo)
+  linhas.sort((a, b) => { const x = k(a), y = k(b); return (typeof x === "string" ? ALFABETICA.compare(x, y as string) : x - (y as number)) * dir; });
 
   // visão por fornecedor: cada produto × fornecedor, marcando o de menor custo médio
   const visiveis = new Set(linhas.map((l) => l.id));
   const grupos = new Map<string, CompraCusto[]>();
-  for (const c of compras) if (visiveis.has(c.produtoId) && c.quantidade > 0) grupos.set(`${c.produtoId}|${c.fornecedorId}`, [...(grupos.get(`${c.produtoId}|${c.fornecedorId}`) ?? []), c]);
+  for (const c of compras) {
+    if (!visiveis.has(c.produtoId) || c.quantidade <= 0) continue;
+    const chaveGrupo = `${c.produtoId}|${c.fornecedorId}`, lista = grupos.get(chaveGrupo);
+    if (lista) lista.push(c); else grupos.set(chaveGrupo, [c]);
+  }
   const prodPorId = new Map(linhas.map((l) => [l.id, l]));
   const fornecedores: LinhaFornecedor[] = [...grupos.values()].map((cs) => {
     const qt = cs.reduce((s, c) => s + c.quantidade, 0);

@@ -116,6 +116,26 @@ export async function vendidoPorMes(p: Periodo, f: FiltroVendas = {}): Promise<M
   return new Map(rows.map((r) => [r.mes, { receita: r.receita, custo: r.custo }]));
 }
 
+/** Uma linha de vendidoPorGrupo: os documentos de um canal, tipo e técnico, com o que renderam. */
+export type GrupoVendido = { origem: "VENDA" | "OS"; canal: string | null; tipoDoc: string; tecnicoId: string | null; tecnico: string | null; receita: number; servicos: number; documentos: number };
+
+/**
+ * A mesma conta de itensVendidos, somada no banco por origem, canal, tipo de documento e técnico (`servicos` é a
+ * parte da receita que veio de serviços). Cada documento cai num grupo só, então dá para somar os grupos por canal,
+ * por tipo ou por técnico. É o que o relatório de operação precisa: antes ele trazia item por item do período, duas
+ * vezes, só para somar.
+ */
+export async function vendidoPorGrupo(p: Periodo, f: FiltroVendas = {}): Promise<GrupoVendido[]> {
+  const { cte, itens, li } = await baseVendido(p, f);
+  return prisma.$queryRaw<GrupoVendido[]>`${cte}
+    SELECT d.origem, d.canal, d."tipoDoc", d."tecnicoId", MAX(t.nome) tecnico,
+           SUM(${RECEITA})::float receita, COALESCE(SUM(${RECEITA}) FILTER (WHERE it.tipo = 'SERVICO'), 0)::float servicos,
+           COUNT(DISTINCT d.id)::int documentos
+      FROM docs d ${itens}
+      LEFT JOIN "Usuario" t ON t.id = d."tecnicoId"${li}
+     GROUP BY d.origem, d.canal, d."tipoDoc", d."tecnicoId"`;
+}
+
 const r2 = (v: number) => Math.round(v * 100) / 100;
 
 /** Faturamento e lucro ao longo do período: por dia até 62 dias, senão por mês. */

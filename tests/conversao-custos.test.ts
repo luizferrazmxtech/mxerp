@@ -188,6 +188,28 @@ describe("relatório de custos", () => {
 });
 
 describe("migração do Gestão Click", () => {
+  it("filtro por grupo pega o grupo e os subgrupos; inativos e produtos com composição ficam de fora", async () => {
+    const marca = Date.now();
+    const pai = await prisma.grupoProduto.create({ data: { nome: `Cabos ${marca}` } });
+    const filho = await prisma.grupoProduto.create({ data: { nome: `Cabos de rede ${marca}`, paiId: pai.id } });
+    const outro = await prisma.grupoProduto.create({ data: { nome: `Câmeras ${marca}` } });
+    const novo = (codigo: string, extra: object) => prisma.produto.create({ data: { codigo, nome: `Produto ${codigo}`, unidade: "UN", custo: 10, precoVenda: 20, ...extra } });
+    await novo("GP-PAI", { grupoId: pai.id });
+    await novo("GP-FILHO", { grupoId: filho.id });
+    await novo("GP-OUTRO", { grupoId: outro.id });
+    await novo("GP-INATIVO", { grupoId: pai.id, ativo: false });
+    await novo("GP-KIT", { grupoId: pai.id, possuiComposicao: true });
+    const codigos = async (sp: Record<string, string>) => (await relatorioCustos({ de: "2026-01-01", ate: "2026-12-31", ...sp })).linhas.map((l) => l.codigo).filter((c) => c.startsWith("GP-")).sort();
+    expect(await codigos({ grupo: pai.id })).toEqual(["GP-FILHO", "GP-PAI"]);
+    expect(await codigos({ grupo: filho.id })).toEqual(["GP-FILHO"]);
+    expect(await codigos({ grupo: pai.id, inativos: "1" })).toEqual(["GP-FILHO", "GP-INATIVO", "GP-PAI"]);
+    expect(await codigos({})).toEqual(["GP-FILHO", "GP-OUTRO", "GP-PAI"]);
+    const l = (await relatorioCustos({ grupo: filho.id, base: "CADASTRO" })).linhas.find((x) => x.codigo === "GP-FILHO")!;
+    expect([l.grupo, l.custoCadastro, l.preco, l.margem]).toEqual([`Cabos de rede ${marca}`, 10, 20, 50]);
+    await prisma.produto.deleteMany({ where: { codigo: { startsWith: "GP-" } } });
+    await prisma.grupoProduto.deleteMany({ where: { id: { in: [filho.id, pai.id, outro.id] } } });
+  });
+
   it("leva a conversão achada pela metragem do nome", () => {
     const r = custoPorSaida({ codigo: "1", produto: "CABO CAT6 305M", "valor de custo": "610,00", "valor varejo": "4,50", "unidade de entrada": "CX", "unidade de saida": "MT" });
     expect(r).toMatchObject({ unidadeCompra: "CX", fator: 305 });
