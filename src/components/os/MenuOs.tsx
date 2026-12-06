@@ -43,6 +43,7 @@ export default function MenuOs({ o, quadro, financeiro }: { o: DadosMenuOs; quad
       {financeiro && o.serv && <a href={o.serv[0]} className={ITEM} title={`Contas dos serviços, faturados pela ${o.serv[1]} (troca para essa empresa)`}><Icone nome="financeiro" size={15} /> Ver financeiro dos serviços</a>}
       <LinkSuspenso href={o.sit} icone="atualizar">Alterar situação</LinkSuspenso>
       <a href={`/os/${o.id}/imprimir`} target="_blank" className={ITEM}><Icone nome="imprimir" size={15} /> Imprimir</a>
+      <a href={`/os/${o.id}/etiqueta`} target="_blank" className={ITEM}><Icone nome="imprimir" size={15} /> Etiqueta 10x15</a>
       <LinkSuspenso href={`/os/${o.id}?compartilhar=1`} icone="compartilhar">Compartilhar</LinkSuspenso>
       <LinkSuspenso href={`/os/${o.id}/separacao`} icone="locais">Lista de separação</LinkSuspenso>
       {o.nfse && <BotaoAcao acao={() => emitirNotaOsAcao(o.id, "NFSE")} icone="notas" confirmar={`Emitir a NFS-e da OS nº ${o.n}?`}>Emitir NFS-e</BotaoAcao>}
