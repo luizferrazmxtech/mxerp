@@ -1,6 +1,4 @@
-import { headers } from "next/headers";
 import { notFound } from "next/navigation";
-import QRCode from "qrcode";
 import Link from "@/components/Link";
 import BotaoImprimir from "@/components/orcamentos/BotaoImprimir";
 import { prisma } from "@/lib/db";
@@ -13,7 +11,7 @@ export async function generateMetadata({ params }: { params: Promise<{ id: strin
 
 /**
  * Etiqueta 10x15 cm da OS (impressora térmica): cabe inteira numa etiqueta, só em preto, com o que importa em destaque
- * (nº da OS, cliente, equipamento, defeito, condições). O QR abre a OS no ERP. Só dados da versão do cliente
+ * (nº da OS, cliente, equipamento, defeito, condições). Só dados da versão do cliente
  * (nada de observação interna, histórico ou valores).
  */
 const CSS = `
@@ -25,13 +23,11 @@ const CSS = `
 .etq .topo img { height: 11mm; width: auto; filter: grayscale(1) contrast(1.6); }
 .etq .emp { margin-left: auto; text-align: right; font-size: 7.5pt; line-height: 1.25; }
 .etq .emp b { font-size: 8.5pt; }
-.etq .num { display: flex; align-items: stretch; gap: 2mm; margin-top: 2mm; }
-.etq .caixa { flex: 1; min-width: 0; border: .7mm solid #000; border-radius: 1.5mm; padding: 1mm 2mm; }
+.etq .num { margin-top: 2mm; }
+.etq .caixa { border: .7mm solid #000; border-radius: 1.5mm; padding: 1mm 2mm; }
 .etq .caixa .r { font-size: 8pt; font-weight: 700; letter-spacing: .3pt; }
-.etq .caixa .n { font-size: 34pt; font-weight: 800; line-height: 1; white-space: nowrap; }
+.etq .caixa .n { font-size: 40pt; font-weight: 800; line-height: 1; white-space: nowrap; }
 .etq .caixa .d { font-size: 8.5pt; margin-top: .5mm; }
-.etq .qr { width: 22mm; text-align: center; font-size: 6.5pt; }
-.etq .qr img { width: 21mm; height: 21mm; display: block; margin: 0 auto 1mm; }
 .etq .rot { font-size: 7pt; font-weight: 700; text-transform: uppercase; letter-spacing: .4pt; margin-top: 2.2mm; border-bottom: .3mm solid #000; }
 .etq .cli { font-size: 13pt; font-weight: 800; text-transform: uppercase; line-height: 1.15; margin-top: .6mm; }
 .etq .sub { font-size: 8.5pt; }
@@ -57,11 +53,9 @@ export default async function EtiquetaOs({ params }: { params: Promise<{ id: str
     },
   });
   if (!os) notFound();
-  const h = await headers();
-  const [emp, tecs, qr] = await Promise.all([
+  const [emp, tecs] = await Promise.all([
     empresaDoDocumento(os.empresaId),
     os.tecnicoIds.length ? prisma.usuario.findMany({ where: { id: { in: os.tecnicoIds } }, select: { nome: true } }) : [],
-    QRCode.toDataURL(`${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}/os/${os.id}`, { margin: 0, width: 240, errorCorrectionLevel: "M" }),
   ]);
   const c = os.cliente;
   const tecnicos = tecs.length ? tecs.map((t) => t.nome).join(", ") : os.tecnico?.nome;
@@ -82,8 +76,6 @@ export default async function EtiquetaOs({ params }: { params: Promise<{ id: str
             <div className="n">Nº {os.numero}</div>
             <div className="d">Entrada: <b>{dataSP(os.entrada)} {horaSP(os.entrada)}</b><br />Situação: <b>{os.situacaoCfg?.nome ?? os.situacao}</b></div>
           </div>
-          {/* eslint-disable-next-line @next/next/no-img-element */}
-          <div className="qr"><img src={qr} alt="QR da OS" />Abrir no ERP</div>
         </div>
         <div className="rot">Cliente</div>
         <div className="cli">{c.nome}{c.fantasia && c.fantasia !== c.nome ? ` (${c.fantasia})` : ""}</div>
