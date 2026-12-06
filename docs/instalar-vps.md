@@ -182,6 +182,8 @@ Cria o banco do cliente, sobe o sistema dele e liga o HTTPS. A primeira tela ped
 | `./vps/mxerp.sh status` | clientes, situação, último backup, disco, memória e CPU de cada parte |
 | `./vps/mxerp.sh diagnostico` | (só lê) tempo de cada tela por empresa, consultas lentas, cache do banco e tabelas lidas inteiras, por cliente |
 | `./vps/mxerp.sh diagnostico zerar` | o mesmo, e recomeça a contagem do tempo das telas (para medir só o que vier a partir de agora) |
+| `./vps/mxerp.sh auditoria-falsos` | (só lê) conta, por cliente, os "Cadastrou…" falsos da auditoria: até 05/12/2026 cada abertura do Financeiro gravava cadastros de formas de pagamento, plano de contas e conta bancária que já existiam |
+| `./vps/mxerp.sh auditoria-falsos CLIENTE apagar` | apaga só esses registros falsos (mostra a contagem, pede para digitar APAGAR e faz uma cópia antes); o primeiro registro de cada cadastro, as alterações e as exclusões ficam |
 | `./vps/mxerp.sh suspender jtecobio` | tira do ar com aviso "Sistema suspenso" (os dados ficam) |
 | `./vps/mxerp.sh reativar jtecobio` | volta ao ar |
 | `./vps/mxerp.sh admin jtecobio email@cliente.com.br "Nome"` | cria ou redefine a senha de um administrador |

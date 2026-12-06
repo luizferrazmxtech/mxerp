@@ -435,6 +435,34 @@ cmd_diagnostico() {
   done
 }
 
+cmd_auditoria_falsos() {
+  # sem "apagar" só conta (não muda nada); com "apagar" pede confirmação e faz cópia antes
+  local c=${1:-} modo=${2:-}
+  if [ "$c" = apagar ]; then falhar "uso: ./vps/mxerp.sh auditoria-falsos CLIENTE apagar"; fi
+  [ -z "$modo" ] || [ "$modo" = apagar ] || falhar "uso: ./vps/mxerp.sh auditoria-falsos [CLIENTE] [apagar]"
+  [ -z "$c" ] || existe "$c"
+  local sql="$VPS/scripts/auditoria-cadastros-falsos.sql" lista
+  if [ -n "$c" ]; then lista=$c; else lista=$(clientes); fi
+  local resumo="select case entidade when 'FormaPagamento' then 'forma de pagamento' when 'CategoriaFinanceira' then 'plano de contas' else 'conta bancária' end as cadastro, count(*) as registros_falsos, to_char(min(\"createdAt\") at time zone 'America/Sao_Paulo','DD/MM/YYYY') as primeiro, to_char(max(\"createdAt\") at time zone 'America/Sao_Paulo','DD/MM/YYYY') as ultimo from cadastros_falsos group by 1 order by 2 desc;"
+  local total="select 'falsos: '||(select count(*) from cadastros_falsos)||' de '||(select count(*) from \"RegistroAuditoria\")||' registros de auditoria';"
+  for x in $lista; do
+    echo "== $x"
+    { cat "$sql"; echo "$resumo"; echo "\\pset tuples_only on"; echo "$total"; } | psql_admin -q -d "$x"
+  done
+  if [ "$modo" != apagar ]; then echo "Nada foi apagado. Para apagar de um cliente: ./vps/mxerp.sh auditoria-falsos CLIENTE apagar"; return 0; fi
+  local quantos; quantos=$({ cat "$sql"; echo "select count(*) from cadastros_falsos;"; } | psql_admin -q -At -d "$c")
+  [ "$quantos" != 0 ] || { verde "Nenhum registro falso em '$c': nada a apagar."; return 0; }
+  sed -n '2,7p' "$sql" | sed 's/^-- \{0,1\}//'
+  local ok=${MXERP_CONFIRMAR:-}
+  [ -n "$ok" ] || read -rp "Isto APAGA os registros falsos acima da auditoria de '$c' (fica uma cópia antes; o resto da auditoria não muda). Digite APAGAR: " ok
+  [ "$ok" = APAGAR ] || { echo "Cancelado."; exit 0; }
+  verde "Cópia de segurança antes de apagar..."
+  dc exec -T backup sh /scripts/backup-todos.sh antes-de-limpar-auditoria "$c"
+  { echo "BEGIN;"; cat "$sql"; echo "DELETE FROM \"RegistroAuditoria\" WHERE id IN (SELECT id FROM cadastros_falsos);"; echo "COMMIT;"; echo "VACUUM (ANALYZE) \"RegistroAuditoria\";"; } | psql_admin -q -d "$c" >/dev/null
+  { cat "$sql"; echo "\\pset tuples_only on"; echo "$total"; } | psql_admin -q -d "$c"
+  verde "Pronto: registros falsos apagados de '$c'."
+}
+
 cmd_suspender() { existe "$1"; sed -i 's/^SUSPENSO=.*/SUSPENSO=1/' "$CLIENTES/$1/cliente.env"; aplicar; verde "$1 suspenso (dados guardados)."; }
 cmd_reativar() { existe "$1"; sed -i 's/^SUSPENSO=.*/SUSPENSO=0/' "$CLIENTES/$1/cliente.env"; aplicar; esperar_saude "$1" && verde "$1 reativado."; }
 
@@ -476,6 +504,8 @@ MXERP na VPS — comandos (rode como root na pasta do sistema):
   ./vps/mxerp.sh backup [CLIENTE]               cópia agora (de todos ou de um)
   ./vps/mxerp.sh restaurar CLIENTE ARQUIVO      volta uma cópia (também serve para trazer o banco do PC)
   ./vps/mxerp.sh limpar-movimento CLIENTE       apaga OS, vendas, contas e estoque (fica configuração, cadastros e notas)
+  ./vps/mxerp.sh auditoria-falsos [CLIENTE]     (só lê) conta os "Cadastrou…" falsos da auditoria (erro antigo, já corrigido)
+  ./vps/mxerp.sh auditoria-falsos CLIENTE apagar  apaga esses registros falsos (pede confirmação e faz cópia antes)
   ./vps/mxerp.sh novo-cliente NOME ENDERECO     cria um cliente com banco próprio
   ./vps/mxerp.sh suspender|reativar CLIENTE     tira do ar / volta (os dados ficam)
   ./vps/mxerp.sh horarios CLIENTE 0300,1230     horários dos backups automáticos
@@ -498,6 +528,7 @@ case "$cmd" in
   backup) cmd_backup "$@" ;;
   restaurar) cmd_restaurar "$@" ;;
   limpar-movimento) cmd_limpar_movimento "$@" ;;
+  auditoria-falsos) cmd_auditoria_falsos "$@" ;;
   novo-cliente) cmd_novo_cliente "$@" ;;
   suspender) cmd_suspender "${1:?informe o cliente}" ;;
   reativar) cmd_reativar "${1:?informe o cliente}" ;;
