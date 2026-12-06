@@ -20,3 +20,16 @@ describe("situação financeira da venda/OS", () => {
   it("falha no boleto aparece", () => expect(resumirFinanceiro([{ pagoEm: null, vencimento: d("2026-12-10"), boletos: [b("FALHA_EMISSAO")] }], hoje)?.chave).toBe("falha"));
   it("sem boleto fica em aberto", () => expect(resumirFinanceiro([{ pagoEm: null, vencimento: d("2026-12-10"), boletos: [] }], hoje)?.chave).toBe("aberto"));
 });
+
+describe("vencimentos da venda/OS", () => {
+  it("lista as parcelas em ordem, marcando paga e vencida", () => {
+    const s = resumirFinanceiro([
+      { pagoEm: null, vencimento: d("2026-12-20"), boletos: [] },
+      { pagoEm: d("2026-10-10"), vencimento: d("2026-10-10"), boletos: [] },
+      { pagoEm: null, vencimento: d("2026-11-10"), boletos: [] },
+    ], hoje);
+    expect(s?.parcelas.map((p) => [p.vencimento.toISOString().slice(0, 10), p.pago, p.vencida])).toEqual([
+      ["2026-10-10", true, false], ["2026-11-10", false, true], ["2026-12-20", false, false],
+    ]);
+  });
+});

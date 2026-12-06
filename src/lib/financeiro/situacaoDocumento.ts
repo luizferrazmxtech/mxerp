@@ -11,7 +11,11 @@ export type SituacaoFinanceira = {
   dica: string;
   /** "2/3 pagas" quando parte das parcelas já foi recebida */
   parcial?: string;
+  /** vencimento de cada parcela, em ordem (coluna "Vencimento" das listas) */
+  parcelas: ParcelaVencimento[];
 };
+
+export type ParcelaVencimento = { vencimento: Date; pago: boolean; vencida: boolean };
 
 const PILULA = {
   verde: "border-emerald-300 bg-emerald-50 text-emerald-700",
@@ -32,28 +36,31 @@ const dataBr = (d: Date) => d.toLocaleDateString("pt-BR", { timeZone: "UTC" });
  */
 export function resumirFinanceiro(parcelas: Parcela[], hoje = diaSP()): SituacaoFinanceira | null {
   if (!parcelas.length) return null;
+  const venc: ParcelaVencimento[] = [...parcelas]
+    .sort((a, b) => a.vencimento.getTime() - b.vencimento.getTime())
+    .map((p) => ({ vencimento: p.vencimento, pago: !!p.pagoEm, vencida: !p.pagoEm && p.vencimento < hoje }));
   const abertas = parcelas.filter((p) => !p.pagoEm);
   const pagas = parcelas.length - abertas.length;
   const parcial = pagas && abertas.length ? `${pagas}/${parcelas.length} pagas` : undefined;
-  if (!abertas.length) return { chave: "pago", rotulo: "Pago", pilula: PILULA.verde, dica: parcelas.length > 1 ? `${parcelas.length} parcelas recebidas` : "Recebido" };
+  if (!abertas.length) return { chave: "pago", rotulo: "Pago", pilula: PILULA.verde, dica: parcelas.length > 1 ? `${parcelas.length} parcelas recebidas` : "Recebido", parcelas: venc };
   // boleto que vale para cada parcela em aberto: o mais novo que não foi cancelado
   const boleto = (p: Parcela) => p.boletos.filter((b) => !["CANCELADO", "EXPIRADO"].includes(b.situacao)).sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())[0];
   const vencidas = abertas.filter((p) => p.vencimento < hoje);
   if (vencidas.length) {
     const v = vencidas.map((p) => p.vencimento).sort((a, b) => a.getTime() - b.getTime())[0];
-    return { chave: "atrasado", rotulo: "Atrasado", pilula: PILULA.vermelho, dica: `${vencidas.length} parcela(s) vencida(s) desde ${dataBr(v)}`, parcial };
+    return { chave: "atrasado", rotulo: "Atrasado", pilula: PILULA.vermelho, dica: `${vencidas.length} parcela(s) vencida(s) desde ${dataBr(v)}`, parcial, parcelas: venc };
   }
   const bs = abertas.map(boleto);
   const falha = bs.find((b) => b && ["ERRO", "FALHA_EMISSAO"].includes(b.situacao));
-  if (falha) return { chave: "falha", rotulo: "Falha no boleto", pilula: PILULA.vermelho, dica: falha.erro || "O Inter não registrou o boleto; emita de novo", parcial };
+  if (falha) return { chave: "falha", rotulo: "Falha no boleto", pilula: PILULA.vermelho, dica: falha.erro || "O Inter não registrou o boleto; emita de novo", parcial, parcelas: venc };
   if (bs.some((b) => b && ["EMITINDO", "EM_PROCESSAMENTO"].includes(b.situacao))) {
-    return { chave: "processando", rotulo: "Boleto em processamento", pilula: PILULA.amarelo, dica: "O Inter ainda está registrando o boleto", parcial };
+    return { chave: "processando", rotulo: "Boleto em processamento", pilula: PILULA.amarelo, dica: "O Inter ainda está registrando o boleto", parcial, parcelas: venc };
   }
   const proximo = abertas.map((p) => p.vencimento).sort((a, b) => a.getTime() - b.getTime())[0];
   if (bs.every((b) => b && ["A_RECEBER", "ATRASADO", "PROTESTO"].includes(b.situacao))) {
-    return { chave: "emitido", rotulo: "Boleto emitido", pilula: PILULA.azul, dica: `Próximo vencimento ${dataBr(proximo)}`, parcial };
+    return { chave: "emitido", rotulo: "Boleto emitido", pilula: PILULA.azul, dica: `Próximo vencimento ${dataBr(proximo)}`, parcial, parcelas: venc };
   }
-  return { chave: "aberto", rotulo: "Em aberto", pilula: PILULA.cinza, dica: `${bs.some(Boolean) ? "Parte das parcelas sem boleto. " : ""}Próximo vencimento ${dataBr(proximo)}`, parcial };
+  return { chave: "aberto", rotulo: "Em aberto", pilula: PILULA.cinza, dica: `${bs.some(Boolean) ? "Parte das parcelas sem boleto. " : ""}Próximo vencimento ${dataBr(proximo)}`, parcial, parcelas: venc };
 }
 
 /**

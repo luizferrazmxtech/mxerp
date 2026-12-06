@@ -28,6 +28,7 @@ import { rotuloNota } from "@/lib/fiscal/numeroNota";
 import { podeAcessar } from "@/lib/auth/permissoes";
 import { situacoesFinanceiras } from "@/lib/financeiro/situacaoDocumento";
 import CelulaFinanceiro from "@/components/financeiro/CelulaFinanceiro";
+import CelulaVencimentos from "@/components/financeiro/CelulaVencimentos";
 import { empresaDosServicos } from "@/lib/os/faturamento";
 import { linkNaEmpresa } from "@/lib/empresa/abrirNaEmpresa";
 import { osComPecaEmFalta } from "@/lib/estoque/reservas";
@@ -37,7 +38,7 @@ export const dynamic = "force-dynamic";
 export const metadata = { title: "Ordens de serviços" };
 
 const COLUNAS = [
-  { chave: "numero", rotulo: "Nº" }, { chave: "nfse", rotulo: "NFS-e" }, { chave: "nfe", rotulo: "NF-e" }, { chave: "cliente", rotulo: "Cliente" }, { chave: "entrada", rotulo: "Entrada" }, { chave: "saida", rotulo: "Saída" },
+  { chave: "numero", rotulo: "Nº" }, { chave: "nfse", rotulo: "NFS-e" }, { chave: "nfe", rotulo: "NF-e" }, { chave: "cliente", rotulo: "Cliente" }, { chave: "entrada", rotulo: "Entrada" }, { chave: "saida", rotulo: "Saída" }, { chave: "vencimento", rotulo: "Vencimento" },
   { chave: "equipamentos", rotulo: "Equipamento / visita" }, { chave: "situacao", rotulo: "Situação" }, { chave: "financeiro", rotulo: "Financeiro" }, { chave: "valor", rotulo: "Valor" }, { chave: "loja", rotulo: "Loja" },
 ];
 /** Descrição da visita numa linha da lista (o texto inteiro fica no title). */
@@ -75,7 +76,7 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
   const total = soma._count;
   const lista = daPagina ?? quadroDados?.cartoes ?? [];
   const centros = await centrosDeCustoUsados("os");
-  const visSalvas = colunasVisiveis(u?.preferencias, base, COLUNAS, ["numero", "nfse", "nfe", "cliente", "entrada", "saida", "situacao", "financeiro", "valor"]);
+  const visSalvas = colunasVisiveis(u?.preferencias, base, COLUNAS, ["numero", "nfse", "nfe", "cliente", "entrada", "saida", "vencimento", "situacao", "financeiro", "valor"], ["vencimento"]);
   // coluna NF-e (nova): quem já tinha a NFS-e na lista passa a ver a NF-e ao lado
   const vis = visSalvas.includes("nfse") && !visSalvas.includes("nfe") ? visSalvas.flatMap((c) => (c === "nfse" ? ["nfse", "nfe"] : [c])) : visSalvas;
   // NFS-e de cada OS e cartões de resumo do período (por situação, sem o filtro de situação)
@@ -109,7 +110,7 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
   const pctOs = (x: number) => (tudo.v > 0 ? (x / tudo.v) * 100 : 0);
   const qtdOs = (n: number) => `${n} OS`;
   const tem = (c: string) => vis.includes(c);
-  const financeiro = !kanban && tem("financeiro") ? await situacoesFinanceiras("OS", lista.map((o) => o.id)) : new Map();
+  const financeiro = !kanban && (tem("financeiro") || tem("vencimento")) ? await situacoesFinanceiras("OS", lista.map((o) => o.id)) : new Map();
   const verFinanceiro = !!u && podeAcessar(u.papel, "/financeiro");
   const loja = () => { const e = empresas[0]; return e ? e.nomeFantasia || e.razaoSocial : ""; };
   const modo = sp.acao;
@@ -151,6 +152,7 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
           {tem("cliente") && <Ordenar base={base} params={sp} campo="cliente">Cliente</Ordenar>}
           {tem("entrada") && <Ordenar base={base} params={sp} campo="entrada" className="w-28">Entrada</Ordenar>}
           {tem("saida") && <Ordenar base={base} params={sp} campo="saida" className="w-28">Saída</Ordenar>}
+          {tem("vencimento") && <th className="w-32" title="Vencimento de cada parcela a receber">Vencimento</th>}
           {tem("equipamentos") && <th>Equipamento / visita</th>}
           {tem("situacao") && <Ordenar base={base} params={sp} campo="situacao" className="w-48">Situação</Ordenar>}
           {tem("financeiro") && <th className="w-40">Financeiro</th>}
@@ -168,6 +170,7 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
               {tem("cliente") && <td><Link href={`/os/${o.id}`} className="uppercase sublinhado">{o.cliente.nome}</Link>{o.cliente.fantasia && o.cliente.fantasia !== o.cliente.nome && <i className="block text-[11px] uppercase text-slate-500">({o.cliente.fantasia})</i>}</td>}
               {tem("entrada") && <td>{dataSP(o.entrada)}<div className="text-[11px] text-slate-400">{horaSP(o.entrada)}</div></td>}
               {tem("saida") && <td>{o.saida ? <>{dataSP(o.saida)}<div className="text-[11px] text-slate-400">{horaSP(o.saida)}</div></> : <span className="text-slate-400">—</span>}</td>}
+              {tem("vencimento") && <td><CelulaVencimentos s={financeiro.get(o.id)} /></td>}
               {tem("equipamentos") && <td className="text-[12px]">{o.tipoAtendimento === "VISITA"
                 ? <><span className="pilula mr-1 border-sky-300 bg-sky-50 text-sky-700">Visita</span><span className="text-slate-600" title={o.descricaoVisita ?? ""}>{resumoVisita(o.descricaoVisita)}</span></>
                 : o.equipamentos.map((e) => e.equipamento).join(", ")}</td>}
