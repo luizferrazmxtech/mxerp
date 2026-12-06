@@ -17,12 +17,20 @@ export async function idsPorPalavras(tabela: "Produto" | "Servico", q: string, c
 }
 
 /** Filtros da lista de produtos (busca simples e avançada do Gestão Click). */
-export async function whereProdutos(sp: ParamsLista): Promise<Prisma.ProdutoWhereInput> {
+export async function whereProdutos(sp: ParamsLista, opts: { variacoes?: "agrupar" | "separadas" } = {}): Promise<Prisma.ProdutoWhereInput> {
   const and: Prisma.ProdutoWhereInput[] = [{ codigo: { not: CODIGO_AVULSO } }]; // produto de sistema dos itens avulsos
   const cont = (v: string) => ({ contains: v.trim(), mode: "insensitive" as const });
-  if (sp.q?.trim()) and.push({ id: { in: await idsPorPalavras("Produto", sp.q, ["nome", "codigo", "gtin"], "gtin") } });
-  if (sp.nome?.trim()) and.push({ id: { in: await idsPorPalavras("Produto", sp.nome, ["nome"]) } });
-  if (sp.codigo) and.push({ OR: [{ codigo: cont(sp.codigo) }, { gtin: sp.codigo.trim() }] });
+  // "agrupar" (lista de produtos): variações ficam dentro do produto principal e a busca pelo código/código de barras
+  // de uma variação acha o principal; "separadas" (estoque/movimentações): mostra as variações e esconde o principal
+  const agrupar = opts.variacoes !== "separadas";
+  const porIds = (ids: string[]): Prisma.ProdutoWhereInput => (agrupar ? { OR: [{ id: { in: ids } }, { filhos: { some: { id: { in: ids } } } }] } : { id: { in: ids } });
+  and.push(agrupar ? { paiId: null } : { filhos: { none: {} } });
+  if (sp.q?.trim()) and.push(porIds(await idsPorPalavras("Produto", sp.q, ["nome", "codigo", "gtin"], "gtin")));
+  if (sp.nome?.trim()) and.push(porIds(await idsPorPalavras("Produto", sp.nome, ["nome"])));
+  if (sp.codigo) {
+    const c: Prisma.ProdutoWhereInput = { OR: [{ codigo: cont(sp.codigo) }, { gtin: sp.codigo.trim() }] };
+    and.push(agrupar ? { OR: [c, { filhos: { some: c } }] } : c);
+  }
   if (sp.loja) and.push({ OR: [{ lojas: { has: sp.loja } }, { lojas: { isEmpty: true } }] }); // sem loja marcada = todas
   if (sp.grupo) {
     const filhos = await prisma.grupoProduto.findMany({ where: { paiId: sp.grupo }, select: { id: true } });
@@ -41,7 +49,11 @@ export async function whereProdutos(sp: ParamsLista): Promise<Prisma.ProdutoWher
     if (cond) {
       const ids = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
         SELECT p.id FROM "Produto" p
-        LEFT JOIN (SELECT "produtoId", SUM(quantidade) q FROM "Saldo" GROUP BY "produtoId") s ON s."produtoId" = p.id
+        LEFT JOIN (SELECT pid "produtoId", SUM(q) q FROM (
+          SELECT sa."produtoId" pid, sa.quantidade q FROM "Saldo" sa
+          UNION ALL -- o produto com variações soma o estoque delas
+          SELECT x."paiId", sa.quantidade FROM "Saldo" sa JOIN "Produto" x ON x.id = sa."produtoId" WHERE x."paiId" IS NOT NULL
+        ) z GROUP BY pid) s ON s."produtoId" = p.id
         WHERE p."controlaEstoque" AND ${cond}`);
       and.push({ id: { in: ids.map((x) => x.id) } });
     }

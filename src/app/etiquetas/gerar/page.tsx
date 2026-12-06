@@ -10,7 +10,8 @@ export default async function Gerar({ searchParams }: { searchParams: Promise<{ 
   const sp = await searchParams;
   const ids = [sp.ids ?? []].flat().flatMap((x) => x.split(",")).filter(Boolean);
   const [produtos, modelos] = await Promise.all([
-    ids.length ? prisma.produto.findMany({ where: { id: { in: ids } }, select: { id: true, codigo: true, nome: true, gtin: true, precoVenda: true, unidade: true }, orderBy: { nome: "asc" } }) : [],
+    ids.length ? prisma.produto.findMany({ where: { OR: [{ id: { in: ids }, filhos: { none: {} } }, { paiId: { in: ids }, ativo: true }] }, // produto com variações: uma etiqueta por variação
+      select: { id: true, codigo: true, nome: true, gtin: true, precoVenda: true, unidade: true }, orderBy: { nome: "asc" } }) : [],
     prisma.modeloEtiqueta.findMany({ orderBy: { nome: "asc" } }),
   ]);
   const n = (v: unknown) => Number(v);

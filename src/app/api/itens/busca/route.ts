@@ -30,7 +30,8 @@ export async function GET(req: Request) {
 
   const ids = await prisma.$queryRaw<{ id: string }[]>(Prisma.sql`
     SELECT p.id FROM "Produto" p
-     WHERE p.ativo AND (lower(coalesce(p.gtin, '')) = ${exato} OR ${wherePalavras(q, [Prisma.sql`p.nome`, Prisma.sql`p.codigo`, Prisma.sql`p.gtin`])})${await sqlDoGrupo("p.lojas")}
+     WHERE p.ativo AND NOT EXISTS (SELECT 1 FROM "Produto" f WHERE f."paiId" = p.id) -- vende-se a variação (cor, tamanho…), não o principal
+       AND (lower(coalesce(p.gtin, '')) = ${exato} OR ${wherePalavras(q, [Prisma.sql`p.nome`, Prisma.sql`p.codigo`, Prisma.sql`p.gtin`])})${await sqlDoGrupo("p.lojas")}
      ORDER BY (lower(p.codigo) = ${exato} OR lower(coalesce(p.gtin, '')) = ${exato}) DESC, (${semAcento(Prisma.sql`p.nome`)} LIKE ${primeira}) DESC, p.nome
      LIMIT 20`);
   const l = await prisma.produto.findMany({

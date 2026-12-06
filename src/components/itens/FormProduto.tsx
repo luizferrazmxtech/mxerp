@@ -12,6 +12,7 @@ import { ORIGENS, PRODUTOS_ESPECIFICOS, lerNumero, lucroDe, valorSugerido, type 
 import type { LinhaEstoque } from "@/lib/estoque/consultas";
 import AbasVerticais, { Ajuda, Fotos, LinhaToggle, SimNao } from "./AbasVerticais";
 import BuscaFornecedor from "./BuscaFornecedor";
+import VariacoesProduto from "./VariacoesProduto";
 
 export type InicialProduto = DadosProduto & { id?: string; fotos: string[] };
 type Opcoes = {
@@ -19,6 +20,7 @@ type Opcoes = {
   tiposValor: { id: string; nome: string; lucro: number }[]; locais: { id: string; codigo: string; deposito: string }[];
   depositos: { id: string; nome: string; quantidade: number }[]; lojas: { id: string; nome: string; cnpj: string }[];
   campos: { id: string; nome: string }[];
+  grades: { id: string; nome: string; variacoes: string[] }[];
 };
 
 const ABAS = [
@@ -79,22 +81,12 @@ export default function FormProduto({ inicial, op, abaInicial, voltar }: {
                 </Campo>
                 <div><span className="rotulo">Movimenta estoque? <Ajuda texto="Não: o produto é vendido sem controle de quantidade (ex.: taxa, item sob encomenda)." /></span><SimNao valor={d.controlaEstoque} onChange={(v) => set("controlaEstoque", v)} /></div>
                 <div><span className="rotulo">Habilitar nota fiscal? <Ajuda texto="Não: o produto não entra nas notas fiscais." /></span><SimNao valor={d.emiteNota} onChange={(v) => set("emiteNota", v)} /></div>
-                <div><span className="rotulo">Possui variações? <Ajuda texto="Sim: cadastre a grade (cor, tamanho…) de variações do produto." /></span><SimNao valor={d.possuiVariacoes} onChange={(v) => set("possuiVariacoes", v)} /></div>
+                <div><span className="rotulo">Possui variações? <Ajuda texto="Sim: escolha as grades (cor, tamanho…) e gere as variações; cada uma tem código, código de barras, preço e estoque próprios." /></span><SimNao valor={d.possuiVariacoes} onChange={(v) => set("possuiVariacoes", v)} /></div>
                 <div><span className="rotulo">Possui composição? <Ajuda texto="Sim: o produto é um kit formado por outros produtos; o estoque baixa dos componentes." /></span><SimNao valor={d.possuiComposicao} onChange={(v) => set("possuiComposicao", v)} /></div>
               </div>
               {d.possuiVariacoes && (
-                <div className="mt-4 rounded border border-slate-200 p-3">
-                  <div className="mb-2 text-[13px] font-semibold">Variações</div>
-                  {d.variacoes.map((v, i) => (
-                    <div key={i} className="mb-2 grid gap-2 sm:grid-cols-[2fr_1fr_1fr_auto]">
-                      <input className="campo" placeholder="Variação (ex.: Preto / M)" value={v.nome} onChange={(e) => set("variacoes", d.variacoes.map((x, j) => (j === i ? { ...x, nome: e.target.value } : x)))} />
-                      <input className="campo" placeholder="Código" value={v.codigo} onChange={(e) => set("variacoes", d.variacoes.map((x, j) => (j === i ? { ...x, codigo: e.target.value } : x)))} />
-                      <input className="campo" placeholder="Código de barras" value={v.gtin} onChange={(e) => set("variacoes", d.variacoes.map((x, j) => (j === i ? { ...x, gtin: e.target.value } : x)))} />
-                      <button type="button" className="btn-icone text-red-600" onClick={() => set("variacoes", d.variacoes.filter((_, j) => j !== i))}><Icone nome="excluir" size={13} /></button>
-                    </div>
-                  ))}
-                  <button type="button" className="btn-sec" onClick={() => set("variacoes", [...d.variacoes, { nome: "", codigo: "", gtin: "" }])}><Icone nome="mais" size={14} /> Adicionar variação</button>
-                </div>
+                <VariacoesProduto grades={op.grades} gradeIds={d.gradeIds ?? []} variacoes={d.variacoes} un={un} controlaEstoque={d.controlaEstoque}
+                  precoPai={d.valores[0]?.valor ?? ""} onChange={(gradeIds, variacoes) => setD((x) => ({ ...x, gradeIds, variacoes }))} />
               )}
               {d.possuiComposicao && (
                 <div className="mt-4 rounded border border-slate-200 p-3">
@@ -221,7 +213,7 @@ export default function FormProduto({ inicial, op, abaInicial, voltar }: {
                   {d.id ? (
                     <Campo rotulo="Quantidade atual"><div className="flex"><input className="campo rounded-r-none text-right" readOnly value={dep.quantidade.toLocaleString("pt-BR")} /><span className="rounded-r border border-l-0 border-slate-300 bg-slate-50 px-2 py-[7px] text-[12px]">{un}</span></div></Campo>
                   ) : (
-                    <Campo rotulo="Quantidade atual"><div className="flex"><input className="campo rounded-r-none text-right" value={d.quantidadeInicial} onChange={(e) => set("quantidadeInicial", e.target.value)} disabled={!d.controlaEstoque} /><span className="rounded-r border border-l-0 border-slate-300 bg-slate-50 px-2 py-[7px] text-[12px]">{un}</span></div></Campo>
+                    <Campo rotulo="Quantidade atual"><div className="flex"><input className="campo rounded-r-none text-right" value={d.quantidadeInicial} onChange={(e) => set("quantidadeInicial", e.target.value)} disabled={!d.controlaEstoque || d.possuiVariacoes} placeholder={d.possuiVariacoes ? "por variação (aba Dados)" : undefined} /><span className="rounded-r border border-l-0 border-slate-300 bg-slate-50 px-2 py-[7px] text-[12px]">{un}</span></div></Campo>
                   )}
                 </div>
                 {d.id && <p className="mt-2 text-[11px] text-slate-500">Para mudar a quantidade use Estoque › ajuste, assim fica registrado nas movimentações.</p>}

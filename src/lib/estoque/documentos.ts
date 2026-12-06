@@ -181,7 +181,7 @@ export type DadosInventario = {
 };
 
 export function whereProdutosInventario(escopo: DadosInventario["escopo"], ids: string[]): Prisma.ProdutoWhereInput {
-  const base: Prisma.ProdutoWhereInput = { controlaEstoque: true, ativo: true };
+  const base: Prisma.ProdutoWhereInput = { controlaEstoque: true, ativo: true, filhos: { none: {} } }; // conta as variações, não o principal
   if (escopo === "GRUPOS") return { ...base, OR: [{ grupoId: { in: ids } }, { grupo: { paiId: { in: ids } } }] };
   if (escopo === "FORNECEDORES") return { ...base, fornecedores: { some: { fornecedorId: { in: ids } } } };
   if (escopo === "PRODUTOS") return { ...base, id: { in: ids } };

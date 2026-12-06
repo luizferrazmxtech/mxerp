@@ -3,11 +3,21 @@
 export type ValorForm = { tipoValorId: string; nome: string; lucroSugerido: string; lucroUtilizado: string; valor: string; ativo: boolean };
 export type FornecedorForm = { fornecedorId: string; nome: string; codigo: string };
 export type ComponenteForm = { componenteId: string; nome: string; quantidade: string };
-export type VariacaoForm = { nome: string; codigo: string; gtin: string };
+/**
+ * Variação do produto (produto filho com estoque próprio). `atributos` = valor de cada grade ({ Cor: "Preto", Tamanho: "M" });
+ * `preco` vazio = segue os valores do produto pai; `quantidadeInicial` só vale para variação nova.
+ */
+export type VariacaoForm = {
+  id?: string; atributos: Record<string, string>; nome: string; codigo: string; gtin: string; preco: string; quantidadeInicial: string; ativo: boolean;
+  /** só para mostrar no formulário */
+  estoque?: number;
+};
 
 export type DadosProduto = {
   nome: string; codigo: string; gtin: string; grupoId: string;
   controlaEstoque: boolean; emiteNota: boolean; possuiVariacoes: boolean; possuiComposicao: boolean;
+  /** grades (cor, tamanho…) das variações */
+  gradeIds?: string[];
   unidade: string; converte: boolean; unidadeCompra: string; fatorConversao: string;
   ativo: boolean; vendidoSeparadamente: boolean; vendePdv: boolean; comissao: string;
   camposExtras: Record<string, string>; peso: string; largura: string; altura: string; comprimento: string; descricao: string;

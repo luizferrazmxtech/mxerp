@@ -18,7 +18,7 @@ export const metadata = { title: "Movimentações de estoque" };
 export default async function Movimentacoes({ searchParams }: { searchParams: Promise<ParamsLista> }) {
   const sp = await searchParams;
   const base = "/estoque/movimentacoes";
-  const where = await whereProdutos(sp);
+  const where = await whereProdutos(sp, { variacoes: "separadas" });
   const { pagina, porPagina, skip, take } = lerPagina(sp);
   const [lista, total] = await Promise.all([
     prisma.produto.findMany({ where, orderBy: [ordemProdutos(sp.o), { id: "asc" }], skip, take, select: { id: true, codigo: true, nome: true, precoVenda: true, unidade: true, controlaEstoque: true, estoqueMinimo: true, estoqueMaximo: true } }),
