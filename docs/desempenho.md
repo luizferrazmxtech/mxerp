@@ -73,3 +73,18 @@ em índices, rode `./vps/mxerp.sh diagnostico zerar` e olhe de novo depois de um
 
 - Exportação para Excel usa `src/lib/exportar/planilha.ts`, que escreve em fluxo e devolve a vez ao servidor a cada
   500 linhas. Montar a planilha inteira de uma vez parava todas as outras telas por segundos.
+
+## Esperar com progresso à vista
+
+Esperar sem sinal nenhum parece travamento. O que já existe e deve ser usado em tela ou ação nova que demore:
+
+- **Trocar de tela por um link**: nada a fazer. `ProgressoNavegacao` mostra a faixa fina no topo depois de 120 ms e a
+  barra "Abrindo a tela…" depois de 700 ms, em qualquer `Link` do sistema (`components/Link`).
+- **Lista grande que precisa aparecer inteira** (sem páginas): mande a primeira parte com a tela e busque o resto em
+  partes, com `BarraProgresso` mostrando a conta de verdade ("400 de 1.189 linhas"). Modelo: mês inteiro da aba
+  Conciliados (`TabelaConciliados` + rota `financeiro/conciliacao/conciliados`). Continue a partir da última linha
+  recebida, não de uma posição, e não use o `cursor` do Prisma (devolve vazio se a linha de referência sair do filtro).
+- **Quando o servidor não informa o andamento**: `BarraCarregando`, que anda pelo tempo e mostra as etapas.
+- **Não use `loading.tsx` nem `<Suspense>` em volta de uma tela que tem ações** (formulários que gravam e continuam
+  na mesma tela). Na conciliação isso fazia a tela não se atualizar sozinha depois de "desfazer": a resposta vinha
+  certa do servidor e a lista e os números continuavam os antigos até recarregar a página.
