@@ -1,9 +1,22 @@
 import { ler } from "@/lib/config";
 import { dataHoraBR } from "@/lib/datas";
+import type { Regua } from "@/lib/regua";
 import { Pagina, Bloco, Aviso, Campo } from "@/components/ui";
 import { salvarGeral, salvarInterTela, salvarSmtpTela } from "../acoes";
 
 export const dynamic = "force-dynamic";
+
+/** A régua em palavras, com um vencimento no dia 10. */
+function exemploRegua(r: Regua) {
+  const dia = (n: number) => `dia ${10 + n}`;
+  const partes = [
+    r.diasAvisoAntes > 0 ? `faixa "vence em…" a partir do ${dia(-r.diasAvisoAntes)}` : null,
+    `faixa de atraso a partir do ${dia(Math.max(1, r.diasAviso))}`,
+    r.diasLeitura > 0 && r.diasLeitura < r.diasBloqueio ? `só consulta no ${dia(r.diasLeitura + 1)}` : null,
+    `trava no ${dia(r.diasBloqueio + 1)}`,
+  ].filter(Boolean);
+  return `Exemplo, vencimento no dia 10: ${partes.join(", ")}. Pagou, o sistema libera sozinho em alguns minutos.`;
+}
 
 export default async function Configuracoes({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string }> }) {
   const sp = await searchParams;
@@ -24,11 +37,13 @@ export default async function Configuracoes({ searchParams }: { searchParams: Pr
             <Campo rotulo="Juros ao mês (%)"><input name="jurosMesPct" defaultValue={n(geral.jurosMesPct)} className="campo" /></Campo>
             <Campo rotulo="Gerar a mensalidade quantos dias antes"><input name="diasAntecedencia" type="number" min={1} max={30} defaultValue={regua.diasAntecedencia} className="campo" /></Campo>
             <div />
-            <Campo rotulo="Aviso no sistema após (dias de atraso)"><input name="diasAviso" type="number" min={1} defaultValue={regua.diasAviso} className="campo" /></Campo>
-            <Campo rotulo="Só leitura após (dias)"><input name="diasLeitura" type="number" min={1} defaultValue={regua.diasLeitura} className="campo" /></Campo>
-            <Campo rotulo="Bloqueio total após (dias)"><input name="diasBloqueio" type="number" min={1} defaultValue={regua.diasBloqueio} className="campo" /></Campo>
+            <Campo rotulo="Faixa &quot;vence em…&quot; quantos dias antes (0 = não)"><input name="diasAvisoAntes" type="number" min={0} defaultValue={regua.diasAvisoAntes} className="campo" /></Campo>
+            <Campo rotulo="Faixa de atraso a partir de (dias de atraso)"><input name="diasAviso" type="number" min={1} defaultValue={regua.diasAviso} className="campo" /></Campo>
+            <Campo rotulo="Só consulta se passar de (dias, 0 = não usa)"><input name="diasLeitura" type="number" min={0} defaultValue={regua.diasLeitura} className="campo" /></Campo>
+            <Campo rotulo="Trava o sistema se passar de (dias)"><input name="diasBloqueio" type="number" min={1} defaultValue={regua.diasBloqueio} className="campo" /></Campo>
           </div>
-          <p className="mt-2 text-[12px] text-slate-500">O endereço público vai no link do boleto e no webhook do Inter (baixa na hora).</p>
+          <p className="mt-2 text-[12px] text-slate-500">{exemploRegua(regua)}</p>
+          <p className="mt-1 text-[12px] text-slate-500">O endereço público vai no link do boleto e no webhook do Inter (baixa na hora).</p>
         </Bloco>
       </form>
 

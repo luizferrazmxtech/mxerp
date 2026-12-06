@@ -1,6 +1,6 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db";
-import { REGUA_PADRAO, type Regua } from "./regua";
+import { REGUA_PADRAO, normalizarRegua, type Regua } from "./regua";
 
 /** Dados gerais da Central. */
 export type Geral = {
@@ -28,6 +28,7 @@ export async function ler<K extends keyof Mapa>(chave: K): Promise<Mapa[K]> {
   const r = await prisma.configuracao.findUnique({ where: { chave } });
   if (!r) return PADRAO[chave];
   const v = r.valor as unknown as Mapa[K];
+  if (chave === "regua" && v && typeof v === "object") return normalizarRegua(v as Partial<Regua>) as Mapa[K];
   return v && typeof v === "object" && PADRAO[chave] ? ({ ...PADRAO[chave], ...v } as Mapa[K]) : v;
 }
 

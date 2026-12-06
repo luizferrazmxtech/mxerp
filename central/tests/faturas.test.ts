@@ -78,8 +78,13 @@ describe("mensalidades", () => {
     const c = await cliente();
     const inter = interFalso();
     await processar({ cliente: inter.cliente, hoje: d("2026-12-01") });
+    // 3 dias antes: em dia, com a faixa "vence em…"; no 5º dia de atraso, último dia; no 6º, trava
+    expect(await licencaDoCliente(c.id, d("2026-12-07"))).toMatchObject({ situacao: "EM_DIA", mensagem: expect.stringContaining("vence em 10/12/2026") });
+    expect((await licencaDoCliente(c.id, d("2026-12-06"))).mensagem).toBeNull();
+    expect(await licencaDoCliente(c.id, d("2026-12-15"))).toMatchObject({ situacao: "AVISO", diasAtraso: 5, mensagem: expect.stringContaining("Pague hoje") });
+    expect(await licencaDoCliente(c.id, d("2026-12-12"))).toMatchObject({ situacao: "AVISO", mensagem: expect.stringContaining("até 15/12/2026") });
     const lic = await licencaDoCliente(c.id, d("2026-12-21"));
-    expect(lic).toMatchObject({ situacao: "SO_LEITURA", diasAtraso: 11, maxEmpresas: 5, maxUsuarios: 10 });
+    expect(lic).toMatchObject({ situacao: "BLOQUEADO", diasAtraso: 11, maxEmpresas: 5, maxUsuarios: 10 });
     expect(lic.fatura?.link).toMatch(/^https:\/\/central\.teste\/boleto\//);
     const r = await processar({ cliente: inter.cliente, hoje: d("2026-12-21") });
     expect(r.lembretes).toBe(1);
