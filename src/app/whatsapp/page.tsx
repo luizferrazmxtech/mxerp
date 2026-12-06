@@ -6,13 +6,16 @@ import { configWhatsappTela } from "@/lib/whatsapp/mxchat";
 import { Bloco, Pagina } from "@/components/ui/Pagina";
 import FormWhatsapp from "@/components/whatsapp/FormWhatsapp";
 import ListaMensagens from "@/components/whatsapp/ListaMensagens";
+import Paginacao, { lerPagina } from "@/components/ui/Paginacao";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "WhatsApp (MXChat)" };
 
+/** A lista mostrava sempre as 200 mais recentes (365 KB a cada abertura) e não dava para ver as anteriores. */
+const POR_PAGINA = [50, 100, 200];
 const FILTROS = [{ v: "", r: "Todas" }, { v: "ENVIADA", r: "Enviadas" }, { v: "ERRO", r: "Com erro" }];
 
-export default async function WhatsappPagina({ searchParams }: { searchParams: Promise<{ situacao?: string; q?: string }> }) {
+export default async function WhatsappPagina({ searchParams }: { searchParams: Promise<{ situacao?: string; q?: string; p?: string; pp?: string }> }) {
   const u = await exigirArea("/whatsapp");
   const sp = await searchParams;
   const q = sp.q?.trim();
@@ -21,9 +24,10 @@ export default async function WhatsappPagina({ searchParams }: { searchParams: P
     ...(sp.situacao ? { situacao: sp.situacao } : {}),
     ...(q ? { OR: [{ texto: { contains: q, mode: "insensitive" } }, ...(digitos && digitos.length >= 4 ? [{ numero: { contains: digitos } }] : [])] } : {}),
   };
+  const { pagina, porPagina, skip, take } = lerPagina(sp, POR_PAGINA);
   const [c, mensagens, total, erros24h] = await Promise.all([
     configWhatsappTela(),
-    prisma.mensagemWhatsapp.findMany({ where, orderBy: { createdAt: "desc" }, take: 200 }),
+    prisma.mensagemWhatsapp.findMany({ where, orderBy: [{ createdAt: "desc" }, { id: "desc" }], skip, take }),
     prisma.mensagemWhatsapp.count({ where }),
     prisma.mensagemWhatsapp.count({ where: { situacao: "ERRO", createdAt: { gte: new Date(Date.now() - 86400000) } } }),
   ]);
@@ -50,12 +54,13 @@ export default async function WhatsappPagina({ searchParams }: { searchParams: P
         <b>Onde o WhatsApp é usado:</b> na OS, em Compartilhar › WhatsApp (MXChat) e sozinho nas situações marcadas com &quot;Enviar mensagem&quot; (<Link href="/os/situacoes" className="underline">Situações</Link>; o texto fica em <Link href="/os/mensagens" className="underline">Mensagens</Link>);
         nos contratos com o WhatsApp marcado, a cobrança vai com o boleto em PDF e o lembrete também (textos em <Link href="/contratos/configuracoes" className="underline">Contratos › Configurações</Link>).
       </div>
-      <Bloco icone="envios" titulo={<>Mensagens <b>enviadas</b></>} subtitulo={`${total} no total${total > mensagens.length ? ` (mostrando as ${mensagens.length} mais recentes)` : ""}`} corpo="p-0"
+      <Bloco icone="envios" titulo={<>Mensagens <b>enviadas</b></>} subtitulo={`${total} no total`} corpo="p-0"
         acoes={<form className="flex items-center gap-2"><input name="q" defaultValue={q} placeholder="Buscar texto ou número" className="campo h-8 w-56 text-[12px]" />{sp.situacao && <input type="hidden" name="situacao" value={sp.situacao} />}<button className="btn-sec h-8 text-[12px]">Buscar</button></form>}>
         <div className="flex gap-1 border-b px-3 py-2 text-[12px]">
           {FILTROS.map((f) => <Link key={f.v} href={filtro(f.v)} className={`rounded px-2 py-1 ${(sp.situacao ?? "") === f.v ? "bg-marca text-white" : "hover:bg-slate-100"}`}>{f.r}</Link>)}
         </div>
         <ListaMensagens mensagens={mensagens} links={links} />
+        <Paginacao base="/whatsapp" params={{ situacao: sp.situacao, q, p: sp.p, pp: sp.pp }} total={total} pagina={pagina} porPagina={porPagina} opcoes={POR_PAGINA} />
       </Bloco>
     </Pagina>
   );

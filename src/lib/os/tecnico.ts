@@ -34,7 +34,9 @@ export async function whereDoTecnico(usuarioId: string): Promise<Prisma.OrdemSer
  * OS abertas (que ainda reservam peças); com ?todas também as concluídas dos últimos 30 dias.
  * Ordem pela data de entrada (mais recentes primeiro; `antigas` inverte). `cliente` procura no nome, fantasia ou documento.
  */
-export async function osDoTecnico(u: UsuarioTecnico, opts: { tecnicoId?: string; todas?: boolean; q?: string; cliente?: string; antigas?: boolean } = {}) {
+type FiltroOsTecnico = { tecnicoId?: string; todas?: boolean; q?: string; cliente?: string; antigas?: boolean };
+
+async function filtrosDoTecnico(u: UsuarioTecnico, opts: FiltroOsTecnico) {
   const alvo = ehGerencia(u) ? opts.tecnicoId : u.id;
   const filtros: Prisma.OrdemServicoWhereInput[] = [];
   if (alvo) filtros.push(await whereDoTecnico(alvo));
@@ -54,11 +56,21 @@ export async function osDoTecnico(u: UsuarioTecnico, opts: { tecnicoId?: string;
       ...(doc.length >= 3 ? [{ documento: { contains: doc } }] : []),
     ] } });
   }
+  return filtros;
+}
+
+/** Quantas OS a lista do técnico tem com estes filtros (a tela mostra `limite` por vez). */
+export async function contarOsDoTecnico(u: UsuarioTecnico, opts: FiltroOsTecnico = {}) {
+  return prisma.ordemServico.count({ where: { AND: await filtrosDoTecnico(u, opts) } });
+}
+
+/** `limite`: quantas OS trazer (padrão 200). */
+export async function osDoTecnico(u: UsuarioTecnico, opts: FiltroOsTecnico & { limite?: number } = {}) {
   const sentido = opts.antigas ? "asc" : "desc";
   return prisma.ordemServico.findMany({
-    where: { AND: filtros },
-    orderBy: [{ entrada: sentido }, { numero: sentido }],
-    take: 200,
+    where: { AND: await filtrosDoTecnico(u, opts) },
+    orderBy: [{ entrada: sentido }, { numero: sentido }, { id: "asc" }],
+    take: opts.limite ?? 200,
     select: {
       id: true, numero: true, entrada: true, previsao: true, prioridade: true, situacao: true, tipoAtendimento: true, descricaoVisita: true,
       situacaoCfg: { select: { nome: true, cor: true } },
