@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import { confirmarEmPartes, mensagemDoLote, PARTE_INICIAL, proximaParte, type ResultadoLote } from "@/lib/financeiro/loteConciliacao";
 import { nomeDoArquivo } from "@/lib/ui/nomeDoArquivo";
+import { resumoUmPorVez, rodarUmPorVez } from "@/lib/ui/umPorVez";
 
 const feito = (parte: string[], erros: string[] = []): ResultadoLote => ({ baixadas: parte.length - erros.length, lancadas: 0, erros, feitos: parte.slice(erros.length) });
 
@@ -71,5 +72,33 @@ describe("nome do arquivo baixado com barra", () => {
     expect(nomeDoArquivo("attachment; filename=\"a.csv\"; filename*=UTF-8''relat%C3%B3rio%20de%20lucro.xlsx", "/api/x")).toBe("relatório de lucro.xlsx");
     expect(nomeDoArquivo(null, "/api/contador/baixar?empresa=1&mes=2026-11")).toBe("baixar");
     expect(nomeDoArquivo("attachment", "https://erp.exemplo.com/api/notas/9/xml")).toBe("xml");
+  });
+});
+
+describe("lote um por vez (NFS-e em massa, ciência das notas recebidas)", () => {
+  const ids = ["a", "b", "c", "d", "e", "f"];
+  it("faz todos, conta de verdade, e o resumo diz quantos deram certo e o primeiro problema", async () => {
+    const andou: number[] = [];
+    const r = await rodarUmPorVez(ids, async (id) => (id === "c" ? { ok: false, mensagem: "Cliente sem endereço" } : id === "e" ? null : { ok: true, mensagem: "ok" }), (f) => andou.push(f));
+    expect(andou).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(r).toEqual({ ok: 4, falhas: ["Cliente sem endereço", "sem resposta"], feitos: 6, total: 6, parou: "" });
+    expect(resumoUmPorVez(r, "{ok} NFS-e autorizada(s).")).toBe("4 NFS-e autorizada(s). 2 com problema: Cliente sem endereço.");
+    const tudoCerto = await rodarUmPorVez(ids, async () => ({ ok: true, mensagem: "" }), () => {});
+    expect(resumoUmPorVez(tudoCerto, "Ciência registrada em {ok} nota(s).", "Os XMLs chegam sozinhos.")).toBe("Ciência registrada em 6 nota(s). Os XMLs chegam sozinhos.");
+  });
+
+  it("erro que se repete para o lote (quando pedido), queda do servidor e item sem resposta", async () => {
+    const chamados: string[] = [];
+    const repetido = await rodarUmPorVez(ids, async (id) => { chamados.push(id); return { ok: false, mensagem: "Certificado vencido" }; }, () => {}, { pararComErros: 3 });
+    expect(chamados).toEqual(["a", "b", "c"]);
+    expect(repetido).toMatchObject({ ok: 0, feitos: 3, parou: "erros" });
+    expect(resumoUmPorVez(repetido, "Ciência registrada em {ok} nota(s).", "Depois.")).toBe("Ciência registrada em 0 nota(s). 3 com problema: Certificado vencido. Parei em 3 de 6.");
+    // o erro no último item não é "parar no meio"
+    expect((await rodarUmPorVez(["a"], async () => ({ ok: false, mensagem: "x" }), () => {}, { pararComErros: 1 })).parou).toBe("");
+    const caiu = await rodarUmPorVez(ids, async (id) => { if (id === "b") throw new Error("Failed to fetch"); return { ok: true, mensagem: "" }; }, () => {});
+    expect(caiu).toMatchObject({ ok: 5, falhas: ["Failed to fetch"], feitos: 6, parou: "" });
+    const lento = await rodarUmPorVez(ids, (id) => (id === "c" ? new Promise(() => {}) : Promise.resolve({ ok: true, mensagem: "" })), () => {}, { limiteMs: 30 });
+    expect(lento).toMatchObject({ ok: 2, feitos: 2, parou: "demorou" });
+    expect(resumoUmPorVez(lento, "{ok} NFS-e autorizada(s).")).toContain("Parei em 2 de 6: atualize a página");
   });
 });

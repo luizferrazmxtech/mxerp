@@ -251,6 +251,51 @@ describe("análise com banco", () => {
     expect(await conciliadasDoMes({ mes: "2026-08", conta: "conta-que-nao-existe", quantas: 50 })).toEqual([]);
   });
 
+  it("busca nos conciliados feita no banco: extrato inteiro, mesma regra da busca da tela, com limite e total", async () => {
+    const { buscarConciliadas, buscador, SELECT_CONCILIADA, ORDEM_CONCILIADAS } = await import("@/lib/financeiro/conciliados");
+    const joao = await prisma.pessoa.create({ data: { nome: "JOÃO DA CONCEIÇÃO LTDA", fantasia: "Açaí do João", documento: "12.345.678/0001-90" } });
+    const maria = await prisma.pessoa.create({ data: { nome: "Maria Antônia", documento: "98765432100" } });
+    await ext.importarExtrato(conta, [
+      { data: dia("2025-01-10"), valor: -1400, descricao: "PIX ENVIADO - Fornecedor Antigo", chave: "b1" },
+      { data: dia("2026-03-02"), valor: 250.5, descricao: "Pix recebido: cliente 123", chave: "b2" },
+      { data: dia("2026-03-03"), valor: -80, descricao: "Pagamento de boleto", chave: "b3" },
+      { data: dia("2026-03-04"), valor: -80.004, descricao: "TARIFA   MANUTENÇÃO/CONTA", chave: "b4" },
+      { data: dia("2026-03-05"), valor: 999, descricao: "Ted recebida", chave: "b5", contraparteDocumento: "55444333000122" },
+      { data: dia("2026-03-06"), valor: -15, descricao: "Pendente, não entra", chave: "b6" },
+      ...Array.from({ length: 12 }, (_, i) => ({ data: dia(`2024-06-${String(i + 1).padStart(2, "0")}`), valor: -(300 + i), descricao: `Aluguel galpão ${i}`, chave: `ba${i}` })),
+    ], { baixarAutomatico: false });
+    const outra = (await prisma.contaBancaria.create({ data: { nome: "CONTA DA BUSCA" } })).id;
+    await ext.importarExtrato(outra, [{ data: dia("2026-03-07"), valor: -1400, descricao: "Aluguel sala", chave: "b7" }], { baixarAutomatico: false });
+    await prisma.transacaoBancaria.updateMany({ where: { chave: { startsWith: "b" }, NOT: { chave: "b6" } }, data: { situacao: "CONCILIADA" } });
+    await prisma.transacaoBancaria.updateMany({ where: { chave: "b4" }, data: { situacao: "IGNORADA" } });
+    const id = async (chave: string) => (await prisma.transacaoBancaria.findFirstOrThrow({ where: { chave } })).id;
+    await prisma.lancamento.create({ data: { tipo: "PAGAR", descricao: "Compra de polpa (NF 55)", valor: 80, vencimento: dia("2026-03-03"), competencia: dia("2026-03-03"), categoriaId: catPagar, pessoaId: joao.id, transacaoId: await id("b3") } });
+    await prisma.lancamento.create({ data: { tipo: "RECEBER", descricao: "Venda nº 9001", valor: 250.5, vencimento: dia("2026-03-02"), competencia: dia("2026-03-02"), categoriaId: catPagar, pessoaId: maria.id, transacaoId: await id("b2") } });
+
+    // a regra de referência: a busca da tela (buscador) aplicada em TODAS as conciliadas, na ordem da lista
+    const todas = await prisma.transacaoBancaria.findMany({ where: { situacao: { in: ["CONCILIADA", "IGNORADA"] } }, select: SELECT_CONCILIADA, orderBy: ORDEM_CONCILIADAS });
+    const naTela = (q: string, filtro: (t: (typeof todas)[number]) => boolean = () => true) => {
+      const bate = buscador(q)!;
+      return todas.filter(filtro).filter((t) => bate([t.descricao, ...t.lancamentos.flatMap((l) => [l.descricao, l.pessoa?.nome, l.pessoa?.fantasia])], [Number(t.valor)], [t.contraparteDocumento, ...t.lancamentos.map((l) => l.pessoa?.documento)])).map((t) => t.id);
+    };
+    const buscas = ["joao", "JOÃO DA CONCEIÇÃO", "conceicao ltda", "acai", "antonia", "polpa nf 55", "polpa (nf", "venda n 9001", "1400", "1.400,00", "-1400", "80", "250,50", "55444333000122", "444333", "345.678", "98765", "9876", "manutencao conta", "tarifa manutenção", "galpao", "galpão 1", "aluguel", "pix", "cliente 123", "nada disso existe", "100%", "a_b", "pendente"];
+    for (const q of buscas) expect([q, (await buscarConciliadas({ q })).ids]).toEqual([q, naTela(q)]);
+    // o que o teste espera ver de fato (não só "igual à tela")
+    expect((await buscarConciliadas({ q: "joao" })).ids).toEqual([await id("b3")]); // pelo nome e pela fantasia da pessoa da conta
+    expect((await buscarConciliadas({ q: "fornecedor antigo" })).ids).toEqual([await id("b1")]); // linha de 2025, fora das "mais recentes"
+    expect((await buscarConciliadas({ q: "pendente" })).ids).toEqual([]);
+    expect((await buscarConciliadas({ q: "1400" })).ids).toEqual([await id("b7"), await id("b1")]);
+    // conta e mês escolhidos
+    expect((await buscarConciliadas({ q: "1400", conta })).ids).toEqual([await id("b1")]);
+    expect((await buscarConciliadas({ q: "aluguel", conta: outra })).ids).toEqual([await id("b7")]);
+    expect((await buscarConciliadas({ q: "aluguel", mes: "2024-06" })).ids).toEqual(naTela("aluguel", (t) => t.data.toISOString().startsWith("2024-06")));
+    // limite: vêm as mais recentes e o total achado no extrato inteiro
+    const cortada = await buscarConciliadas({ q: "aluguel", limite: 5 });
+    expect(cortada.total).toBe(13);
+    expect(cortada.ids).toEqual(naTela("aluguel").slice(0, 5));
+    expect(await buscarConciliadas({ q: "   " })).toEqual({ ids: [], total: 0 });
+  });
+
   it("a busca de ramos da tela não repete a cada abertura: só com linha nova, fila cheia ou depois de 10 minutos", async () => {
     await prisma.$executeRawUnsafe(`TRUNCATE "FavorecidoExtrato"`);
     await prisma.pessoa.create({ data: { nome: "FCRJ ORGANIZACAO CONTABIL LTDA", documento: "11222333000181" } });

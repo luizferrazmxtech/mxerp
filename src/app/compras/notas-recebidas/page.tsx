@@ -5,11 +5,12 @@ import { prisma } from "@/lib/db";
 import { temCertificadoServidor } from "@/lib/fiscal/certificado";
 import { lojaAtual } from "@/lib/empresa/atual";
 import { aguardandoXml, diasParaManifestar, estadoDfe, MANIFESTACOES, MAX_TENTATIVAS_XML, PRAZO_MANIFESTACAO_DIAS, semConclusiva, type TipoManifestacao } from "@/lib/fiscal/dfe";
-import { baixarXmlAcao, baixarXmlsPendentesAcao, cienciaEmLoteAcao, manifestarAcao, sincronizarDfeAcao } from "@/lib/fiscal/acoesDfe";
+import { baixarXmlAcao, baixarXmlsPendentesAcao, cienciaDaNotaAcao, manifestarAcao, notasSemCienciaAcao, sincronizarDfeAcao } from "@/lib/fiscal/acoesDfe";
 import { configContador } from "@/lib/contador/contador";
 import { brl, data, dataHora } from "@/lib/ui/format";
 import { Bloco, Pagina, Pilula, RodapeLista } from "@/components/ui/Pagina";
 import Resumo from "@/components/ui/Resumo";
+import BotaoUmPorVez from "@/components/ui/BotaoUmPorVez";
 import BotaoAcao from "@/components/BotaoAcao";
 import { cadaPalavra, contem } from "@/lib/busca/palavras";
 
@@ -97,7 +98,8 @@ export default async function NotasRecebidas({ searchParams }: { searchParams: P
       <Bloco icone="atualizar" titulo={<>Busca automática <b>por CNPJ</b></>} corpo="p-0"
         subtitulo="De hora em hora o agendador consulta a SEFAZ para cada loja com certificado A1, dá a ciência (se ligada) e pede os XMLs que faltam."
         acoes={<div className="flex flex-wrap gap-2">
-          {!!semManif && <BotaoAcao acao={cienciaEmLoteAcao} campos={{}} rotulo={`Dar ciência em ${Math.min(semManif, 20)} nota(s)`} secundario />}
+          {!!semManif && <BotaoUmPorVez listar={notasSemCienciaAcao} cada={cienciaDaNotaAcao} secundario rotulo={`Dar ciência em ${Math.min(semManif, 20)} nota(s)`}
+            titulo="Dando ciência…" unidade="notas" resumo="Ciência registrada em {ok} nota(s)." depois="Os XMLs completos chegam sozinhos nas próximas buscas." vazio="Nenhuma nota sem manifestação" />}
           {!!nXml && <BotaoAcao acao={baixarXmlsPendentesAcao} campos={{}} rotulo="Pedir XMLs agora" secundario />}
         </div>}>
         <table className="tabela">
