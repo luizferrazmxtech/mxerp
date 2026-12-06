@@ -12,6 +12,7 @@ import { prisma } from "@/lib/db";
 import { conferirPixDaVenda, pixPagSeguroAtivo } from "@/lib/pagseguro/pagseguro";
 import { pixInterAtivo, receberVendaPeloPix } from "@/lib/financeiro/pixInter";
 import { lojaAtual, nomeLoja, MSG_SEM_BALCAO } from "@/lib/empresa/atual";
+import { emitirNotaVenda } from "@/lib/fiscal/emissao";
 
 /**
  * Confere a empresa antes de mexer no caixa: a loja atual precisa fazer venda balcão e, quando a tela mandou a
@@ -121,4 +122,30 @@ export async function movimentarCaixaAcao(_: ResultadoSimples, form: FormData): 
   revalidatePath("/pdv");
   const volta = String(form.get("voltar") || "");
   redirect(volta.startsWith("/") && !volta.startsWith("//") ? volta : "/pdv");
+}
+
+export type ResultadoNfce = { ok: boolean; mensagem: string; notaId?: string };
+
+/**
+ * Fim da venda no PDV, botão "Imprimir NFC-e": devolve a NFC-e autorizada da venda para imprimir;
+ * se ainda não tem, emite agora (mesmas regras da tela da venda).
+ */
+export async function nfceParaImprimir(vendaId: string): Promise<ResultadoNfce> {
+  await exigirUsuario(["ADMIN", "GERENTE", "OPERADOR", "CAIXA"]);
+  try {
+    // findFirst passa pelo filtro de empresa: venda de outra empresa não é achada
+    const venda = await prisma.venda.findFirst({ where: { id: vendaId }, select: { id: true } });
+    if (!venda) return { ok: false, mensagem: "Venda não encontrada nesta empresa" };
+    const ja = await prisma.notaFiscal.findFirst({ where: { origemTipo: "VENDA", origemId: vendaId, modelo: "NFCE", status: "AUTORIZADA" }, select: { id: true, numero: true } });
+    if (ja) return { ok: true, mensagem: `NFC-e ${ja.numero} já autorizada.`, notaId: ja.id };
+    const n = await emitirNotaVenda(vendaId, 65);
+    revalidatePath(`/vendas/${vendaId}`);
+    revalidatePath("/vendas/balcao");
+    return n.status === "AUTORIZADA"
+      ? { ok: true, mensagem: `NFC-e ${n.numero} autorizada.`, notaId: n.id }
+      : { ok: false, mensagem: `NFC-e ${n.numero} ${n.status.toLowerCase()}: ${n.motivo ?? ""}`, notaId: n.id };
+  } catch (e) {
+    revalidatePath(`/vendas/${vendaId}`);
+    return { ok: false, mensagem: e instanceof Error ? e.message : "Erro ao emitir a NFC-e" };
+  }
 }
