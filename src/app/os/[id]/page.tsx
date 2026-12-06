@@ -175,6 +175,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
             <CopiarLink url={link} menu />
             <div className="mt-1 border-t px-3 pt-1.5 pb-0.5 text-[11px] font-semibold uppercase text-slate-400">Imprimir</div>
             <a href={`${base}/imprimir`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="imprimir" size={15} /> OS do cliente (fotos e tempo)</a>
+            <a href={`${base}/etiqueta`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="imprimir" size={15} /> Etiqueta 10x15 (térmica)</a>
             {imprimeAdmin && <>
               <div className="mt-1 border-t px-3 pt-1.5 pb-0.5 text-[11px] font-semibold uppercase text-slate-400">Administrativa (uso interno)</div>
               <a href={`${base}/imprimir?modo=completa`} target="_blank" className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="imprimir" size={15} /> OS administrativa</a>
