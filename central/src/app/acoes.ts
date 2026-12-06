@@ -7,6 +7,7 @@ import { exigirAdmin } from "@/lib/auth";
 import { pedir } from "@/lib/tarefas";
 import { ler, salvar } from "@/lib/config";
 import { diaSP } from "@/lib/datas";
+import { REGUA_PADRAO } from "@/lib/regua";
 import { cancelarBoleto, emitirBoleto, registrarWebhook, salvarInter, testarInter, atualizarBoleto } from "@/lib/inter";
 import { salvarSmtp, enviarEmail } from "@/lib/email";
 import { processar } from "@/lib/faturas";
@@ -213,9 +214,14 @@ export async function salvarGeral(f: FormData) {
   await exigirAdmin();
   const geral = await ler("geral");
   await salvar("geral", { ...geral, urlPublica: txt(f, "urlPublica").replace(/\/+$/, ""), nomeEmpresa: txt(f, "nomeEmpresa") || "MXTECH", multaPct: num(f, "multaPct"), jurosMesPct: num(f, "jurosMesPct") });
+  // campo vazio volta ao padrão; 0 vale onde a tela diz que desliga (aviso antes e só consulta)
+  const dias = (nome: keyof typeof REGUA_PADRAO, minimo: number) => {
+    const v = Math.trunc(num(f, nome));
+    return txt(f, nome) === "" || !Number.isFinite(v) || v < minimo ? REGUA_PADRAO[nome] : v;
+  };
   await salvar("regua", {
-    diasAviso: Math.trunc(num(f, "diasAviso")) || 5, diasLeitura: Math.trunc(num(f, "diasLeitura")) || 10,
-    diasBloqueio: Math.trunc(num(f, "diasBloqueio")) || 30, diasAntecedencia: Math.trunc(num(f, "diasAntecedencia")) || 10,
+    diasAvisoAntes: dias("diasAvisoAntes", 0), diasAviso: dias("diasAviso", 1), diasLeitura: dias("diasLeitura", 0),
+    diasBloqueio: dias("diasBloqueio", 1), diasAntecedencia: dias("diasAntecedencia", 1),
   });
   voltar("/configuracoes", { ok: "Salvo" });
 }

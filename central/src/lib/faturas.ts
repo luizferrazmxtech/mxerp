@@ -3,6 +3,7 @@ import { ler } from "./config";
 import { competenciaDe, dataBR, diaSP, moeda, proximaCompetencia, somarDias, vencimentoDe } from "./datas";
 import { emitirBoleto, pdfBoleto, sincronizarBoletos, type ClienteInter, clienteInter } from "./inter";
 import { enviarEmail } from "./email";
+import { pagarAte, type Regua } from "./regua";
 
 export const valorDoCliente = (c: { valorMensal: unknown; plano: { valorMensal: unknown } | null }) => Number(c.valorMensal ?? c.plano?.valorMensal ?? 0);
 
@@ -66,6 +67,19 @@ async function mandar(faturaId: string, lembrete: string | null, cliente: Client
   });
 }
 
+/** Texto do lembrete por e-mail (no vencimento e depois a cada 5 dias), com a data em que o sistema trava. Pura, para testar. */
+export function textoLembrete(vencimento: Date, hoje: Date, regua: Regua) {
+  const atraso = Math.round((hoje.getTime() - vencimento.getTime()) / 86400000);
+  const p = pagarAte(vencimento, regua);
+  const efeito = p.etapa === "BLOQUEADO" ? "o bloqueio do sistema" : "que o sistema fique só para consulta";
+  const falta = Math.round((p.data.getTime() - hoje.getTime()) / 86400000);
+  if (falta < 0) return `A mensalidade abaixo está em aberto há ${atraso} dia(s) e o sistema está ${p.etapa === "BLOQUEADO" ? "bloqueado" : "só para consulta"}. Pague pelo boleto ou Pix: o sistema libera sozinho em alguns minutos.`;
+  const prazo = falta === 0 ? "hoje é o último dia para pagar" : `pague até ${dataBR(p.data)}`;
+  return atraso > 0
+    ? `A mensalidade abaixo está em aberto há ${atraso} dia(s). Para evitar ${efeito}, ${prazo} pelo boleto ou Pix.`
+    : `A mensalidade abaixo vence hoje. Sem o pagamento até ${dataBR(p.data)}, ${p.etapa === "BLOQUEADO" ? "o sistema é bloqueado" : "o sistema fica só para consulta"}.`;
+}
+
 /** Rotina de hora em hora: baixa pagos, cria faturas, emite boletos, manda e-mail e lembretes. */
 export async function processar(opts: { cliente?: ClienteInter | null; hoje?: Date } = {}) {
   const hoje = opts.hoje ?? diaSP();
@@ -77,6 +91,7 @@ export async function processar(opts: { cliente?: ClienteInter | null; hoje?: Da
     res.erros.push(...(s?.erros ?? []));
   }
   res.criadas = await gerarFaturas(hoje);
+  const regua = await ler("regua");
   const abertas = await prisma.fatura.findMany({ where: { situacao: "ABERTA", cliente: { situacao: "ATIVO" } }, orderBy: { vencimento: "asc" } });
   for (const f of abertas) {
     try {
@@ -92,8 +107,7 @@ export async function processar(opts: { cliente?: ClienteInter | null; hoje?: Da
         res.emails++;
       } else if (atual.emailEnviadoEm && f.vencimento <= hoje && (!atual.lembreteEm || atual.lembreteEm < somarDias(hoje, -5))) {
         // no vencimento e depois a cada 5 dias enquanto estiver em aberto
-        const atraso = Math.round((hoje.getTime() - f.vencimento.getTime()) / 86400000);
-        await mandar(f.id, atraso > 0 ? `A mensalidade abaixo está em aberto há ${atraso} dia(s). Para evitar o bloqueio do sistema, pague pelo boleto ou Pix.` : "A mensalidade abaixo vence hoje.", inter);
+        await mandar(f.id, textoLembrete(f.vencimento, hoje, regua), inter);
         await prisma.fatura.update({ where: { id: f.id }, data: { lembreteEm: new Date() } });
         res.lembretes++;
       }
