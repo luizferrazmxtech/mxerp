@@ -79,7 +79,7 @@ em índices, rode `./vps/mxerp.sh diagnostico zerar` e olhe de novo depois de um
 Esperar sem sinal nenhum parece travamento. O que já existe e deve ser usado em tela ou ação nova que demore:
 
 - **Trocar de tela por um link**: nada a fazer. `ProgressoNavegacao` mostra a faixa fina no topo depois de 120 ms e a
-  barra "Abrindo a tela…" depois de 700 ms, em qualquer `Link` do sistema (`components/Link`).
+  barra "Carregando dados…" depois de 700 ms, em qualquer `Link` do sistema (`components/Link`).
 - **Lista grande que precisa aparecer inteira** (sem páginas): mande a primeira parte com a tela e busque o resto em
   partes, com `BarraProgresso` mostrando a conta de verdade ("400 de 1.189 linhas"). Modelo: mês inteiro da aba
   Conciliados (`TabelaConciliados` + rota `financeiro/conciliacao/conciliados`). Continue a partir da última linha

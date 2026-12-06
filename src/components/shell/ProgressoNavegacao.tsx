@@ -32,7 +32,7 @@ export default function ProgressoNavegacao() {
         <div className="pointer-events-none fixed inset-x-0 top-3 z-[60] flex justify-center px-3 no-print" aria-live="polite">
           <div className="w-full max-w-md shadow-lg">
             <BarraCarregando
-              titulo="Abrindo a tela…"
+              titulo="Carregando dados…"
               segundos={6}
               etapas={[
                 { ate: 40, texto: "Buscando os dados…" },
