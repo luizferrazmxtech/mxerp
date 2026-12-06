@@ -234,7 +234,7 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
         <Suspenso classe="btn-sec" botao={<><Icone nome="ajustes" size={15} /> Mais ações <Icone nome="abaixo" size={13} /></>}>
           <LinkSuspenso href={urlCom(base, sp, { acao: "nfse", v: "lista" })} icone="notas">Gerar NFS-e</LinkSuspenso>
           <LinkSuspenso href={urlCom(base, sp, { acao: "imprimir", v: "lista" })} icone="imprimir">Imprimir</LinkSuspenso>
-          <a href={urlCom("/api/os/exportar", filtros, {})} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="exportar" size={15} /> Exportar</a>
+          <a data-baixar="a planilha" href={urlCom("/api/os/exportar", filtros, {})} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="exportar" size={15} /> Exportar</a>
           <LinkSuspenso href={urlCom(base, sp, { acao: "situacoes", v: "lista" })} icone="atualizar">Alterar situação</LinkSuspenso>
           {podeJuntar && <LinkSuspenso href={urlCom(base, sp, { acao: "juntar", v: "lista" })} icone="copiar">Juntar OS</LinkSuspenso>}
           <LinkSuspenso href={urlCom(base, sp, { acao: "excluir", v: "lista" })} icone="excluir">Excluir</LinkSuspenso>

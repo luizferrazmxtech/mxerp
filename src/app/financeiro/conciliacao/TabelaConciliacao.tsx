@@ -2,7 +2,11 @@
 
 import Link from "@/components/Link";
 import { Fragment, useEffect, useMemo, useState } from "react";
+import { useRouter } from "next/navigation";
 import Icone from "@/components/Icone";
+import { BarraProgresso } from "@/components/ui/BarraCarregando";
+import { confirmarEmPartes, PARTE_INICIAL } from "@/lib/financeiro/loteConciliacao";
+import { navegando } from "@/lib/ui/navegando";
 import type { LinhaAnalise, Nivel, Urgencia } from "@/lib/financeiro/conciliacao";
 import { buscarRamosAcao, confirmarLote, ignorarLote, informarCnpjFavorecido, juntarLinhas, type ContaAberta, type ItemLote } from "./actions";
 import BuscaContas, { Somatoria } from "./BuscaContas";
@@ -54,6 +58,8 @@ export default function TabelaConciliacao({ linhas: recebidas, categorias, centr
   const [msg, setMsg] = useState<{ ok: boolean; mensagem: string } | null>(null);
   const [pendente, setPendente] = useState(false);
   const [linhaPendente, setLinhaPendente] = useState<string | null>(null);
+  const [andamento, setAndamento] = useState<{ feito: number; total: number } | null>(null);
+  const router = useRouter();
   const [cnpjs, setCnpjs] = useState<Record<string, string>>({});
   const [variasAberta, setVariasAberta] = useState<string | null>(null);
   const [juntar, setJuntar] = useState(false);
@@ -94,18 +100,19 @@ export default function TabelaConciliacao({ linhas: recebidas, categorias, centr
    * Roda a ação e libera os botões assim que ela responde. Antes ficava numa transição que só terminava quando a tela
    * inteira recarregava (a análise do extrato), e o botão ficava em "Conciliando…" com a conta já baixada (Luiz, 01/12).
    */
-  async function rodar(fn: () => Promise<{ ok: boolean; mensagem: string; feitos?: string[] } | null>, linha?: string) {
+  async function rodar(fn: () => Promise<{ ok: boolean; mensagem: string; feitos?: string[] } | null>, linha?: string, limiteMs = 90000) {
     setLinhaPendente(linha ?? null);
     setPendente(true);
     let espera: ReturnType<typeof setTimeout> | undefined;
     try {
-      const demorou = new Promise<{ ok: boolean; mensagem: string }>((ok) => {
-        espera = setTimeout(() => ok({ ok: false, mensagem: "O servidor está demorando para responder. Atualize a página (F5) em instantes para ver o que já foi conciliado." }), 90000);
+      const demorou = new Promise<{ ok: boolean; mensagem: string; feitos?: string[] }>((ok) => {
+        if (limiteMs) espera = setTimeout(() => ok({ ok: false, mensagem: "O servidor está demorando para responder. Atualize a página (F5) em instantes para ver o que já foi conciliado." }), limiteMs);
       });
-      const r = await Promise.race([fn(), demorou]);
+      const r = limiteMs ? await Promise.race([fn(), demorou]) : await fn();
       setMsg(r);
       setMarcadas(new Set());
-      if (r && "feitos" in r && r.feitos?.length) setResolvidas((s) => new Set([...s, ...r.feitos!]));
+      const feitos = r?.feitos;
+      if (feitos?.length) setResolvidas((s) => new Set([...s, ...feitos]));
       if (r?.ok) { setJuntar(false); setContaJuntar([]); setDeixarRestante(false); setVariasAberta(null); }
     } catch (e) {
       setMsg({ ok: false, mensagem: e instanceof Error ? e.message : "Falha ao falar com o servidor. Atualize a página e tente de novo." });
@@ -116,7 +123,29 @@ export default function TabelaConciliacao({ linhas: recebidas, categorias, centr
     }
   }
 
-  if (!linhas.length) return <p className="cartao p-4 text-sm text-slate-600">Nada pendente com este filtro.</p>;
+  /**
+   * Lote grande vai em partes, com a conta de verdade na tela ("120 de 400 linhas"): antes era um pedido só e o botão
+   * ficava em "Conciliando…" sem dizer quanto faltava. Cada parte tem o próprio limite de tempo.
+   */
+  function confirmarVarias(itens: ItemLote[]) {
+    if (itens.length <= PARTE_INICIAL) return rodar(() => confirmarLote(itens));
+    return rodar(async () => {
+      const voltar = navegando.calar(); // a barra daqui já mostra o andamento
+      try {
+        const r = await confirmarEmPartes(itens, (parte, ultima) => confirmarLote(parte, { parcial: !ultima }), (feito, total) => setAndamento({ feito, total }));
+        if (r.parou) router.refresh(); // a última parte (que atualiza a tela) não chegou a rodar
+        return r;
+      } finally { setAndamento(null); voltar(); }
+    }, undefined, 0);
+  }
+
+  if (!linhas.length) return (
+    <div className="space-y-2">
+      {/* confirmou tudo o que estava na lista: o resultado do lote continua à vista */}
+      {msg && <p className={`cartao px-4 py-2 text-[13px] ${msg.ok ? "text-emerald-700" : "text-red-700"}`}>{msg.mensagem}</p>}
+      <p className="cartao p-4 text-sm text-slate-600">Nada pendente com este filtro.</p>
+    </div>
+  );
 
   return (
     <section className="space-y-2">
@@ -140,7 +169,7 @@ export default function TabelaConciliacao({ linhas: recebidas, categorias, centr
         )}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <button type="button" className="btn-verde" disabled={pendente || !prontasMarcadas.length}
-            onClick={() => rodar(() => confirmarLote(prontasMarcadas.map(item)))}>
+            onClick={() => confirmarVarias(prontasMarcadas.map(item))}>
             <Icone nome="confirmado" size={15} /> {pendente && !linhaPendente ? "Conciliando…" : `Confirmar ${prontasMarcadas.length || ""} selecionada${prontasMarcadas.length === 1 ? "" : "s"}`}
           </button>
           <button type="button" className="btn-sec" disabled={pendente || !marcadas.size}
@@ -148,7 +177,14 @@ export default function TabelaConciliacao({ linhas: recebidas, categorias, centr
             Ignorar selecionadas
           </button>
         </div>
-        {msg && <p className={`w-full text-[13px] ${msg.ok ? "text-emerald-700" : "text-red-700"}`}>{msg.mensagem}</p>}
+        {andamento && (
+          <div className="w-full">
+            <BarraProgresso titulo="Conciliando…" feito={andamento.feito} total={andamento.total} unidade="linhas">
+              <p className="text-[12px] text-slate-600">Pode deixar a tela aberta: o que já foi conciliado fica gravado mesmo se a internet cair.</p>
+            </BarraProgresso>
+          </div>
+        )}
+        {msg && !andamento && <p className={`w-full text-[13px] ${msg.ok ? "text-emerald-700" : "text-red-700"}`}>{msg.mensagem}</p>}
       </div>
 
       {juntar && mesmoTipo && (() => {

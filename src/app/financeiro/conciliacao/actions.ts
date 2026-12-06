@@ -8,6 +8,7 @@ import { sincronizarInter } from "@/lib/financeiro/inter";
 import { analisarExtrato, aprenderRegra, buscarRamos, ehDinheiro, ehPix, limparAnaliseConciliacao, tirarDaAnaliseGuardada } from "@/lib/financeiro/conciliacao";
 import { normalizar } from "@/lib/migracao/planilha";
 import { sincronizarBoletos } from "@/lib/financeiro/boletos";
+import { mensagemDoLote, type ResultadoLote } from "@/lib/financeiro/loteConciliacao";
 
 export type Estado = { ok: boolean; mensagem: string; feitos?: string[] } | null;
 const str = (x: FormDataEntryValue | null) => String(x ?? "").trim();
@@ -57,11 +58,12 @@ export type ItemLote = {
 
 /**
  * Confirma várias linhas de uma vez (ou uma só, pelo botão da linha). Cada linha numa transação: uma que falhe
- * (já conciliada por outra pessoa, conta já baixada) não desfaz as outras.
+ * (já conciliada por outra pessoa, conta já baixada) não desfaz as outras. Com `parcial`, é uma parte de um lote
+ * maior que a tela está enviando aos poucos (lib/financeiro/loteConciliacao).
  */
-export async function confirmarLote(itens: ItemLote[]): Promise<Estado> {
+export async function confirmarLote(itens: ItemLote[], opts: { parcial?: boolean } = {}): Promise<{ ok: boolean; mensagem: string } & ResultadoLote> {
   await exigirUsuario(["ADMIN", "GERENTE"]);
-  if (!Array.isArray(itens) || !itens.length) return { ok: false, mensagem: "Marque ao menos uma linha" };
+  if (!Array.isArray(itens) || !itens.length) return { ok: false, mensagem: "Marque ao menos uma linha", baixadas: 0, lancadas: 0, erros: [], feitos: [] };
   let baixadas = 0, lancadas = 0;
   const erros: string[] = [];
   const feitos: string[] = [], contasBaixadas: string[] = [];
@@ -88,11 +90,12 @@ export async function confirmarLote(itens: ItemLote[]): Promise<Estado> {
       erros.push(e instanceof Error ? e.message : String(e));
     }
   }
-  const partes = [baixadas && `${baixadas} conta${baixadas > 1 ? "s" : ""} baixada${baixadas > 1 ? "s" : ""}`, lancadas && `${lancadas} lançamento${lancadas > 1 ? "s" : ""} avulso${lancadas > 1 ? "s" : ""}`].filter(Boolean).join(" e ");
   // regra aprendida num avulso muda a sugestão das outras linhas: aí refaz a análise; senão só tira as linhas resolvidas
   if (lancadas) limparAnaliseConciliacao(); else await tirarDaAnaliseGuardada(feitos, contasBaixadas);
-  revalidatePath("/financeiro/conciliacao"); revalidatePath("/financeiro");
-  return { ok: !erros.length, mensagem: `${partes || "Nada conciliado"}.${erros.length ? ` ${erros.length} com erro: ${[...new Set(erros)].slice(0, 2).join("; ")}` : ""}`, feitos };
+  // lote grande chega em partes (a tela mostra "120 de 400 linhas"): só a última manda a tela se atualizar, senão
+  // cada parte refaria a lista inteira
+  if (!opts?.parcial) { revalidatePath("/financeiro/conciliacao"); revalidatePath("/financeiro"); }
+  return { ok: !erros.length, mensagem: mensagemDoLote({ baixadas, lancadas, erros }), baixadas, lancadas, erros, feitos };
 }
 
 export async function ignorarLote(ids: string[]): Promise<Estado> {

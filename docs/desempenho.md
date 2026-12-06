@@ -105,8 +105,21 @@ em índices, rode `./vps/mxerp.sh diagnostico zerar` e olhe de novo depois de um
 
 Esperar sem sinal nenhum parece travamento. O que já existe e deve ser usado em tela ou ação nova que demore:
 
-- **Trocar de tela por um link**: nada a fazer. `ProgressoNavegacao` mostra a faixa fina no topo depois de 120 ms e a
-  barra "Carregando dados…" depois de 700 ms, em qualquer `Link` do sistema (`components/Link`).
+- **Qualquer espera pelo servidor**: nada a fazer. `ProgressoNavegacao` (na raiz do sistema) mostra a faixa fina no
+  topo depois de 120 ms e a barra com texto depois de 700 ms. Ele cobre sozinho:
+  - links (`components/Link`), buscas e filtros (formulário GET) e trocas de tela feitas pelo programa
+    (`router.push`, `router.refresh`): barra "Carregando dados…";
+  - ações do servidor (gravar, importar, emitir, sincronizar): barra "Processando…". Só conta a ação que veio de um
+    clique, tecla ou envio nos últimos 2 s; consulta automática (o Pix do PDV perguntando se pagou) não acende nada.
+- **Arquivo gerado na hora** (planilha, exportação, .zip): ponha `data-baixar="a planilha"` no link. O arquivo é
+  buscado com a barra "Gerando a planilha…" e salvo no fim; sem isso o navegador fica parado até o servidor terminar.
+  Arquivo que já existe pronto (anexo, XML, PDF de boleto) não precisa.
+- **Ação em lote** (várias linhas de uma vez): envie em partes e mostre a conta de verdade com `BarraProgresso`.
+  Modelo: confirmar várias linhas na conciliação (`confirmarEmPartes` em `lib/financeiro/loteConciliacao`): a
+  primeira parte é pequena para a barra andar logo, o tamanho se ajusta para cada parte levar perto de 1 s, só a
+  última manda a tela se atualizar, e se uma parte falhar o que já foi feito continua feito.
+- **Tela que já mostra o próprio progresso** (os dois modelos acima, o painel das abas da conciliação): chame
+  `navegando.calar()` enquanto ele estiver na tela, para a barra geral não aparecer junto.
 - **Lista grande que precisa aparecer inteira** (sem páginas): mande a primeira parte com a tela e busque o resto em
   partes, com `BarraProgresso` mostrando a conta de verdade ("400 de 1.189 linhas"). Modelo: mês inteiro da aba
   Conciliados (`TabelaConciliados` + rota `financeiro/conciliacao/conciliados`). Continue a partir da última linha

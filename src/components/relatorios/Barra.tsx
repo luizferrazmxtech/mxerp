@@ -28,8 +28,8 @@ export function BarraRelatorio({ base, params, opcoes, csv }: {
         <BotaoImprimir />
         {csv && (
           <Suspenso direita classe="btn-verde" botao={<>Exportar <Icone nome="abaixo" size={13} /></>}>
-            <a href={`${csv}${csv.includes("?") ? "&" : "?"}formato=xlsx`} className="block px-3 py-[7px] hover:bg-slate-100">Excel (.xlsx)</a>
-            <a href={csv} className="block px-3 py-[7px] hover:bg-slate-100">CSV</a>
+            <a data-baixar="a planilha" href={`${csv}${csv.includes("?") ? "&" : "?"}formato=xlsx`} className="block px-3 py-[7px] hover:bg-slate-100">Excel (.xlsx)</a>
+            <a data-baixar="o arquivo CSV" href={csv} className="block px-3 py-[7px] hover:bg-slate-100">CSV</a>
             <p className="border-t px-3 py-[7px] text-[12px] text-slate-500">Para PDF com os gráficos, use Imprimir e escolha “Salvar como PDF”.</p>
           </Suspenso>
         )}

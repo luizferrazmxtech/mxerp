@@ -95,7 +95,7 @@ export default async function Produtos({ searchParams }: { searchParams: Promise
         maisAcoes={<>
           <LinkSuspenso href="/produtos/importar" icone="importar">Importar</LinkSuspenso>
           <LinkSuspenso href="/produtos/importar?origem=nfe" icone="notas">Importar de notas fiscais de vendas</LinkSuspenso>
-          <a href={urlCom("/api/itens/exportar", filtros, {})} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="exportar" size={15} /> Exportar cadastros</a>
+          <a data-baixar="a planilha" href={urlCom("/api/itens/exportar", filtros, {})} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="exportar" size={15} /> Exportar cadastros</a>
           <LinkSuspenso href={urlCom("/produtos", sp, { acao: "valores" })} icone="valor">Ajustar valores em massa</LinkSuspenso>
           <LinkSuspenso href={urlCom("/produtos", sp, { acao: "massa" })} icone="ajustes">Ajustar produtos em massa</LinkSuspenso>
           <LinkSuspenso href={urlCom("/produtos", sp, { acao: "etiquetas" })} icone="etiqueta">Gerar etiquetas</LinkSuspenso>
