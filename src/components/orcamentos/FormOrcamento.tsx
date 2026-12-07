@@ -177,8 +177,8 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
         </table>
       </div>
       <div className="flex flex-wrap gap-2 p-3"><button type="button" className="btn-sec" onClick={() => set("produtos", [...d.produtos, novoProduto()])}><Icone nome="mais" size={14} /> Adicionar produto</button>
-        <button type="button" className="btn-sec" title={os ? "Item digitado na hora, sem cadastro e sem estoque: serve para mandar ao cliente como orçamento de conclusão; a OS só conclui depois de trocar pelo produto cadastrado" : "Item digitado na hora, sem cadastro de produto e sem movimentar estoque"} onClick={() => set("produtos", [...d.produtos, { ...novoProduto(), avulso: true, unidade: "UN" }])}><Icone nome="mais" size={14} /> Adicionar item avulso</button></div>
-      {os && d.produtos.some((l) => l.avulso) && <p className="mx-3 mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-800">Esta OS tem item avulso: pode ser enviada ao cliente como orçamento, mas só pode ser concluída ou faturada depois de trocar cada item avulso pelo produto cadastrado.</p>}
+        <button type="button" className="btn-sec" title="Item digitado na hora, sem cadastro de produto e sem movimentar estoque" onClick={() => set("produtos", [...d.produtos, { ...novoProduto(), avulso: true, unidade: "UN" }])}><Icone nome="mais" size={14} /> Adicionar item avulso</button></div>
+      {os && d.produtos.some((l) => l.avulso) && <p className="mx-3 mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-800">Esta OS tem item avulso: conclui e fatura normalmente, sem mexer no estoque. Só a NF-e das peças pede trocar o item avulso pelo produto cadastrado (a NFS-e dos serviços sai normal).</p>}
     </Bloco>
   );
 

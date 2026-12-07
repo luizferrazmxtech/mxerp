@@ -377,8 +377,6 @@ export async function emitirNfseOs(osId: string, deps: DependenciasNfse = {}) {
     include: { cliente: true, servicos: { include: { servico: true } }, produtos: { select: { subtotal: true } }, equipamentos: { orderBy: { ordem: "asc" } } },
   });
   if (!["CONCLUIDA", "FATURADA"].includes(os.situacao)) throw new FiscalError("Conclua ou fature a OS antes de emitir a NFS-e");
-  const avulso = await bloqueioAvulsoOs(prisma, osId, "emitir a NFS-e");
-  if (avulso) throw new FiscalError(avulso);
   return emitirNfse({
     // os serviços podem ser faturados por outra empresa do grupo (ex.: VFX): a NFS-e sai pelo CNPJ/certificado dela
     origemTipo: "OS", origemId: osId, empresaId: empresaDosServicos(os) ?? os.empresaId, rotulo: "OS", referencia: `OS ${os.numero}`, cliente: os.cliente, servicos: os.servicos,

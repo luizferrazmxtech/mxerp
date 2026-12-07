@@ -10,7 +10,8 @@ export const CODIGO_AVULSO = "ITEM-AVULSO";
 export async function produtoAvulsoId(tx: Tx) {
   const p = await tx.produto.upsert({
     where: { codigo: CODIGO_AVULSO },
-    update: {},
+    // conserta o produto de sistema se alguém (importação, ajuste em lote) mudou: item avulso nunca controla estoque
+    update: { controlaEstoque: false, vendePdv: false, ativo: false },
     create: { codigo: CODIGO_AVULSO, nome: "Item avulso", unidade: "UN", controlaEstoque: false, vendePdv: false, ativo: false },
     select: { id: true },
   });
@@ -21,10 +22,10 @@ export async function produtoAvulsoId(tx: Tx) {
 export const nomeItem = (l: { descricao?: string | null; produto: { nome: string } }) => l.descricao?.trim() || l.produto.nome;
 
 /**
- * OS com item avulso serve como orçamento de conclusão, mas não pode ser concluída/faturada (nem gerar nota ou conta):
- * devolve a mensagem de bloqueio quando a OS ainda tem item avulso, ou null.
+ * Item avulso não tem NCM nem dados fiscais: a NF-e das peças da OS recusa enquanto houver item avulso.
+ * Devolve a mensagem de bloqueio, ou null. (Concluir/faturar a OS com item avulso é permitido desde 07/12/2026.)
  */
-export async function bloqueioAvulsoOs(tx: Tx, osId: string, acao = "concluir ou faturar a OS") {
+export async function bloqueioAvulsoOs(tx: Tx, osId: string, acao = "emitir a nota") {
   const avulsos = await tx.osItemProduto.findMany({
     where: { osId, OR: [{ descricao: { not: null } }, { produto: { codigo: CODIGO_AVULSO } }] },
     select: { descricao: true }, orderBy: [{ ordem: "asc" }, { createdAt: "asc" }],
