@@ -14,7 +14,7 @@ import { divisaoOs, empresaDosServicos, servicosPorParcela, valorServicos } from
 import { chaveDoc, numeroEmUso, proximoDocLivre, subirSequencia } from "@/lib/sequencia";
 import { parseDia, periodoDia } from "@/lib/datas";
 import { descontoLinha, lerNumero, linhasProdutos, subtotalProduto, subtotalServico } from "@/lib/orcamentos/tipos";
-import { bloqueioAvulsoOs, produtoAvulsoId } from "@/lib/itens/avulso";
+import { produtoAvulsoId } from "@/lib/itens/avulso";
 import { dataLocalSP, rotuloTipoAtendimento, totaisOs, type DadosOs } from "@/lib/os/tipos";
 import { aposExcluirOs, aposMudarOs } from "@/lib/agenda/google";
 import { estadoEstoque } from "@/lib/os/os";
@@ -148,22 +148,12 @@ export async function aplicar(tx: Tx, osId: string, de: EstadoEstoque, para: Sit
   opts: { refazerItens?: () => Promise<void>; refazerFinanceiro?: boolean; permitirNegativo?: boolean; forcar?: boolean; usuarioId?: string; usuarioNome?: string }) {
   const temLanc = await temContas(tx, "OS", osId);
   const novo = estadoDe(para.estoque);
-  // item avulso: a OS vale como orçamento de conclusão, mas não conclui/fatura (nem lança estoque ou contas) até trocar pelo produto cadastrado
-  const finaliza = novo === "BAIXADO" || para.financeiro;
-  const avancando = (novo === "BAIXADO" && de !== "BAIXADO") || (para.financeiro && !temLanc);
-  if (avancando && !opts.refazerItens) {
-    const erro = await bloqueioAvulsoOs(tx, osId);
-    if (erro) throw new OsError(erro);
-  }
+  // item avulso (sem cadastro) conclui e fatura como na venda: não mexe no estoque; só a NF-e das peças recusa
   if (temLanc && (!para.financeiro || opts.refazerFinanceiro)) await cancelarRecebimentos(tx, "OS", osId, opts.forcar);
   if (opts.refazerItens || novo !== de) de = await estadoEfetivo(tx, osId, de, opts.usuarioId);
   if (opts.refazerItens) {
     await transicionarEstoque(tx, "OS", osId, de, "LIVRE", itensDoc(tx, osId), opts);
     await opts.refazerItens();
-    if (finaliza) {
-      const erro = await bloqueioAvulsoOs(tx, osId);
-      if (erro) throw new OsError(erro);
-    }
     await transicionarEstoque(tx, "OS", osId, "LIVRE", novo, itensDoc(tx, osId), opts);
   } else {
     await transicionarEstoque(tx, "OS", osId, de, novo, itensDoc(tx, osId), opts);

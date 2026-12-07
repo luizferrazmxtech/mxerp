@@ -163,7 +163,7 @@ describe("orçamentos", () => {
 
     const { osId } = await orc.gerarOsDoOrcamento(o.id, u);
     const naOs = await prisma.osItemProduto.findFirstOrThrow({ where: { osId, produtoId: itens[1].produtoId } });
-    // na OS segue avulso (orçamento de conclusão) e bloqueia concluir até trocar pelo produto cadastrado
+    // na OS segue avulso (descrição na linha)
     expect(naOs.descricao).toBe("Cabo sob medida 3m");
     expect(naOs.detalhes).toBeNull();
   });
