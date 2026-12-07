@@ -6,14 +6,14 @@ import { dataBR, dataHoraBR, diaSP, moeda } from "@/lib/datas";
 import { situacaoLicenca, ROTULO_LICENCA } from "@/lib/regua";
 import { valorDoCliente } from "@/lib/faturas";
 import { listarBackups, tamanhoLegivel } from "@/lib/backups";
-import { noAr, conferirCriando } from "@/lib/saude";
+import { estadoSistema, conferirCriando } from "@/lib/saude";
 import { naVps, urlSistema } from "@/lib/clienteZero";
 import { TIPOS, repetiveis, type TipoTarefa } from "@/lib/tarefas";
 import BotaoRepetir from "@/components/BotaoRepetir";
 import FormCliente from "@/components/FormCliente";
 import { clienteForm, planosForm } from "@/lib/formCliente";
 import TabelaFaturas from "@/components/TabelaFaturas";
-import { Pagina, Bloco, Pilula, Aviso, Campo, Abas, NoAr, Resumo } from "@/components/ui";
+import { Pagina, Bloco, Pilula, Aviso, Campo, Abas, NoAr, Resumo, VersaoSistema } from "@/components/ui";
 import Icone, { type NomeIcone } from "@/components/Icone";
 import { acaoCliente, salvarCliente, backupAgora, salvarHorarios, restaurar } from "../../acoes";
 
@@ -34,7 +34,7 @@ export default async function ClienteVer({ params, searchParams }: { params: Pro
   const repetir = aba === "tarefas" ? await repetiveis(c.tarefas) : new Set<string>();
   const regua = await ler("regua");
   const l = situacaoLicenca(c, c.faturas.filter((f) => f.situacao === "ABERTA" && f.vencimento <= hoje), hoje, regua);
-  const ar = c.situacao === "ATIVO" ? await noAr(c) : null;
+  const { ar, versao } = c.situacao === "ATIVO" ? await estadoSistema(c) : { ar: null, versao: null };
   const casa = c.interno ? await listarBackups(c.slug) : [];
   const abas = ABAS.filter(([k]) => !c.interno || ABAS_CASA.has(k));
   const acao = (nome: string, rotulo: string, cls = "btn-sec", extra?: React.ReactNode) => (
@@ -57,6 +57,7 @@ export default async function ClienteVer({ params, searchParams }: { params: Pro
           <Aviso tipo="info">Este é o sistema da própria MXTECH. Aparece aqui para você acompanhar os backups e se está no ar. Não tem plano, mensalidade nem bloqueio.</Aviso>
           <Resumo cartoes={[
             { rotulo: "Sistema", valor: <NoAr ar={ar} />, icone: "tarefas", cor: ar === false ? "vermelho" : "verde" },
+            { rotulo: "Versão", valor: <VersaoSistema ar={ar} versao={versao} />, icone: "tarefas", cor: "cinza" },
             { rotulo: "Último backup", valor: casa[0] ? dataHoraBR(casa[0].quando) : "nenhum", icone: "backup", cor: "tinta", href: `/clientes/${c.id}?aba=backups` },
             { rotulo: "Cópias guardadas", valor: casa.length, icone: "total", cor: "cinza", href: `/clientes/${c.id}?aba=backups` },
           ]} />
@@ -69,7 +70,7 @@ export default async function ClienteVer({ params, searchParams }: { params: Pro
             <div className="cartao p-4"><div className="rotulo">Cadastro</div><Pilula valor={c.situacao} /></div>
             <div className="cartao p-4"><div className="rotulo">Licença (o que o cliente vê)</div><Pilula valor={l.situacao} rotulo={ROTULO_LICENCA[l.situacao]} />{l.diasAtraso > 0 && <span className="ml-2 text-[13px]">{l.diasAtraso} dia(s) de atraso</span>}</div>
             <div className="cartao p-4"><div className="rotulo">Plano</div>{c.plano?.nome ?? "—"} · {moeda(valorDoCliente(c))}<div className="text-[12px] text-slate-500">{c.maxEmpresas ?? c.plano?.maxEmpresas} CNPJ(s) · {c.maxUsuarios ?? c.plano?.maxUsuarios} usuário(s) · vence dia {c.diaVencimento}</div></div>
-            <div className="cartao p-4"><div className="rotulo">Sistema</div><NoAr ar={ar} /></div>
+            <div className="cartao p-4"><div className="rotulo">Sistema</div><NoAr ar={ar} /><div className="mt-1"><VersaoSistema ar={ar} versao={versao} /></div></div>
           </div>
           {c.liberadoAte && c.liberadoAte >= hoje && <Aviso tipo="info">Liberado manualmente até {dataBR(c.liberadoAte)}: não passa de “aviso” mesmo com atraso.</Aviso>}
           <Bloco titulo={<>Ações do <b>cliente</b></>}>

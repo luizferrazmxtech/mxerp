@@ -17,7 +17,7 @@ const MENU: { href: string; rotulo: string; icone: NomeIcone }[] = [
 const iniciais = (nome: string) => nome.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
 
 /** Moldura igual à do MXERP: barra escura com o logo em cima e menu lateral cinza (some no celular). */
-export default function Shell({ admin, sair, children }: { admin: { nome: string; email: string }; sair: () => Promise<void>; children: React.ReactNode }) {
+export default function Shell({ admin, sair, versao, children }: { admin: { nome: string; email: string }; sair: () => Promise<void>; versao?: { nome: string; atualizadaEm: string | null }; children: React.ReactNode }) {
   const caminho = usePathname();
   const [aberto, setAberto] = useState(true);
   const [perfil, setPerfil] = useState(false);
@@ -47,6 +47,12 @@ export default function Shell({ admin, sair, children }: { admin: { nome: string
                 <div className="truncate text-xs text-slate-500">{admin.email}</div>
               </div>
               <form action={sair}><button className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-slate-100"><Icone nome="sair" /> Sair</button></form>
+              {versao && (
+                <div className="mt-1 border-t px-3 pb-1 pt-2 text-[11px] leading-tight text-slate-500" title="Versão da Central que está rodando e quando a VPS foi atualizada">
+                  <div>Versão {versao.nome}</div>
+                  {versao.atualizadaEm && <div>Atualizado em {versao.atualizadaEm}</div>}
+                </div>
+              )}
             </div>
           )}
         </div>

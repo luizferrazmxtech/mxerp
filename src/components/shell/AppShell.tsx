@@ -16,6 +16,8 @@ type Props = {
   lojas?: { id: string; nome: string; cnpj: string; atual: boolean }[];
   trocarLoja?: (form: FormData) => Promise<void>;
   sair: () => Promise<void>;
+  /** versão no ar (PR e commit) e quando a VPS foi atualizada: aparece no menu do usuário */
+  versao?: { nome: string; atualizadaEm: string | null };
   children: React.ReactNode;
 };
 
@@ -38,7 +40,7 @@ function ativo(href: string, caminho: string, busca: string) {
   return caminho === p || caminho.startsWith(p + "/");
 }
 
-export default function AppShell({ menu, usuario, empresa, lojas = [], trocarLoja, sair, children }: Props) {
+export default function AppShell({ menu, usuario, empresa, lojas = [], trocarLoja, sair, versao, children }: Props) {
   const [seletorLoja, setSeletorLoja] = useState(false);
   const caminho = usePathname();
   const busca = useSearchParams().toString();
@@ -130,6 +132,12 @@ export default function AppShell({ menu, usuario, empresa, lojas = [], trocarLoj
                 </div>
                 <Link href="/conta" onClick={() => setPerfil(false)} className="flex items-center gap-2 px-3 py-2 hover:bg-slate-100"><Icone nome="senha" /> Minha senha</Link>
                 <form action={sair}><button className="flex w-full items-center gap-2 px-3 py-2 text-left hover:bg-slate-100"><Icone nome="sair" /> Sair</button></form>
+                {versao && (
+                  <div className="mt-1 border-t px-3 pb-1 pt-2 text-[11px] leading-tight text-slate-500" title="Versão do sistema que está rodando e quando o servidor foi atualizado">
+                    <div>Versão {versao.nome}</div>
+                    {versao.atualizadaEm && <div>Atualizado em {versao.atualizadaEm}</div>}
+                  </div>
+                )}
               </div>
             )}
           </div>

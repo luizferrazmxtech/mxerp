@@ -12,6 +12,7 @@ import { licencaAtual } from "@/lib/licenca/licenca";
 import { prisma } from "@/lib/db";
 import FaixaLicenca from "@/components/licenca/FaixaLicenca";
 import ProgressoNavegacao from "@/components/shell/ProgressoNavegacao";
+import { versaoAtual, nomeVersao, quandoVersao } from "@/lib/versao";
 
 export const metadata: Metadata = {
   title: { default: "MXTECH · Gestão", template: "%s · MXTECH" },
@@ -31,6 +32,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   // empresa sem venda balcão: Balcão e Caixas saem do menu (Caixas fica enquanto houver caixa aberto para fechar)
   const balcao = empresa?.vendaBalcao ?? true;
   const caixaAberto = !balcao && (await prisma.caixaPdv.count({ where: { fechadoEm: null } })) > 0;
+  const versao = versaoAtual();
   return (
     <html lang="pt-BR">
       <head>
@@ -51,6 +53,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             lojas={lojas.map((l) => ({ id: l.id, nome: nomeLoja(l), cnpj: cnpjFmt(l.cnpj), atual: l.id === empresa?.id }))}
             trocarLoja={trocarLoja}
             sair={sair}
+            versao={{ nome: nomeVersao(versao), atualizadaEm: quandoVersao(versao.montadaEm) }}
           >
             {licenca && <FaixaLicenca l={licenca} />}
             {children}
