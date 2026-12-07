@@ -53,7 +53,7 @@ function dadosCliente(f: FormData) {
     maxEmpresas: txt(f, "maxEmpresas") ? Math.trunc(num(f, "maxEmpresas")) : null, maxUsuarios: txt(f, "maxUsuarios") ? Math.trunc(num(f, "maxUsuarios")) : null,
     diaVencimento: Math.min(28, Math.max(1, Math.trunc(num(f, "diaVencimento")) || 10)),
     inicioCobranca: new Date(`${txt(f, "inicioCobranca") || diaSP().toISOString().slice(0, 10)}T00:00:00Z`),
-    observacoes: opc(f, "observacoes"),
+    observacoes: opc(f, "observacoes"), emitirNota: f.get("emitirNota") === "on",
   };
 }
 
@@ -273,21 +273,11 @@ export async function salvarSmtpTela(f: FormData) {
 
 export async function salvarNfseTela(f: FormData) {
   await exigirAdmin();
-  const pct = (k: string) => (txt(f, k) ? num(f, k) : null);
   try {
-    const a = f.get("pfx");
-    const pfx = a instanceof File && a.size ? Buffer.from(await a.arrayBuffer()) : null;
-    const op = Math.trunc(num(f, "opSimpNac"));
-    const ap = Math.trunc(num(f, "apuracao"));
-    const nat = Math.trunc(num(f, "natureza"));
     await salvarConfigNfse({
       automatica: f.get("automatica") === "on", quando: txt(f, "quando") === "PAGAR" ? "PAGAR" : "GERAR", enviarEmail: f.get("enviarEmail") === "on",
-      ambiente: txt(f, "ambiente") === "2" ? 2 : 1, serie: Math.trunc(num(f, "serie")), numeroInicial: Math.trunc(num(f, "numeroInicial")) || 1,
-      cnpj: txt(f, "cnpj"), inscricaoMunicipal: opc(f, "inscricaoMunicipal"), enviarIm: f.get("enviarIm") === "on", codigoMunicipio: txt(f, "codigoMunicipio"),
-      telefone: opc(f, "telefone"), email: opc(f, "email"),
-      opSimpNac: op === 1 || op === 2 ? op : 3, apuracao: ap === 2 || ap === 3 ? ap : 1, pTotTribSN: pct("pTotTribSN"), regEspTrib: Math.trunc(num(f, "regEspTrib")),
-      natureza: nat === 2 || nat === 4 ? nat : 1, cTribNac: txt(f, "cTribNac"), cNBS: opc(f, "cNBS"), aliquotaIss: pct("aliquotaIss"), descricao: txt(f, "descricao"),
-      pfx, senha: txt(f, "senha") || null,
+      cnpjEmissora: txt(f, "cnpjEmissora"), serie: Math.trunc(num(f, "serie")), numeroInicial: Math.trunc(num(f, "numeroInicial")) || 1,
+      servicoId: opc(f, "servicoId"), descricao: txt(f, "descricao"),
     });
   } catch (e) { voltar("/configuracoes", { erro: msg(e) }); }
   voltar("/configuracoes", { ok: "Nota fiscal salva" });

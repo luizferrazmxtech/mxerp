@@ -12,7 +12,7 @@ const UFS = ["AC", "AL", "AM", "AP", "BA", "CE", "DF", "ES", "GO", "MA", "MG", "
 export type ClienteForm = {
   documento: string; nome: string; nomeFantasia: string | null; inscricaoEstadual: string | null; email: string; telefone: string | null;
   cep: string | null; logradouro: string | null; numero: string | null; complemento: string | null; bairro: string | null; cidade: string | null; uf: string | null;
-  planoId: string | null; valorMensal: number | null; maxEmpresas: number | null; maxUsuarios: number | null; diaVencimento: number; inicioCobranca: string; observacoes: string | null;
+  planoId: string | null; valorMensal: number | null; maxEmpresas: number | null; maxUsuarios: number | null; diaVencimento: number; inicioCobranca: string; observacoes: string | null; emitirNota?: boolean;
 };
 export type PlanoForm = { id: string; nome: string; valorMensal: number; maxEmpresas: number; maxUsuarios: number };
 
@@ -220,6 +220,7 @@ export default function FormCliente({ c, planos, novo }: { c?: ClienteForm | nul
           <Campo rotulo="Máx. CNPJs" className="col-span-1 md:col-span-1"><input name="maxEmpresas" type="number" min={1} className="campo" placeholder={v(plano?.maxEmpresas)} defaultValue={v(c?.maxEmpresas)} /></Campo>
           <Campo rotulo="Máx. usuários" className="col-span-1 md:col-span-1"><input name="maxUsuarios" type="number" min={1} className="campo" placeholder={v(plano?.maxUsuarios)} defaultValue={v(c?.maxUsuarios)} /></Campo>
           <Campo rotulo="Observações" className="col-span-2 md:col-span-4"><input name="observacoes" className="campo" defaultValue={v(c?.observacoes)} /></Campo>
+          <label className="col-span-2 flex items-center gap-2 pt-5 text-[13px] md:col-span-2" title="A nota sai pela VFX, com a configuração de Configurações › Nota fiscal"><input type="checkbox" name="emitirNota" defaultChecked={c?.emitirNota ?? false} /> <b>Emitir NFS-e</b> automática das mensalidades</label>
         </div>
       </Bloco>
     </>

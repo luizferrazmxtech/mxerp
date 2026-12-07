@@ -37,7 +37,7 @@ export default async function Faturas({ searchParams }: { searchParams: Promise<
         { rotulo: "Recebido no mês", valor: moeda(recebido), icone: "ok", cor: "verde", href: "/faturas?filtro=pagas", ativo: filtro === "pagas" },
       ]} />
       <Abas atual={filtro} itens={FILTROS.map(([k, r]) => ({ chave: k, rotulo: r, href: `/faturas?filtro=${k}` }))} />
-      <Lista total={faturas.length}><TabelaFaturas faturas={faturas} nfse={!!nfse?.certificadoCifrado} volta={`/faturas?filtro=${filtro}`} /></Lista>
+      <Lista total={faturas.length}><TabelaFaturas faturas={faturas} nfse={!!nfse} volta={`/faturas?filtro=${filtro}`} /></Lista>
     </Pagina>
   );
 }

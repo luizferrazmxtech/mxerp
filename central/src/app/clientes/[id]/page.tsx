@@ -102,7 +102,7 @@ export default async function ClienteVer({ params, searchParams }: { params: Pro
         </form>
       )}
 
-      {aba === "faturas" && !c.interno && <Bloco titulo="Mensalidades"><TabelaFaturas faturas={c.faturas.map((f) => ({ ...f, cliente: c }))} volta={`/clientes/${c.id}?aba=faturas`} semCliente nfse={!!(await ler("nfse"))?.certificadoCifrado} /></Bloco>}
+      {aba === "faturas" && !c.interno && <Bloco titulo="Mensalidades"><TabelaFaturas faturas={c.faturas.map((f) => ({ ...f, cliente: c }))} volta={`/clientes/${c.id}?aba=faturas`} semCliente nfse={!!(await ler("nfse"))} /></Bloco>}
 
       {aba === "backups" && <Backups c={c} />}
 
