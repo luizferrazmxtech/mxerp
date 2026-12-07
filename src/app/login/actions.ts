@@ -32,12 +32,15 @@ export async function entrar(_: EstadoLogin, form: FormData): Promise<EstadoLogi
     await registrarAuditoria(null, { entidade: "Login", acao: "FALHA", descricao: `Tentativa de login com senha errada para ${email.slice(0, 120)} (IP ${ip})` });
     return { erro: "E-mail ou senha incorretos" };
   }
-  // senha certa: falta o código do Google Authenticator (ou cadastrar o aplicativo, no primeiro acesso)
-  const token = await criarSessao(usuario.id, ip);
+  // Google Authenticator é opcional (decisão do Luiz, 07/12/2026): quem ativou em Minha senha ainda digita o código
+  const duasEtapas = usuario.totpAtivo && !!usuario.totpSegredo;
+  const token = await criarSessao(usuario.id, ip, { segundoFator: !duasEtapas });
   (await cookies()).set(COOKIE, token, { httpOnly: true, sameSite: "lax", secure: https, path: "/", maxAge: DURACAO_MS / 1000 });
   const destino = voltar.startsWith("/") && !voltar.startsWith("//") ? voltar : "/";
   const final = podeAcessar(usuario.papel, destino.split("?")[0]) ? destino : "/";
-  redirect(`/login/2fa?voltar=${encodeURIComponent(final)}`);
+  if (duasEtapas) redirect(`/login/2fa?voltar=${encodeURIComponent(final)}`);
+  await registrarAuditoria(usuario, { entidade: "Login", acao: "ENTRAR", descricao: `Entrou no sistema (IP ${ip})` });
+  redirect(final);
 }
 
 export async function sair() {
@@ -70,6 +73,6 @@ export async function criarPrimeiroAdmin(_: EstadoLogin, form: FormData): Promis
     return { erro: e instanceof Error ? e.message : String(e) };
   }
   const { ip, https } = await ipEProtocolo();
-  (await cookies()).set(COOKIE, await criarSessao(id, ip), { httpOnly: true, sameSite: "lax", secure: https, path: "/", maxAge: DURACAO_MS / 1000 });
-  redirect("/login/2fa?voltar=%2Fusuarios"); // o administrador também cadastra o Google Authenticator antes de entrar
+  (await cookies()).set(COOKIE, await criarSessao(id, ip, { segundoFator: true }), { httpOnly: true, sameSite: "lax", secure: https, path: "/", maxAge: DURACAO_MS / 1000 });
+  redirect("/usuarios");
 }
