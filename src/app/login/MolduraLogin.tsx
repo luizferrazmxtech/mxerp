@@ -14,7 +14,7 @@ export default function MolduraLogin({ children }: { children: React.ReactNode }
         {/* eslint-disable-next-line @next/next/no-img-element */}
         <img src="/marca/logo-escuro.svg" alt="MXTECH" className="relative h-28 w-auto self-start" />
         <div className="relative">
-          <h1 className="text-[32px] font-light leading-tight">Gestão completa da <b className="font-semibold text-marca">sua assistência</b></h1>
+          <h1 className="text-[32px] font-light leading-tight">Gestão completa da <b className="font-semibold text-marca">sua empresa</b></h1>
           <ul className="mt-6 space-y-3 text-[15px] text-slate-300">
             {DESTAQUES.map((d) => (
               <li key={d} className="flex items-center gap-3"><span className="h-2 w-2 rotate-45 rounded-[2px] bg-marca" />{d}</li>
