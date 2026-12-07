@@ -88,9 +88,11 @@ export async function usuarioDoToken(token: string | undefined | null, { ativida
     }
   }
   if (atividade && agora - c.ultimoUso > GRAVAR_USO_MS) {
-    // SQL direto: gravar pelo Prisma esqueceria todas as sessões guardadas a cada minuto de cada pessoa
+    // SQL direto: gravar pelo Prisma esqueceria todas as sessões guardadas a cada minuto de cada pessoa.
+    // Em UTC, como o Prisma grava e lê: o banco da VPS está no fuso de Brasília e now() numa coluna sem fuso gravava
+    // a hora local, 3 horas "atrás". Na leitura seguinte a sessão parecia parada havia 3 horas e caía em minutos.
     c.ultimoUso = agora;
-    await prisma.$executeRaw`UPDATE "Sessao" SET "ultimoUso" = now() WHERE id = ${c.id}`;
+    await prisma.$executeRaw`UPDATE "Sessao" SET "ultimoUso" = (now() AT TIME ZONE 'UTC') WHERE id = ${c.id}`;
   }
   return c.usuario;
 }
