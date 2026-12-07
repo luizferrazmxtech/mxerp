@@ -4,6 +4,7 @@ import { competenciaDe, dataBR, diaSP, moeda, proximaCompetencia, somarDias, ven
 import { emitirBoleto, pdfBoleto, sincronizarBoletos, type ClienteInter, clienteInter } from "./inter";
 import { enviarEmail } from "./email";
 import { pagarAte, type Regua } from "./regua";
+import { processarNotas, type DepsNfse } from "./notas";
 
 export const valorDoCliente = (c: { valorMensal: unknown; plano: { valorMensal: unknown } | null }) => Number(c.valorMensal ?? c.plano?.valorMensal ?? 0);
 
@@ -81,10 +82,10 @@ export function textoLembrete(vencimento: Date, hoje: Date, regua: Regua) {
 }
 
 /** Rotina de hora em hora: baixa pagos, cria faturas, emite boletos, manda e-mail e lembretes. */
-export async function processar(opts: { cliente?: ClienteInter | null; hoje?: Date } = {}) {
+export async function processar(opts: { cliente?: ClienteInter | null; hoje?: Date; nfse?: DepsNfse } = {}) {
   const hoje = opts.hoje ?? diaSP();
   const inter = opts.cliente !== undefined ? opts.cliente : await clienteInter();
-  const res = { criadas: 0, boletos: 0, emails: 0, lembretes: 0, pagas: 0, erros: [] as string[] };
+  const res = { criadas: 0, boletos: 0, emails: 0, lembretes: 0, pagas: 0, notas: 0, erros: [] as string[] };
   if (inter) {
     const s = await sincronizarBoletos(inter);
     res.pagas = s?.pagas ?? 0;
@@ -115,5 +116,9 @@ export async function processar(opts: { cliente?: ClienteInter | null; hoje?: Da
       res.erros.push(`${f.competencia}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
+  // NFS-e automática (Configurações › Nota fiscal), depois do boleto: um erro na nota não segura a cobrança
+  const nf = await processarNotas(hoje, opts.nfse).catch((e) => ({ notas: 0, erros: [`NFS-e: ${e instanceof Error ? e.message : String(e)}`] }));
+  res.notas = nf.notas;
+  res.erros.push(...nf.erros);
   return res;
 }
