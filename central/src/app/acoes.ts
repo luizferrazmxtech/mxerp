@@ -213,7 +213,8 @@ export async function processarAgora() {
 export async function salvarGeral(f: FormData) {
   await exigirAdmin();
   const geral = await ler("geral");
-  await salvar("geral", { ...geral, urlPublica: txt(f, "urlPublica").replace(/\/+$/, ""), nomeEmpresa: txt(f, "nomeEmpresa") || "MXTECH", multaPct: num(f, "multaPct"), jurosMesPct: num(f, "jurosMesPct") });
+  const urlPublica = txt(f, "urlPublica").replace(/\/+$/, "");
+  await salvar("geral", { ...geral, urlPublica, nomeEmpresa: txt(f, "nomeEmpresa") || "MXTECH", multaPct: num(f, "multaPct"), jurosMesPct: num(f, "jurosMesPct") });
   // campo vazio volta ao padrão; 0 vale onde a tela diz que desliga (aviso antes e só consulta)
   const dias = (nome: keyof typeof REGUA_PADRAO, minimo: number) => {
     const v = Math.trunc(num(f, nome));
@@ -223,6 +224,13 @@ export async function salvarGeral(f: FormData) {
     diasAvisoAntes: dias("diasAvisoAntes", 0), diasAviso: dias("diasAviso", 1), diasLeitura: dias("diasLeitura", 0),
     diasBloqueio: dias("diasBloqueio", 1), diasAntecedencia: dias("diasAntecedencia", 1),
   });
+  // com o Inter já conectado, o endereço público novo vai direto para o webhook (antes só ia no "Salvar e testar"
+  // do Inter, e quem salvava o endereço depois ficava com "webhook não cadastrado")
+  const inter = await ler("inter");
+  if (inter && urlPublica && (urlPublica !== geral.urlPublica || !inter.webhookMsg)) {
+    try { await registrarWebhook(urlPublica); } catch (e) { voltar("/configuracoes", { erro: `Salvo, mas o webhook do Inter falhou: ${msg(e)}` }); }
+    voltar("/configuracoes", { ok: "Salvo. Webhook do Inter cadastrado." });
+  }
   voltar("/configuracoes", { ok: "Salvo" });
 }
 
@@ -237,8 +245,9 @@ export async function salvarInterTela(f: FormData) {
   const geral = await ler("geral");
   if (geral.urlPublica) {
     try { await registrarWebhook(geral.urlPublica); } catch (e) { voltar("/configuracoes", { erro: `Inter conectado, mas o webhook falhou: ${msg(e)}` }); }
+    voltar("/configuracoes", { ok: "Banco Inter conectado e webhook cadastrado" });
   }
-  voltar("/configuracoes", { ok: "Banco Inter conectado" });
+  voltar("/configuracoes", { ok: "Banco Inter conectado. Para a baixa na hora, preencha o Endereço público da Central (bloco Geral) e clique em Salvar lá." });
 }
 
 export async function salvarSmtpTela(f: FormData) {

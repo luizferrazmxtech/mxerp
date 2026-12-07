@@ -49,7 +49,7 @@ export default async function Configuracoes({ searchParams }: { searchParams: Pr
 
       <form action={salvarInterTela}>
         <Bloco titulo={<><b>Banco Inter</b> (recebe as mensalidades)</>} icone="banco" acoes={<button className="btn">Salvar e testar</button>}>
-          {inter && <Aviso tipo="info">Conectado · conta {inter.contaCorrente || "—"} · {inter.ambiente}{inter.webhookMsg ? ` · ${inter.webhookMsg}` : " · webhook não cadastrado (preencha o endereço público)"}{inter.ultimaSinc ? ` · última consulta ${dataHoraBR(new Date(inter.ultimaSinc))}: ${inter.ultimaSincMsg}` : ""}</Aviso>}
+          {inter && <Aviso tipo="info">Conectado · conta {inter.contaCorrente || "—"} · {inter.ambiente}{inter.webhookMsg ? ` · ${inter.webhookMsg}` : " · webhook não cadastrado (preencha o Endereço público no bloco Geral e clique em Salvar daquele bloco)"}{inter.ultimaSinc ? ` · última consulta ${dataHoraBR(new Date(inter.ultimaSinc))}: ${inter.ultimaSincMsg}` : ""}</Aviso>}
           <div className="grid gap-3 md:grid-cols-4">
             <Campo rotulo="Client ID" className="md:col-span-2"><input name="clientId" defaultValue={inter?.clientId} className="campo" required /></Campo>
             <Campo rotulo={inter ? "Client Secret (vazio = mantém)" : "Client Secret"} className="md:col-span-2"><input name="clientSecret" type="password" className="campo" autoComplete="off" /></Campo>

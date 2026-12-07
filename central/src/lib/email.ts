@@ -27,6 +27,10 @@ export async function enviarEmail(m: Mensagem) {
   if (transporteTeste) return transporteTeste({ ...m, de });
   const t = nodemailer.createTransport({
     host: c!.host, port: c!.porta, secure: c!.seguro, connectionTimeout: 15000, socketTimeout: 30000,
+    // igual ao MXERP (src/lib/email/email.ts): o nome no certificado não é conferido. O servidor de e-mail atende
+    // por vários nomes (smtp.mxtech.inf.br) com o certificado de um só (srv01.vfx.inf.br). Continua cifrado e a
+    // cadeia do certificado continua conferida.
+    tls: { checkServerIdentity: () => undefined },
     auth: c!.usuario ? { user: c!.usuario, pass: c!.senhaCifrada ? decifrar(c!.senhaCifrada) : "" } : undefined,
   });
   await t.sendMail({ from: de, to: m.para, subject: m.assunto, text: m.texto, attachments: m.anexos?.map((a) => ({ filename: a.nome, content: a.conteudo })) });
