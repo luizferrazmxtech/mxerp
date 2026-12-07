@@ -6,9 +6,10 @@ import { dataBR, dataHoraBR, diaSP, moeda } from "@/lib/datas";
 import { situacaoLicenca, ROTULO_LICENCA } from "@/lib/regua";
 import { valorDoCliente } from "@/lib/faturas";
 import { listarBackups, tamanhoLegivel } from "@/lib/backups";
-import { noAr } from "@/lib/saude";
+import { noAr, conferirCriando } from "@/lib/saude";
 import { naVps, urlSistema } from "@/lib/clienteZero";
-import { TIPOS, type TipoTarefa } from "@/lib/tarefas";
+import { TIPOS, repetiveis, type TipoTarefa } from "@/lib/tarefas";
+import BotaoRepetir from "@/components/BotaoRepetir";
 import FormCliente from "@/components/FormCliente";
 import { clienteForm, planosForm } from "@/lib/formCliente";
 import TabelaFaturas from "@/components/TabelaFaturas";
@@ -26,9 +27,11 @@ export default async function ClienteVer({ params, searchParams }: { params: Pro
   const { id } = await params;
   const sp = await searchParams;
   const aba = sp.aba ?? "resumo";
+  await conferirCriando().catch(() => {});
   const c = await prisma.cliente.findUnique({ where: { id }, include: { plano: true, faturas: { orderBy: { vencimento: "desc" } }, tarefas: { orderBy: { createdAt: "desc" }, take: 30 } } });
   if (!c) notFound();
   const hoje = diaSP();
+  const repetir = aba === "tarefas" ? await repetiveis(c.tarefas) : new Set<string>();
   const regua = await ler("regua");
   const l = situacaoLicenca(c, c.faturas.filter((f) => f.situacao === "ABERTA" && f.vencimento <= hoje), hoje, regua);
   const ar = c.situacao === "ATIVO" ? await noAr(c) : null;
@@ -105,7 +108,7 @@ export default async function ClienteVer({ params, searchParams }: { params: Pro
       {aba === "tarefas" && (
         <Bloco titulo={<>Tarefas da VPS deste <b>cliente</b></>} corpo="">
           <table className="tabela"><thead><tr><th>Quando</th><th>Tarefa</th><th>Situação</th><th>Resultado</th></tr></thead><tbody>
-            {c.tarefas.map((t) => <tr key={t.id}><td className="whitespace-nowrap">{dataHoraBR(t.createdAt)}</td><td>{TIPOS[t.tipo as TipoTarefa] ?? t.tipo}</td><td><Pilula valor={t.situacao} /></td><td><pre className="max-h-40 overflow-auto whitespace-pre-wrap text-[12px]">{t.saida?.slice(-1500)}</pre></td></tr>)}
+            {c.tarefas.map((t) => <tr key={t.id}><td className="whitespace-nowrap">{dataHoraBR(t.createdAt)}</td><td>{TIPOS[t.tipo as TipoTarefa] ?? t.tipo}</td><td><Pilula valor={t.situacao} />{repetir.has(t.id) && <BotaoRepetir id={t.id} volta={`/clientes/${c.id}?aba=tarefas`} />}</td><td><pre className="max-h-40 overflow-auto whitespace-pre-wrap text-[12px]">{t.saida?.slice(-1500)}</pre></td></tr>)}
           </tbody></table>
         </Bloco>
       )}

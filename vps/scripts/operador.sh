@@ -11,10 +11,10 @@ sql() { psql -h "${PGHOST:-db}" -U postgres -d central -v ON_ERROR_STOP=1 -qAt "
 echo "operador: ativo em $(pwd)"
 until sql -c 'select 1 from "Tarefa" limit 1' >/dev/null 2>&1; do sleep 10; done
 # o que estava executando quando o operador parou (VPS reiniciou, atualização) não terminou
-sql -c "UPDATE \"Tarefa\" SET situacao='ERRO', saida=coalesce(saida,'')||E'\nInterrompida (o operador reiniciou). Peça de novo.', \"fimEm\"=now() WHERE situacao='EXECUTANDO'" >/dev/null
+sql -c "UPDATE \"Tarefa\" SET situacao='ERRO', saida=coalesce(saida,'')||E'\nInterrompida (o operador reiniciou). Use o botão Tentar de novo.', \"fimEm\"=(now() at time zone 'UTC') WHERE situacao='EXECUTANDO'" >/dev/null
 
 while true; do
-  linha=$(sql -F $'\t' -c "UPDATE \"Tarefa\" SET situacao='EXECUTANDO', \"iniciadoEm\"=now()
+  linha=$(sql -F $'\t' -c "UPDATE \"Tarefa\" SET situacao='EXECUTANDO', \"iniciadoEm\"=(now() at time zone 'UTC')
     WHERE id = (SELECT id FROM \"Tarefa\" WHERE situacao='PENDENTE' ORDER BY \"createdAt\" LIMIT 1 FOR UPDATE SKIP LOCKED)
     RETURNING id, tipo, parametros::text" 2>/dev/null)
   if [ -z "$linha" ]; then sleep 5; continue; fi
@@ -29,7 +29,7 @@ while true; do
     else
       case "$tipo" in
         CRIAR)
-          if [ -f "vps/clientes/$slug/cliente.env" ]; then ./vps/mxerp.sh aplicar
+          if [ -f "vps/clientes/$slug/cliente.env" ]; then ./vps/mxerp.sh completar-cliente "$slug"
           else MXERP_LICENCA_TOKEN=$(p token) MXERP_HORARIOS=$(p horarios) ./vps/mxerp.sh novo-cliente "$slug" "$(p dominio)"; fi ;;
         BACKUP) ./vps/mxerp.sh backup "$slug" ;;
         RESTAURAR)
@@ -52,7 +52,7 @@ while true; do
   texto=$(sed 's/\x1b\[[0-9;]*m//g' "$saida" | tail -c 20000)
   rm -f "$saida"
   # variáveis do psql (:'x') só valem em comandos lidos da entrada, não no -c: por isso o "echo |"
-  echo "UPDATE \"Tarefa\" SET situacao=:'sit', saida=:'txt', \"fimEm\"=now() WHERE id=:'id'" | sql -v id="$id" -v sit="$situacao" -v txt="$texto" >/dev/null
+  echo "UPDATE \"Tarefa\" SET situacao=:'sit', saida=:'txt', \"fimEm\"=(now() at time zone 'UTC') WHERE id=:'id'" | sql -v id="$id" -v sit="$situacao" -v txt="$texto" >/dev/null
   if [ "$tipo" = CRIAR ] && [ "$situacao" = OK ]; then
     echo "UPDATE \"Cliente\" SET situacao='ATIVO' WHERE slug=:'s' AND situacao='CRIANDO'" | sql -v s="$slug" >/dev/null
   fi

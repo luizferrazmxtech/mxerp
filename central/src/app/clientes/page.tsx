@@ -4,7 +4,7 @@ import { ler } from "@/lib/config";
 import { diaSP, moeda } from "@/lib/datas";
 import { situacaoLicenca, ROTULO_LICENCA } from "@/lib/regua";
 import { valorDoCliente } from "@/lib/faturas";
-import { noAr } from "@/lib/saude";
+import { noAr, conferirCriando } from "@/lib/saude";
 import { urlSistema } from "@/lib/clienteZero";
 import { Pagina, Pilula, Aviso, Resumo, Lista, NoAr } from "@/components/ui";
 import Icone from "@/components/Icone";
@@ -14,6 +14,7 @@ export const dynamic = "force-dynamic";
 export default async function Clientes({ searchParams }: { searchParams: Promise<{ filtro?: string; ok?: string }> }) {
   const sp = await searchParams;
   const hoje = diaSP();
+  await conferirCriando().catch(() => {});
   const [clientes, regua] = await Promise.all([
     prisma.cliente.findMany({ include: { plano: true, faturas: { where: { situacao: "ABERTA" } } }, orderBy: [{ interno: "desc" }, { nome: "asc" }] }),
     ler("regua"),

@@ -20,7 +20,10 @@ dc() { docker compose --project-directory "$VPS" -f "$VPS/docker-compose.yml" -f
 # outra versão que o da VPS: ele achava que todos os serviços tinham mudado e recriava tudo, inclusive o próprio
 # operador, morrendo no meio e deixando Caddy, Central e sistemas parados (04/12, ao criar o 1º cliente pela Central).
 # Lá dentro ele só cria/liga o que falta e nunca recria o que já existe.
-pela_central() { [ "${MXERP_OPERADOR:-}" = 1 ]; }
+# O /.dockerenv cobre o operador que ainda não foi reiniciado depois da versão que passou a exportar MXERP_OPERADOR
+# (ele lê este script da pasta montada a cada tarefa, mas o operador.sh só quando reinicia). Só o operador roda
+# este script dentro de um contêiner.
+pela_central() { [ "${MXERP_OPERADOR:-}" = 1 ] || [ -f /.dockerenv ]; }
 subir() { if pela_central; then dc up -d --no-recreate "$@"; else dc up -d "$@"; fi; }
 psql_admin() { dc exec -T db psql -v ON_ERROR_STOP=1 -U postgres "$@"; }
 valor() { grep -m1 "^$2=" "$CLIENTES/$1/cliente.env" 2>/dev/null | cut -d= -f2- || true; }
@@ -155,8 +158,27 @@ EOF
   grep -q '^  [a-z]' "$GERADO/docker-compose.clientes.yml" || echo "services: {}" > "$GERADO/docker-compose.clientes.yml"
 }
 
+# Banco e usuário de cada cliente: cria os que faltam (criação interrompida entre gravar o cliente.env e criar o
+# banco). Quem já tem não é tocado. A senha é a do DATABASE_URL do cliente.env.
+garantir_bancos() {
+  local c url senha
+  subir db
+  until dc exec -T db pg_isready -U postgres </dev/null >/dev/null 2>&1; do sleep 2; done
+  for c in $(clientes); do
+    [ "$(psql_admin -tAc "SELECT 1 FROM pg_database WHERE datname='$c'" </dev/null)" = 1 ] && continue
+    url=$(valor "$c" DATABASE_URL); senha=${url#*://$c:}; senha=${senha%%@*}
+    [ -n "$senha" ] && [ "$senha" != "$url" ] || { vermelho "Cliente $c sem banco e sem senha no cliente.env: confira à mão."; continue; }
+    verde "Criando o banco que faltava para $c..."
+    [ "$(psql_admin -tAc "SELECT 1 FROM pg_roles WHERE rolname='$c'" </dev/null)" = 1 ] \
+      || psql_admin -c "CREATE ROLE \"$c\" LOGIN PASSWORD '$senha'" </dev/null
+    psql_admin -c "CREATE DATABASE \"$c\" OWNER \"$c\"" </dev/null
+    psql_admin -c "REVOKE ALL ON DATABASE \"$c\" FROM PUBLIC" </dev/null
+  done
+}
+
 aplicar() {
   gerar
+  garantir_bancos
   if pela_central; then
     subir
     # cliente suspenso some do compose: sem o --remove-orphans, tira o contêiner dele à mão
@@ -326,7 +348,18 @@ cmd_novo_cliente() {
   [ $# -ge 2 ] || falhar "uso: ./vps/mxerp.sh novo-cliente NOME ENDERECO   (ex.: novo-cliente jtecobio jtecobio.mxerp.com.br)"
   criar_cliente "$1" "$2"
   aplicar
-  esperar_saude "$1" && verde "No ar: https://$2 — a primeira tela pede para criar o administrador." || vermelho "Subiu com erro. Veja: ./vps/mxerp.sh logs $1"
+  # sem "no ar" a tarefa da Central fica com erro (antes saía OK mesmo com o sistema caído)
+  esperar_saude "$1" || falhar "Subiu com erro. Veja: ./vps/mxerp.sh logs $1"
+  verde "No ar: https://$2 — a primeira tela pede para criar o administrador."
+}
+
+# Termina uma criação interrompida (o cliente.env já existe): cria o banco se faltar, sobe o sistema e confere.
+# (usa $1, não uma variável: os laços "for c" do gerar/aplicar trocariam o valor de um "local c" daqui)
+cmd_completar_cliente() {
+  existe "${1:?informe o cliente}"
+  aplicar
+  esperar_saude "$1" || falhar "Subiu com erro. Veja: ./vps/mxerp.sh logs $1"
+  verde "No ar: https://$(valor "$1" DOMINIOS | cut -d, -f1)"
 }
 
 cmd_backup() {
@@ -392,6 +425,8 @@ cmd_atualizar() {
     fi
   done
   limpar_docker
+  # rodando do terminal: o operador relê o operador.sh (pela Central não, ele mesmo está executando isto)
+  pela_central || docker restart mxerp-operador-1 >/dev/null 2>&1 || true
   verde "Todos atualizados."
 }
 
@@ -514,6 +549,7 @@ MXERP na VPS — comandos (rode como root na pasta do sistema):
   ./vps/mxerp.sh auditoria-falsos [CLIENTE]     (só lê) conta os "Cadastrou…" falsos da auditoria (erro antigo, já corrigido)
   ./vps/mxerp.sh auditoria-falsos CLIENTE apagar  apaga esses registros falsos (pede confirmação e faz cópia antes)
   ./vps/mxerp.sh novo-cliente NOME ENDERECO     cria um cliente com banco próprio
+  ./vps/mxerp.sh completar-cliente NOME         termina uma criação interrompida (banco, sistema no ar)
   ./vps/mxerp.sh suspender|reativar CLIENTE     tira do ar / volta (os dados ficam)
   ./vps/mxerp.sh horarios CLIENTE 0300,1230     horários dos backups automáticos
   ./vps/mxerp.sh dominio CLIENTE ENDERECO       troca o endereço (pode ser domínio próprio do cliente)
@@ -537,6 +573,7 @@ case "$cmd" in
   limpar-movimento) cmd_limpar_movimento "$@" ;;
   auditoria-falsos) cmd_auditoria_falsos "$@" ;;
   novo-cliente) cmd_novo_cliente "$@" ;;
+  completar-cliente) cmd_completar_cliente "$@" ;;
   suspender) cmd_suspender "${1:?informe o cliente}" ;;
   reativar) cmd_reativar "${1:?informe o cliente}" ;;
   admin) cmd_admin "$@" ;;
