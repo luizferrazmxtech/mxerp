@@ -1,13 +1,21 @@
 import { prisma } from "./db";
+import type { Versao } from "./versao";
 
 /** O sistema do cliente responde? (rede interna da VPS: http://app-<slug>:3000; no PC, o MXERP da casa em CLIENTE_ZERO_URL) */
 export async function noAr(c: { slug: string; interno?: boolean }): Promise<boolean | null> {
+  return (await estadoSistema(c)).ar;
+}
+
+/** No ar e versão que o sistema do cliente está rodando (o /api/saude do MXERP devolve a versão desde 07/12). */
+export async function estadoSistema(c: { slug: string; interno?: boolean }): Promise<{ ar: boolean | null; versao: Versao | null }> {
   const base = c.interno && process.env.CLIENTE_ZERO_URL ? process.env.CLIENTE_ZERO_URL : process.env.URL_SISTEMAS_MODELO?.replace("{slug}", c.slug);
-  if (!base) return null;
+  if (!base) return { ar: null, versao: null };
   try {
     const r = await fetch(`${base}/api/saude`, { cache: "no-store", signal: AbortSignal.timeout(3000) });
-    return r.ok;
-  } catch { return false; }
+    // sistema de antes de 07/12 devolve só { ok }: fica sem versão
+    const j = (await r.json().catch(() => null)) as { versao?: Versao } | null;
+    return { ar: r.ok, versao: j?.versao ?? null };
+  } catch { return { ar: false, versao: null }; }
 }
 
 /**

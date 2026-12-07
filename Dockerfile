@@ -11,6 +11,10 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npx prisma generate && npm run build
 ENV NODE_ENV=production PORT=3000
+# versão (commit, PR, data) gravada pelo ./vps/mxerp.sh atualizar: aparece no menu do usuário e no /api/saude.
+# Fica depois do build para não refazer nada quando só ela muda.
+ARG VERSAO_COMMIT="" VERSAO_PR="" VERSAO_DATA="" VERSAO_MONTADA=""
+ENV MXERP_VERSAO_COMMIT=$VERSAO_COMMIT MXERP_VERSAO_PR=$VERSAO_PR MXERP_VERSAO_DATA=$VERSAO_DATA MXERP_VERSAO_MONTADA=$VERSAO_MONTADA
 EXPOSE 3000
 # aplica as migrações do banco e sobe o sistema (um processo, ou vários com PROCESSOS=2: ver scripts/iniciar.mjs)
 CMD ["sh", "-c", "npx prisma migrate deploy && exec node scripts/iniciar.mjs"]
