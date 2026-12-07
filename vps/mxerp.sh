@@ -434,6 +434,14 @@ cmd_atualizar() {
   verde "Cópia de todos os bancos antes de atualizar..."
   cmd_backup || falhar "A cópia falhou: não atualizo."
   git -C "$RAIZ" pull --ff-only
+  # O bash já leu este script inteiro antes do pull: sem isto, o resto da atualização rodava com as funções da
+  # versão ANTERIOR do mxerp.sh (07/12: o PR #186 mudou o construir para gravar a versão nas imagens, e o 1º
+  # atualizar montou tudo "sem versão"). Continua no script recém-baixado.
+  exec "$VPS/mxerp.sh" atualizar-depois-do-pull
+}
+
+# 2ª metade do atualizar, já com o mxerp.sh baixado pelo git pull (não chamar direto)
+cmd_atualizar_montar() {
   construir
   limpar_docker
   garantir_central
@@ -598,6 +606,7 @@ case "$cmd" in
   status) cmd_status ;;
   diagnostico) cmd_diagnostico "$@" ;;
   atualizar) cmd_atualizar ;;
+  atualizar-depois-do-pull) cmd_atualizar_montar ;;
   backup) cmd_backup "$@" ;;
   restaurar) cmd_restaurar "$@" ;;
   limpar-movimento) cmd_limpar_movimento "$@" ;;
