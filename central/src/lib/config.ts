@@ -21,8 +21,15 @@ export type InterSalvo = {
 /** E-mail que manda as faturas. Senha cifrada. */
 export type Smtp = { host: string; porta: number; seguro: boolean; usuario: string; senhaCifrada: string; remetente: string };
 
-type Mapa = { geral: Geral; regua: Regua; inter: InterSalvo | null; smtp: Smtp | null };
-const PADRAO: Mapa = { geral: GERAL_PADRAO, regua: REGUA_PADRAO, inter: null, smtp: null };
+/**
+ * NFS-e automática das mensalidades: o MXERP da MXTECH emite pelo CNPJ escolhido, numa série só da Central.
+ * momento: GERAR = junto com a mensalidade (vai no e-mail do boleto); PAGAR = depois do pagamento.
+ * desde: só mensalidades geradas (ou pagas) a partir de quando foi ligada, para não emitir as antigas.
+ */
+export type Nfse = { ativo: boolean; empresaCnpj: string; servicoId: string; serie: number; momento: "GERAR" | "PAGAR"; desde: string };
+
+type Mapa = { geral: Geral; regua: Regua; inter: InterSalvo | null; smtp: Smtp | null; nfse: Nfse | null };
+const PADRAO: Mapa = { geral: GERAL_PADRAO, regua: REGUA_PADRAO, inter: null, smtp: null, nfse: null };
 
 export async function ler<K extends keyof Mapa>(chave: K): Promise<Mapa[K]> {
   const r = await prisma.configuracao.findUnique({ where: { chave } });

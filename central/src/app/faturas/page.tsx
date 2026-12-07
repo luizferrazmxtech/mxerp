@@ -1,3 +1,4 @@
+import { ler } from "@/lib/config";
 import { prisma } from "@/lib/db";
 import { diaSP, moeda } from "@/lib/datas";
 import TabelaFaturas from "@/components/TabelaFaturas";
@@ -35,7 +36,7 @@ export default async function Faturas({ searchParams }: { searchParams: Promise<
         { rotulo: "Recebido no mês", valor: moeda(recebido), icone: "ok", cor: "verde", href: "/faturas?filtro=pagas", ativo: filtro === "pagas" },
       ]} />
       <Abas atual={filtro} itens={FILTROS.map(([k, r]) => ({ chave: k, rotulo: r, href: `/faturas?filtro=${k}` }))} />
-      <Lista total={faturas.length}><TabelaFaturas faturas={faturas} volta={`/faturas?filtro=${filtro}`} /></Lista>
+      <Lista total={faturas.length}><TabelaFaturas faturas={faturas} volta={`/faturas?filtro=${filtro}`} notas={!!(await ler("nfse"))?.ativo || faturas.some((f) => f.nfseSituacao)} /></Lista>
     </Pagina>
   );
 }

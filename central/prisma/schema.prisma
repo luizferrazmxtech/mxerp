@@ -112,6 +112,12 @@ model Fatura {
   pixCopiaECola     String?
   emailEnviadoEm    DateTime?
   lembreteEm        DateTime?
+  // NFS-e (ver central/src/lib/nfse.ts): AUTORIZADA ou ERRO; tentada = já pedida automaticamente uma vez
+  nfseSituacao      String?
+  nfseNumero        Int?
+  nfseMsg           String?
+  nfseTentadaEm     DateTime?
+  nfseEmailEm       DateTime?
   createdAt         DateTime       @default(now())
   updatedAt         DateTime       @updatedAt
 

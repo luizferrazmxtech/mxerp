@@ -4,7 +4,7 @@ import { ler } from "@/lib/config";
 import { diaSP, moeda } from "@/lib/datas";
 import { situacaoLicenca, ROTULO_LICENCA } from "@/lib/regua";
 import { valorDoCliente } from "@/lib/faturas";
-import { noAr, conferirCriando } from "@/lib/saude";
+import { sistema, conferirCriando } from "@/lib/saude";
 import { urlSistema } from "@/lib/clienteZero";
 import { Pagina, Pilula, Aviso, Resumo, Lista, NoAr } from "@/components/ui";
 import Icone from "@/components/Icone";
@@ -19,9 +19,10 @@ export default async function Clientes({ searchParams }: { searchParams: Promise
     prisma.cliente.findMany({ include: { plano: true, faturas: { where: { situacao: "ABERTA" } } }, orderBy: [{ interno: "desc" }, { nome: "asc" }] }),
     ler("regua"),
   ]);
-  const linhas = await Promise.all(clientes.map(async (c) => ({
-    c, l: situacaoLicenca(c, c.faturas.filter((f) => f.vencimento <= hoje), hoje, regua), ar: c.situacao === "ATIVO" ? await noAr(c) : null,
-  })));
+  const linhas = await Promise.all(clientes.map(async (c) => {
+    const s = c.situacao === "ATIVO" ? await sistema(c) : { ar: null, versao: null };
+    return { c, l: situacaoLicenca(c, c.faturas.filter((f) => f.vencimento <= hoje), hoje, regua), ar: s.ar, versao: s.versao };
+  }));
   const revenda = linhas.filter((x) => !x.c.interno);
   const visiveis = sp.filtro === "atraso" ? revenda.filter((x) => x.l.situacao !== "EM_DIA")
     : sp.filtro === "fora" ? linhas.filter((x) => x.ar === false)
@@ -44,7 +45,7 @@ export default async function Clientes({ searchParams }: { searchParams: Promise
           <thead><tr><th>Cliente</th><th>Endereço</th><th>Plano</th><th className="text-right">Mensalidade</th><th>Cadastro</th><th>Licença</th><th>Sistema</th></tr></thead>
           <tbody>
             {visiveis.length === 0 && <tr><td colSpan={7} className="text-slate-500">Nenhum cliente.</td></tr>}
-            {visiveis.map(({ c, l, ar }) => (
+            {visiveis.map(({ c, l, ar, versao }) => (
               <tr key={c.id}>
                 <td><Link className="sublinhado" href={`/clientes/${c.id}`}>{c.nome}</Link><div className="text-[12px] text-slate-500">{c.slug}</div></td>
                 <td><a className="inline-flex items-center gap-1 text-marca hover:underline" href={urlSistema(c.dominio)} target="_blank" rel="noreferrer">{c.dominio} <Icone nome="abrir" size={12} /></a></td>
@@ -58,7 +59,7 @@ export default async function Clientes({ searchParams }: { searchParams: Promise
                     <td><Pilula valor={l.situacao} rotulo={`${ROTULO_LICENCA[l.situacao]}${l.diasAtraso ? ` · ${l.diasAtraso}d` : ""}`} /></td>
                   </>
                 )}
-                <td><NoAr ar={ar} /></td>
+                <td><NoAr ar={ar} />{versao && <div className="text-[11px] text-slate-500">{versao.replace("Versão ", "")}</div>}</td>
               </tr>
             ))}
           </tbody>

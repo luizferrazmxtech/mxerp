@@ -2,12 +2,18 @@ import { prisma } from "./db";
 
 /** O sistema do cliente responde? (rede interna da VPS: http://app-<slug>:3000; no PC, o MXERP da casa em CLIENTE_ZERO_URL) */
 export async function noAr(c: { slug: string; interno?: boolean }): Promise<boolean | null> {
+  return (await sistema(c)).ar;
+}
+
+/** No ar e a versão que o sistema do cliente está rodando (para conferir se o "atualizar todos" chegou em todos). */
+export async function sistema(c: { slug: string; interno?: boolean }): Promise<{ ar: boolean | null; versao: string | null }> {
   const base = c.interno && process.env.CLIENTE_ZERO_URL ? process.env.CLIENTE_ZERO_URL : process.env.URL_SISTEMAS_MODELO?.replace("{slug}", c.slug);
-  if (!base) return null;
+  if (!base) return { ar: null, versao: null };
   try {
     const r = await fetch(`${base}/api/saude`, { cache: "no-store", signal: AbortSignal.timeout(3000) });
-    return r.ok;
-  } catch { return false; }
+    const j = (await r.json().catch(() => null)) as { versao?: { texto?: string } | null } | null;
+    return { ar: r.ok, versao: j?.versao?.texto ?? null };
+  } catch { return { ar: false, versao: null }; }
 }
 
 /**

@@ -3,6 +3,7 @@ import { headers } from "next/headers";
 import "./globals.css";
 import { usuarioAtual } from "@/lib/auth/atual";
 import AppShell from "@/components/shell/AppShell";
+import { versao } from "@/lib/versao";
 import { menuDoPapel } from "@/components/shell/menu";
 import { acoesLiberadas } from "@/lib/auth/permissoesAcao";
 import { sair } from "./login/actions";
@@ -51,6 +52,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
             lojas={lojas.map((l) => ({ id: l.id, nome: nomeLoja(l), cnpj: cnpjFmt(l.cnpj), atual: l.id === empresa?.id }))}
             trocarLoja={trocarLoja}
             sair={sair}
+            versao={versao()?.texto}
           >
             {licenca && <FaixaLicenca l={licenca} />}
             {children}

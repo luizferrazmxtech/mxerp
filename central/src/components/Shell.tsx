@@ -17,7 +17,7 @@ const MENU: { href: string; rotulo: string; icone: NomeIcone }[] = [
 const iniciais = (nome: string) => nome.split(/\s+/).filter(Boolean).slice(0, 2).map((p) => p[0]).join("").toUpperCase();
 
 /** Moldura igual à do MXERP: barra escura com o logo em cima e menu lateral cinza (some no celular). */
-export default function Shell({ admin, sair, children }: { admin: { nome: string; email: string }; sair: () => Promise<void>; children: React.ReactNode }) {
+export default function Shell({ admin, sair, versao, children }: { admin: { nome: string; email: string }; sair: () => Promise<void>; versao?: string; children: React.ReactNode }) {
   const caminho = usePathname();
   const [aberto, setAberto] = useState(true);
   const [perfil, setPerfil] = useState(false);
@@ -73,6 +73,7 @@ export default function Shell({ admin, sair, children }: { admin: { nome: string
                 );
               })}
             </nav>
+            {versao && <div className="mx-3 mt-5 text-[11px] text-slate-500" title="Versão do sistema e quando a VPS foi atualizada">{versao}</div>}
           </aside>
         )}
         <main className={`min-w-0 flex-1 px-4 pb-24 pt-3 md:px-5 ${aberto ? "md:ml-[210px]" : ""}`}>{children}</main>

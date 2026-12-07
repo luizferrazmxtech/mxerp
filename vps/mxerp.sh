@@ -152,10 +152,13 @@ EOF
     # a MXTECH aparece na Central como cliente da casa (sem cobrança), para acompanhar os backups dela
     if [ -f "$CLIENTES/mxtech/cliente.env" ]; then
       printf '  central:\n    environment:\n      CLIENTE_ZERO_SLUG: mxtech\n      CLIENTE_ZERO_DOMINIO: "%s"\n' "$(valor mxtech DOMINIOS | cut -d, -f1)"
+      # a Central pede ao MXERP da MXTECH as NFS-e das mensalidades (rotas /api/central/nfse, com o CRON_SECRET dele)
+      printf '      CLIENTE_ZERO_SEGREDO: "%s"\n' "$(valor mxtech CRON_SECRET)"
     fi
   } > "$GERADO/docker-compose.clientes.yml"
   # compose não aceita "services:" vazio
   grep -q '^  [a-z]' "$GERADO/docker-compose.clientes.yml" || echo "services: {}" > "$GERADO/docker-compose.clientes.yml"
+  chmod 600 "$GERADO/docker-compose.clientes.yml"  # tem o segredo do MXERP da MXTECH
 }
 
 # Banco e usuário de cada cliente: cria os que faltam (criação interrompida entre gravar o cliente.env e criar o
@@ -215,8 +218,13 @@ construir() {
   [ "${MXERP_SEM_BUILD:-}" = 1 ] && return 0  # só para testes: usa as imagens que já existem
   verde "Montando a versão nova do sistema e da Central (leva alguns minutos)..."
   docker image inspect "$IMAGEM" >/dev/null 2>&1 && docker tag "$IMAGEM" mxerp:anterior
-  docker build -t "$IMAGEM" "$RAIZ"
-  docker build -t mxerp-central:atual "$RAIZ/central"
+  # versão que aparece no rodapé do menu: PR do último merge, commit e quando foi montada
+  local v=() commit pr
+  commit=$(git -C "$RAIZ" rev-parse --short HEAD 2>/dev/null || true)
+  pr=$(git -C "$RAIZ" log -1 --format=%s 2>/dev/null | sed -n 's/.*pull request #\([0-9]\+\).*/\1/p')
+  v=(--build-arg "MXERP_VERSAO=$commit" --build-arg "MXERP_VERSAO_PR=$pr" --build-arg "MXERP_CONSTRUIDO=$(date -u +%Y-%m-%dT%H:%M:%SZ)")
+  docker build "${v[@]}" -t "$IMAGEM" "$RAIZ"
+  docker build "${v[@]}" -t mxerp-central:atual "$RAIZ/central"
   # o operador só é montado na instalação (ele mesmo roda a atualização e não pode se trocar no meio)
   docker image inspect mxerp-operador:atual >/dev/null 2>&1 || docker build -t mxerp-operador:atual "$VPS/operador"
 }

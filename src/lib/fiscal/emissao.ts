@@ -1,4 +1,5 @@
-import type { Prisma, Empresa, ModeloNota, OrigemDocumento, Pessoa, RegimeTributario } from "@prisma/client";
+import { Prisma } from "@prisma/client";
+import type { Empresa, ModeloNota, OrigemDocumento, Pessoa, RegimeTributario } from "@prisma/client";
 import { stRetidoDosProdutos } from "./st";
 import { bloqueioAvulsoOs } from "@/lib/itens/avulso";
 import { dividirDesconto } from "./desconto";
@@ -397,10 +398,21 @@ export async function emitirNfseVenda(vendaId: string, deps: DependenciasNfse = 
     desconto: dividirDesconto(v.itens.reduce((s, i) => s + Number(i.subtotal), 0), v.servicos.reduce((s, i) => s + Number(i.subtotal), 0), Number(v.desconto)).servicos }, deps);
 }
 
-type Tomador = { documento: string | null; nome: string; email: string | null; telefone: string | null; codigoMunicipio: string | null; cep: string | null; logradouro: string | null; numero: string | null; complemento: string | null; bairro: string | null };
-type ServicoNota = { quantidade: Prisma.Decimal; subtotal: Prisma.Decimal; servico: { nome: string; cnae?: string | null; codigoTributacaoNacional: string | null; codigoNbs: string | null; aliquotaIss: Prisma.Decimal | null } };
+/**
+ * NFS-e de uma mensalidade da Central de revenda (o MXERP da MXTECH emite pelo CNPJ escolhido na Central, numa
+ * série própria). origemId = id da fatura na Central: a mesma fatura nunca gera duas notas autorizadas.
+ */
+export async function emitirNfseCentral(d: { faturaId: string; empresaId: string; serieDps: number; servico: ServicoNota["servico"]; valor: number; tomador: Tomador; referencia: string; competencia: Date }, deps: DependenciasNfse = {}) {
+  return emitirNfse({
+    origemTipo: "CENTRAL", origemId: d.faturaId, empresaId: d.empresaId, serieDps: d.serieDps, rotulo: "mensalidade", referencia: d.referencia,
+    cliente: d.tomador, servicos: [{ quantidade: new Prisma.Decimal(1), subtotal: new Prisma.Decimal(d.valor), servico: d.servico }], extras: [], competencia: d.competencia,
+  }, deps);
+}
 
-async function emitirNfse(a: { origemTipo: "OS" | "VENDA"; origemId: string; empresaId?: string | null; rotulo: string; referencia: string; cliente: Tomador; servicos: ServicoNota[]; extras: string[]; competencia?: Date; desconto?: number }, deps: DependenciasNfse) {
+export type Tomador = { documento: string | null; nome: string; email: string | null; telefone: string | null; codigoMunicipio: string | null; cep: string | null; logradouro: string | null; numero: string | null; complemento: string | null; bairro: string | null };
+export type ServicoNota = { quantidade: Prisma.Decimal; subtotal: Prisma.Decimal; servico: { nome: string; cnae?: string | null; codigoTributacaoNacional: string | null; codigoNbs: string | null; aliquotaIss: Prisma.Decimal | null } };
+
+async function emitirNfse(a: { origemTipo: "OS" | "VENDA" | "CENTRAL"; origemId: string; serieDps?: number; empresaId?: string | null; rotulo: string; referencia: string; cliente: Tomador; servicos: ServicoNota[]; extras: string[]; competencia?: Date; desconto?: number }, deps: DependenciasNfse) {
   const e = await empresa(a.empresaId);
   // inscrição municipal é opcional: municípios sem cadastro complementar no CNC NFS-e recusam a IM (E0120)
   if (!a.servicos.length) throw new FiscalError(`A ${a.rotulo === "OS" ? "OS" : "venda"} não tem serviços`);
@@ -419,18 +431,20 @@ async function emitirNfse(a: { origemTipo: "OS" | "VENDA"; origemId: string; emp
   const valor = Math.round((a.servicos.reduce((s, i) => s + Number(i.subtotal), 0) - (a.desconto ?? 0)) * 100) / 100;
   if (!(valor > 0)) throw new FiscalError("O valor dos serviços (com o desconto) precisa ser maior que zero");
   const c = a.cliente;
-  const serie = String(e.serieDps);
+  // série própria (ex.: mensalidades da Central): numeração separada da série da empresa
+  const serieDps = a.serieDps ?? e.serieDps;
+  const serie = String(serieDps);
   conferirTls(cert);
-  const chave = chaveDps(e.cnpj, e.serieDps, amb);
+  const chave = chaveDps(e.cnpj, serieDps, amb);
   let enviou = false;
   const nota = await prisma.$transaction(async (tx) => {
-    const dados = { empresaId: e.id, cnae: a.servicos[0]?.servico.cnae?.replace(/\D/g, "") || e.cnae, modelo: "NFSE" as const, serie: e.serieDps, ambiente: amb === 1 ? "PRODUCAO" as const : "HOMOLOGACAO" as const, origemTipo: a.origemTipo, origemId: a.origemId, valorTotal: valor,
+    const dados = { empresaId: e.id, cnae: a.servicos[0]?.servico.cnae?.replace(/\D/g, "") || e.cnae, modelo: "NFSE" as const, serie: serieDps, ambiente: amb === 1 ? "PRODUCAO" as const : "HOMOLOGACAO" as const, origemTipo: a.origemTipo, origemId: a.origemId, valorTotal: valor,
       // tomador gravado na nota: a lista mostra o cliente mesmo quando a OS é de outra empresa do grupo
       destinatarioNome: a.cliente.nome.slice(0, 200) };
     // DPS recusada pela Sefin (não foi registrada) e nada emitido depois dela: a nova tentativa usa o mesmo número
     const atual = (await tx.sequencia.findUnique({ where: { chave } }))?.valor;
     const recusada = atual ? await tx.notaFiscal.findFirst({
-      where: { origemTipo: a.origemTipo, origemId: a.origemId, modelo: "NFSE", status: "REJEITADA", chave: null, empresaId: e.id, serie: e.serieDps, ambiente: dados.ambiente, numero: atual },
+      where: { origemTipo: a.origemTipo, origemId: a.origemId, modelo: "NFSE", status: "REJEITADA", chave: null, empresaId: e.id, serie: serieDps, ambiente: dados.ambiente, numero: atual },
     }) : null;
     if (recusada && !DPS_REGISTRADA.test(recusada.motivo ?? ""))
       return tx.notaFiscal.update({ where: { id: recusada.id }, data: { ...dados, status: "RASCUNHO", xml: null, motivo: null } });

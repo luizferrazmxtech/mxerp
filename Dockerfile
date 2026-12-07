@@ -11,6 +11,9 @@ RUN npm ci --no-audit --no-fund
 COPY . .
 RUN npx prisma generate && npm run build
 ENV NODE_ENV=production PORT=3000
+# versão (passada pelo ./vps/mxerp.sh): por último, para não refazer o build a cada commit
+ARG MXERP_VERSAO="" MXERP_VERSAO_PR="" MXERP_CONSTRUIDO=""
+ENV MXERP_VERSAO=$MXERP_VERSAO MXERP_VERSAO_PR=$MXERP_VERSAO_PR MXERP_CONSTRUIDO=$MXERP_CONSTRUIDO
 EXPOSE 3000
 # aplica as migrações do banco e sobe o sistema (um processo, ou vários com PROCESSOS=2: ver scripts/iniciar.mjs)
 CMD ["sh", "-c", "npx prisma migrate deploy && exec node scripts/iniciar.mjs"]

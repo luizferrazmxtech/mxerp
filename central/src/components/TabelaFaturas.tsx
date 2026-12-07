@@ -6,7 +6,7 @@ import { Pilula } from "./ui";
 
 type Linha = Fatura & { cliente: { id: string; nome: string } };
 
-export default function TabelaFaturas({ faturas, volta, semCliente }: { faturas: Linha[]; volta: string; semCliente?: boolean }) {
+export default function TabelaFaturas({ faturas, volta, semCliente, notas }: { faturas: Linha[]; volta: string; semCliente?: boolean; notas?: boolean }) {
   const hoje = diaSP();
   const botao = (f: Linha, acao: string, rotulo: string) => (
     <form action={acaoFatura} className="inline">
@@ -17,9 +17,9 @@ export default function TabelaFaturas({ faturas, volta, semCliente }: { faturas:
   return (
     <div className="overflow-x-auto">
       <table className="tabela">
-        <thead><tr>{!semCliente && <th>Cliente</th>}<th>Mês</th><th>Vencimento</th><th className="text-right">Valor</th><th>Situação</th><th>Boleto</th><th>Ações</th></tr></thead>
+        <thead><tr>{!semCliente && <th>Cliente</th>}<th>Mês</th><th>Vencimento</th><th className="text-right">Valor</th><th>Situação</th><th>Boleto</th>{notas && <th>Nota fiscal</th>}<th>Ações</th></tr></thead>
         <tbody>
-          {faturas.length === 0 && <tr><td colSpan={7} className="text-slate-500">Nenhuma mensalidade.</td></tr>}
+          {faturas.length === 0 && <tr><td colSpan={notas ? 8 : 7} className="text-slate-500">Nenhuma mensalidade.</td></tr>}
           {faturas.map((f) => {
             const vencida = f.situacao === "ABERTA" && f.vencimento < hoje;
             return (
@@ -34,7 +34,17 @@ export default function TabelaFaturas({ faturas, volta, semCliente }: { faturas:
                   {f.boletoErro && <div className="max-w-xs text-red-700">{f.boletoErro}</div>}
                   {f.emailEnviadoEm && <div className="text-slate-500">e-mail enviado</div>}
                 </td>
+                {notas && (
+                  <td className="text-[12px]">
+                    {f.nfseSituacao === "AUTORIZADA" ? <a className="sublinhado" href={`/faturas/${f.id}/nota`} target="_blank" rel="noreferrer">NFS-e {f.nfseNumero ?? ""}</a>
+                      : f.nfseSituacao === "ERRO" ? <span className="text-red-700">erro</span> : "—"}
+                    {f.nfseMsg && <div className="max-w-xs text-red-700">{f.nfseMsg}</div>}
+                    {f.nfseEmailEm && <div className="text-slate-500">nota enviada</div>}
+                  </td>
+                )}
                 <td className="whitespace-nowrap">
+                  {notas && f.situacao !== "CANCELADA" && f.nfseSituacao !== "AUTORIZADA" && botao(f, "nota", f.nfseSituacao === "ERRO" ? "Tentar a nota de novo" : "Emitir nota")}
+                  {notas && f.nfseSituacao === "AUTORIZADA" && botao(f, "nota-email", f.nfseEmailEm ? "Reenviar nota" : "Enviar nota")}
                   {f.situacao === "ABERTA" && (!f.codigoSolicitacao || ["ERRO", "CANCELADO", "EXPIRADO"].includes(f.boletoSituacao ?? "")) && botao(f, "emitir", "Emitir boleto")}
                   {f.situacao === "ABERTA" && f.codigoSolicitacao && botao(f, "consultar", "Consultar")}
                   {f.situacao === "ABERTA" && botao(f, "pagar", "Recebi por fora")}

@@ -2,7 +2,8 @@ import { ler } from "@/lib/config";
 import { dataHoraBR } from "@/lib/datas";
 import type { Regua } from "@/lib/regua";
 import { Pagina, Bloco, Aviso, Campo } from "@/components/ui";
-import { salvarGeral, salvarInterTela, salvarSmtpTela } from "../acoes";
+import { salvarGeral, salvarInterTela, salvarSmtpTela, salvarNfseTela } from "../acoes";
+import { opcoesNfse, mxerpDaCasa, type OpcoesNfse } from "@/lib/nfse";
 
 export const dynamic = "force-dynamic";
 
@@ -20,7 +21,12 @@ function exemploRegua(r: Regua) {
 
 export default async function Configuracoes({ searchParams }: { searchParams: Promise<{ ok?: string; erro?: string }> }) {
   const sp = await searchParams;
-  const [geral, regua, inter, smtp] = await Promise.all([ler("geral"), ler("regua"), ler("inter"), ler("smtp")]);
+  const [geral, regua, inter, smtp, nfse] = await Promise.all([ler("geral"), ler("regua"), ler("inter"), ler("smtp"), ler("nfse")]);
+  // empresas e serviços vêm do MXERP da MXTECH (só na VPS, com a Central ligada a ele)
+  let opcoes: OpcoesNfse | null = null, erroOpcoes = "";
+  if (mxerpDaCasa()) { try { opcoes = await opcoesNfse(); } catch (e) { erroOpcoes = e instanceof Error ? e.message : String(e); } }
+  else erroOpcoes = "A Central ainda não está ligada ao MXERP da MXTECH: rode ./vps/mxerp.sh atualizar na VPS.";
+  const empresaNfse = opcoes?.empresas.find((e) => e.cnpj === nfse?.empresaCnpj);
   const n = (v: number) => String(v).replace(".", ",");
   return (
     <Pagina titulo="Configurações" icone="configuracoes" trilha={[{ rotulo: "Configurações" }]}>
@@ -58,6 +64,37 @@ export default async function Configuracoes({ searchParams }: { searchParams: Pr
             <Campo rotulo={inter ? ".zip do Inter (vazio = mantém)" : ".zip baixado do Inter Empresas (.crt + .key)"} className="md:col-span-2"><input name="arquivos" type="file" multiple accept=".zip,.crt,.key,.pem" className="campo" /></Campo>
           </div>
           <p className="mt-2 text-[12px] text-slate-500">Crie no Inter Empresas uma integração <b>só para a Central</b>, com permissão de boletos (leitura e escrita). Não use a mesma integração do MXERP: o Inter guarda um webhook por integração e um apagaria o do outro.</p>
+        </Bloco>
+      </form>
+
+      <form action={salvarNfseTela}>
+        <Bloco titulo={<><b>Nota fiscal</b> (NFS-e) das mensalidades</>} icone="mensalidades" acoes={<button className="btn">Salvar</button>}>
+          {erroOpcoes && <Aviso tipo="alerta">Não consegui ler as empresas e os serviços do MXERP: {erroOpcoes}</Aviso>}
+          <label className="mb-3 flex items-center gap-2 text-[14px]"><input type="checkbox" name="ativo" defaultChecked={nfse?.ativo} /> Emitir a nota fiscal de cada mensalidade automaticamente</label>
+          <div className="grid gap-3 md:grid-cols-4">
+            <Campo rotulo="Empresa que emite (CNPJ)" className="md:col-span-2">
+              <select name="empresaCnpj" defaultValue={nfse?.empresaCnpj ?? ""} className="campo">
+                <option value="">Escolha…</option>
+                {opcoes?.empresas.map((e) => <option key={e.cnpj} value={e.cnpj}>{e.nome} · {e.cnpj.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5")} · série do MXERP {e.serieDps}{e.certificado ? "" : " · SEM CERTIFICADO"}{e.ambiente === "PRODUCAO" ? "" : " · homologação"}</option>)}
+                {nfse?.empresaCnpj && !empresaNfse && <option value={nfse.empresaCnpj}>{nfse.empresaCnpj}</option>}
+              </select>
+            </Campo>
+            <Campo rotulo="Serviço (código da NFS-e e alíquota)" className="md:col-span-2">
+              <select name="servicoId" defaultValue={nfse?.servicoId ?? ""} className="campo">
+                <option value="">Escolha…</option>
+                {opcoes?.servicos.map((s) => <option key={s.id} value={s.id}>{s.nome} · {s.codigo}{s.aliquotaIss != null ? ` · ISS ${String(s.aliquotaIss).replace(".", ",")}%` : ""}</option>)}
+                {nfse?.servicoId && !opcoes?.servicos.some((s) => s.id === nfse.servicoId) && <option value={nfse.servicoId}>serviço salvo</option>}
+              </select>
+            </Campo>
+            <Campo rotulo="Série só da Central"><input name="serie" type="number" min={1} defaultValue={nfse?.serie || 900} className="campo" /></Campo>
+            <Campo rotulo="Quando emitir" className="md:col-span-2">
+              <select name="momento" defaultValue={nfse?.momento ?? "GERAR"} className="campo">
+                <option value="GERAR">Junto com a mensalidade (vai no e-mail do boleto)</option>
+                <option value="PAGAR">Depois do pagamento</option>
+              </select>
+            </Campo>
+          </div>
+          <p className="mt-2 text-[12px] text-slate-500">A nota sai pelo MXERP da MXTECH, com o certificado da empresa escolhida, numa série própria{empresaNfse ? ` (a do dia a dia de ${empresaNfse.nome} é a ${empresaNfse.serieDps}: use outra)` : ""}. Assim a numeração não se mistura com a das vendas, OS e contratos. Ao ligar, vale para as mensalidades geradas daqui em diante; as anteriores têm o botão Emitir nota em Mensalidades. As notas aparecem também em Notas fiscais no MXERP.</p>
         </Bloco>
       </form>
 

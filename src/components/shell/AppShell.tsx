@@ -16,6 +16,8 @@ type Props = {
   lojas?: { id: string; nome: string; cnpj: string; atual: boolean }[];
   trocarLoja?: (form: FormData) => Promise<void>;
   sair: () => Promise<void>;
+  /** versão e data da última atualização do servidor (rodapé do menu) */
+  versao?: string;
   children: React.ReactNode;
 };
 
@@ -38,7 +40,7 @@ function ativo(href: string, caminho: string, busca: string) {
   return caminho === p || caminho.startsWith(p + "/");
 }
 
-export default function AppShell({ menu, usuario, empresa, lojas = [], trocarLoja, sair, children }: Props) {
+export default function AppShell({ menu, usuario, empresa, lojas = [], trocarLoja, sair, versao, children }: Props) {
   const [seletorLoja, setSeletorLoja] = useState(false);
   const caminho = usePathname();
   const busca = useSearchParams().toString();
@@ -219,6 +221,7 @@ export default function AppShell({ menu, usuario, empresa, lojas = [], trocarLoj
                 );
               })}
             </nav>
+            {versao && <div className="mx-3 mt-5 text-[11px] text-slate-500" title="Versão do sistema e quando o servidor foi atualizado">{versao}</div>}
           </aside>
         )}
         <main className={`min-w-0 flex-1 ${!pdv && menuAberto ? "md:ml-[210px]" : ""} ${pdv ? "" : "px-4 pb-24 pt-3 md:px-5"}`}>

@@ -4,6 +4,7 @@ import { competenciaDe, dataBR, diaSP, moeda, proximaCompetencia, somarDias, ven
 import { emitirBoleto, pdfBoleto, sincronizarBoletos, type ClienteInter, clienteInter } from "./inter";
 import { enviarEmail } from "./email";
 import { pagarAte, type Regua } from "./regua";
+import { emitirNfse, faturasSemNota, pdfNfse } from "./nfse";
 
 export const valorDoCliente = (c: { valorMensal: unknown; plano: { valorMensal: unknown } | null }) => Number(c.valorMensal ?? c.plano?.valorMensal ?? 0);
 
@@ -59,12 +60,31 @@ async function mandar(faturaId: string, lembrete: string | null, cliente: Client
   const f = await prisma.fatura.findUniqueOrThrow({ where: { id: faturaId }, include: { cliente: true } });
   const geral = await ler("geral");
   const pdf = cliente && f.codigoSolicitacao ? await pdfBoleto(f.id, cliente).catch(() => null) : null;
+  // a primeira mensagem leva a nota fiscal, se já saiu
+  const nota = !lembrete && f.nfseSituacao === "AUTORIZADA" ? await pdfNfse(f.id).catch(() => null) : null;
   await enviarEmail({
     para: f.cliente.email,
     assunto: lembrete ? `Lembrete: mensalidade MXERP vence ${dataBR(f.vencimento)}` : `Mensalidade MXERP ${f.competencia.slice(5)}/${f.competencia.slice(0, 4)}`,
-    texto: textoFatura(f, f.cliente.nome, geral.nomeEmpresa, lembrete),
-    anexos: pdf ? [{ nome: `boleto-${f.competencia}.pdf`, conteudo: pdf }] : [],
+    texto: textoFatura(f, f.cliente.nome, geral.nomeEmpresa, lembrete) + (nota ? "\n\nA nota fiscal (NFS-e) também vai em anexo." : ""),
+    anexos: [...(pdf ? [{ nome: `boleto-${f.competencia}.pdf`, conteudo: pdf }] : []), ...(nota ? [{ nome: nota.nome, conteudo: nota.pdf }] : [])],
   });
+  if (nota) await prisma.fatura.update({ where: { id: f.id }, data: { nfseEmailEm: new Date() } });
+}
+
+/** E-mail só com a nota fiscal (nota que saiu depois do e-mail do boleto, ou depois do pagamento). */
+export async function mandarNota(faturaId: string) {
+  const f = await prisma.fatura.findUniqueOrThrow({ where: { id: faturaId }, include: { cliente: true } });
+  const nota = await pdfNfse(f.id);
+  if (!nota) throw new Error("Não consegui baixar o PDF da nota no MXERP");
+  const geral = await ler("geral");
+  const mes = `${f.competencia.slice(5)}/${f.competencia.slice(0, 4)}`;
+  await enviarEmail({
+    para: f.cliente.email,
+    assunto: `Nota fiscal da mensalidade MXERP ${mes}`,
+    texto: [`Olá, ${f.cliente.nome}.`, "", `Segue em anexo a nota fiscal (NFS-e${f.nfseNumero ? ` nº ${f.nfseNumero}` : ""}) da mensalidade do sistema MXERP referente a ${mes}.`, "", geral.nomeEmpresa].join("\n"),
+    anexos: [{ nome: nota.nome, conteudo: nota.pdf }],
+  });
+  await prisma.fatura.update({ where: { id: f.id }, data: { nfseEmailEm: new Date() } });
 }
 
 /** Texto do lembrete por e-mail (no vencimento e depois a cada 5 dias), com a data em que o sistema trava. Pura, para testar. */
@@ -84,13 +104,19 @@ export function textoLembrete(vencimento: Date, hoje: Date, regua: Regua) {
 export async function processar(opts: { cliente?: ClienteInter | null; hoje?: Date } = {}) {
   const hoje = opts.hoje ?? diaSP();
   const inter = opts.cliente !== undefined ? opts.cliente : await clienteInter();
-  const res = { criadas: 0, boletos: 0, emails: 0, lembretes: 0, pagas: 0, erros: [] as string[] };
+  const res = { criadas: 0, boletos: 0, emails: 0, lembretes: 0, pagas: 0, notas: 0, erros: [] as string[] };
   if (inter) {
     const s = await sincronizarBoletos(inter);
     res.pagas = s?.pagas ?? 0;
     res.erros.push(...(s?.erros ?? []));
   }
   res.criadas = await gerarFaturas(hoje);
+  // NFS-e antes dos e-mails: a nota que sai junto com a mensalidade vai no mesmo e-mail do boleto
+  for (const { id } of await faturasSemNota()) {
+    const f = await emitirNfse(id);
+    if (f.nfseSituacao === "AUTORIZADA") res.notas++;
+    else res.erros.push(`nota ${f.competencia}: ${f.nfseMsg}`);
+  }
   const regua = await ler("regua");
   const abertas = await prisma.fatura.findMany({ where: { situacao: "ABERTA", cliente: { situacao: "ATIVO" } }, orderBy: { vencimento: "asc" } });
   for (const f of abertas) {
@@ -114,6 +140,14 @@ export async function processar(opts: { cliente?: ClienteInter | null; hoje?: Da
     } catch (e) {
       res.erros.push(`${f.competencia}: ${e instanceof Error ? e.message : String(e)}`);
     }
+  }
+  // nota que saiu depois do e-mail do boleto (ou depois do pagamento): e-mail só com a nota
+  const notasSemEmail = await prisma.fatura.findMany({
+    where: { nfseSituacao: "AUTORIZADA", nfseEmailEm: null, cliente: { interno: false }, OR: [{ emailEnviadoEm: { not: null } }, { situacao: "PAGA" }] },
+    select: { id: true, competencia: true },
+  });
+  for (const f of notasSemEmail) {
+    try { await mandarNota(f.id); res.emails++; } catch (e) { res.erros.push(`e-mail da nota ${f.competencia}: ${e instanceof Error ? e.message : String(e)}`); }
   }
   return res;
 }

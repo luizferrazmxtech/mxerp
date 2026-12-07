@@ -712,6 +712,7 @@ enum OrigemDocumento {
   IMPLANTACAO
   AGRUPAMENTO // título que junta várias contas a receber do mesmo cliente (ver LancamentoAgrupado)
   CARTEIRA // parcelas do fechamento da carteira de um fornecedor (ver CarteiraFechamento)
+  CENTRAL // NFS-e de mensalidade da Central de revenda (origemId = id da fatura na Central)
 }
 
 enum StatusReserva {

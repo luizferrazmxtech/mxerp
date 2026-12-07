@@ -10,7 +10,8 @@ import { diaSP } from "@/lib/datas";
 import { REGUA_PADRAO } from "@/lib/regua";
 import { cancelarBoleto, emitirBoleto, registrarWebhook, salvarInter, testarInter, atualizarBoleto } from "@/lib/inter";
 import { salvarSmtp, enviarEmail } from "@/lib/email";
-import { processar } from "@/lib/faturas";
+import { processar, mandarNota } from "@/lib/faturas";
+import { emitirNfse } from "@/lib/nfse";
 import { erroDocumento } from "@/lib/documentos";
 
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
@@ -186,6 +187,7 @@ export async function acaoFatura(f: FormData) {
   await exigirAdmin();
   const id = txt(f, "id"), acao = txt(f, "acao");
   const volta = txt(f, "volta") || "/faturas";
+  let resposta = "Feito";
   try {
     if (acao === "emitir") await emitirBoleto(id);
     else if (acao === "consultar") await atualizarBoleto(id);
@@ -197,15 +199,22 @@ export async function acaoFatura(f: FormData) {
       await prisma.fatura.update({ where: { id }, data: { situacao: "CANCELADA" } });
     } else if (acao === "reabrir") {
       await prisma.fatura.update({ where: { id }, data: { situacao: "ABERTA", pagaEm: null, valorPago: null, formaPagamento: null } });
+    } else if (acao === "nota") {
+      const r = await emitirNfse(id);
+      if (r.nfseSituacao !== "AUTORIZADA") throw new Error(`Nota não emitida: ${r.nfseMsg}`);
+      resposta = `NFS-e ${r.nfseNumero ?? ""} emitida. O e-mail com a nota sai na próxima rodada (ou em "Processar agora").`;
+    } else if (acao === "nota-email") {
+      await mandarNota(id);
+      resposta = "Nota enviada por e-mail";
     }
   } catch (e) { voltar(volta, { erro: msg(e) }); }
-  voltar(volta, { ok: "Feito" });
+  voltar(volta, { ok: resposta });
 }
 
 export async function processarAgora() {
   await exigirAdmin();
   const r = await processar();
-  voltar("/faturas", r.erros.length ? { erro: `Feito com erros: ${r.erros.slice(0, 2).join(" · ")}` } : { ok: `${r.criadas} criada(s), ${r.boletos} boleto(s), ${r.emails} e-mail(s), ${r.lembretes} lembrete(s), ${r.pagas} paga(s)` });
+  voltar("/faturas", r.erros.length ? { erro: `Feito com erros: ${r.erros.slice(0, 2).join(" · ")}` } : { ok: `${r.criadas} criada(s), ${r.boletos} boleto(s), ${r.notas} nota(s), ${r.emails} e-mail(s), ${r.lembretes} lembrete(s), ${r.pagas} paga(s)` });
 }
 
 // ---------- configurações
@@ -257,6 +266,20 @@ export async function salvarSmtpTela(f: FormData) {
     if (txt(f, "testar")) await enviarEmail({ para: txt(f, "testar"), assunto: "Teste da Central MXTECH", texto: "Se chegou, o e-mail da Central está funcionando." });
   } catch (e) { voltar("/configuracoes", { erro: msg(e) }); }
   voltar("/configuracoes", { ok: "E-mail salvo" });
+}
+
+export async function salvarNfseTela(f: FormData) {
+  await exigirAdmin();
+  const atual = await ler("nfse");
+  const ativo = f.get("ativo") === "on";
+  const serie = Math.trunc(num(f, "serie"));
+  const empresaCnpj = txt(f, "empresaCnpj").replace(/\D/g, ""), servicoId = txt(f, "servicoId");
+  if (ativo && (!empresaCnpj || !servicoId)) voltar("/configuracoes", { erro: "Escolha a empresa e o serviço da nota" });
+  if (ativo && !(serie > 0)) voltar("/configuracoes", { erro: "Informe a série da nota (ex.: 900), diferente da série que o MXERP usa" });
+  // ligar agora vale só para as mensalidades daqui em diante
+  const desde = ativo ? (atual?.ativo && atual.desde ? atual.desde : new Date().toISOString()) : "";
+  await salvar("nfse", { ativo, empresaCnpj, servicoId, serie, momento: txt(f, "momento") === "PAGAR" ? "PAGAR" : "GERAR", desde });
+  voltar("/configuracoes", { ok: ativo ? "Nota fiscal automática ligada (vale para as mensalidades daqui em diante)" : "Nota fiscal automática desligada" });
 }
 
 // ---------- tarefas com erro
