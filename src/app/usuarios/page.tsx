@@ -47,9 +47,9 @@ export default async function Usuarios() {
                     <form action={zerarDoisFatores} className="flex items-center gap-2">
                       <input type="hidden" name="id" value={u.id} />
                       <span className="text-emerald-700">Ativo</span>
-                      <button className="btn-sec" title="Celular perdido ou trocado: no próximo login a pessoa cadastra o aplicativo de novo">Zerar</button>
+                      <button className="btn-sec" title="Celular perdido ou trocado: desliga o Google Authenticator da pessoa; ela pode ativar de novo em Minha senha">Zerar</button>
                     </form>
-                  ) : <span className="text-slate-500">Cadastra no próximo login</span>}
+                  ) : <span className="text-slate-500">Desligado (opcional, em Minha senha)</span>}
                 </td>
                 <td><RedefinirSenha id={u.id} /></td>
               </tr>

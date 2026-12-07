@@ -75,8 +75,8 @@ export async function salvarPermissoesAcao(_: { ok: boolean; mensagem: string; i
 }
 
 /**
- * Zera o Google Authenticator de um usuário (celular perdido ou trocado): no próximo login ele cadastra o aplicativo
- * de novo. As sessões abertas dele caem.
+ * Zera o Google Authenticator de um usuário (celular perdido ou trocado): ele entra só com a senha e pode ativar de
+ * novo em Minha senha. As sessões abertas dele caem.
  */
 export async function zerarDoisFatores(form: FormData) {
   const eu = await exigirUsuario(["ADMIN"]);

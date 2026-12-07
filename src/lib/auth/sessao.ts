@@ -16,8 +16,8 @@ const GRAVAR_USO_MS = 60_000;
 const hash = (t: string) => createHash("sha256").update(t).digest("hex");
 
 /**
- * Sessão nova. Sem `segundoFator`, ela só abre /login/2fa por 10 minutos: o código do Google Authenticator
- * (ou o cadastro dele, no primeiro acesso) libera o sistema em confirmarSegundoFator.
+ * Sessão nova. Sem `segundoFator` (usuário que ativou o Google Authenticator, que é opcional), ela só abre
+ * /login/2fa por 10 minutos: o código do aplicativo libera o sistema em confirmarSegundoFator.
  */
 export async function criarSessao(usuarioId: string, ip?: string | null, { segundoFator = false }: { segundoFator?: boolean } = {}) {
   const token = randomBytes(32).toString("base64url");

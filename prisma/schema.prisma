@@ -109,7 +109,7 @@ model Usuario {
   fotoTipo          String?
   lojas             String[] // ids de Empresa com acesso
   preferencias      Json? // colunas escolhidas nas listagens etc.
-  // verificação em duas etapas (Google Authenticator), obrigatória para quem entra no sistema
+  // verificação em duas etapas (Google Authenticator), opcional: cada um ativa em Minha senha
   totpSegredo       String? // cifrado (src/lib/seguranca/segredos.ts)
   totpAtivo         Boolean           @default(false)
   totpUltimoPasso   Int? // último código aceito (o mesmo código não vale duas vezes)
@@ -153,7 +153,7 @@ model Sessao {
   expira    DateTime
   ip        String?
   createdAt DateTime @default(now())
-  /// senha conferida e também o código do Google Authenticator; sem isso a sessão só abre /login/2fa
+  /// liberada para o sistema (sem 2FA: na senha; com 2FA: depois do código). Falsa: só abre /login/2fa
   segundoFator Boolean @default(false)
   /// última atividade da pessoa: 1 hora parada e a sessão cai
   ultimoUso    DateTime @default(now())

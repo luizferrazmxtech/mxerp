@@ -5,10 +5,10 @@ import { prisma } from "@/lib/db";
 import { registrarAuditoria } from "@/lib/auditoria/registro";
 import { COOKIE, confirmarSegundoFator, limparCacheSessoes, sessaoPendente } from "@/lib/auth/sessao";
 import { BloqueioLogin, conferirBloqueio, contarFalhas, limparFalhas } from "@/lib/auth/tentativas";
-import { conferirCodigo, gerarCodigosRecuperacao, hashRecuperacao, pareceRecuperacao } from "@/lib/auth/totp";
+import { conferirCodigo, hashRecuperacao, pareceRecuperacao } from "@/lib/auth/totp";
 import { decifrar } from "@/lib/seguranca/segredos";
 
-export type EstadoCodigo = { erro?: string; ir?: string; codigos?: string[] } | null;
+export type EstadoCodigo = { erro?: string; ir?: string } | null;
 
 const MAX_ERROS = 5;
 const destinoSeguro = (v: string) => (v.startsWith("/") && !v.startsWith("//") && !v.startsWith("/login") ? v : "/");
@@ -42,7 +42,7 @@ async function errou(chave: string, usuario: { id: string; nome: string }, sessa
 export async function verificarCodigo(_: EstadoCodigo, form: FormData): Promise<EstadoCodigo> {
   try {
     const { s, u, chave } = await pendente();
-    if (!u.totpAtivo || !u.totpSegredo) return { erro: "Cadastre o aplicativo primeiro.", ir: "/login/2fa" };
+    if (!u.totpAtivo || !u.totpSegredo) return { erro: "O Google Authenticator não está ativo. Entre de novo.", ir: "/login" };
     const codigo = String(form.get("codigo") ?? "").trim();
     let como = "código do aplicativo";
     if (pareceRecuperacao(codigo)) {
@@ -60,27 +60,6 @@ export async function verificarCodigo(_: EstadoCodigo, form: FormData): Promise<
     limparCacheSessoes();
     await registrarAuditoria(u, { entidade: "Login", acao: "ENTRAR", descricao: `Entrou no sistema com ${como} (IP ${await ip()})` });
     return { ir: destinoSeguro(String(form.get("voltar") ?? "/")) };
-  } catch (e) {
-    return { erro: e instanceof Error ? e.message : String(e) };
-  }
-}
-
-/** Primeiro acesso: confere o código do aplicativo recém-cadastrado, ativa e mostra os códigos de recuperação. */
-export async function ativarDoisFatores(_: EstadoCodigo, form: FormData): Promise<EstadoCodigo> {
-  try {
-    const { s, u, chave } = await pendente();
-    if (u.totpAtivo) return { erro: "O aplicativo já está cadastrado. Digite o código dele.", ir: "/login/2fa" };
-    if (!u.totpSegredo) return { erro: "Recarregue a tela para gerar o QR code.", ir: "/login/2fa" };
-    const passo = conferirCodigo(decifrar(u.totpSegredo), String(form.get("codigo") ?? ""));
-    if (passo == null) return errou(chave, u, s.id);
-    const { codigos, hashes } = gerarCodigosRecuperacao();
-    // SQL direto: o segredo e os códigos não vão para a auditoria e gravam mesmo com o sistema em "só leitura"
-    await prisma.$executeRaw`UPDATE "Usuario" SET "totpAtivo" = true, "totpUltimoPasso" = ${passo}, "totpRecuperacao" = ${hashes} WHERE id = ${u.id}`;
-    await limparFalhas([chave]);
-    await confirmarSegundoFator(s.id);
-    limparCacheSessoes();
-    await registrarAuditoria(u, { entidade: "Login", acao: "ENTRAR", descricao: `Cadastrou o Google Authenticator e entrou no sistema (IP ${await ip()})` });
-    return { codigos, ir: destinoSeguro(String(form.get("voltar") ?? "/")) };
   } catch (e) {
     return { erro: e instanceof Error ? e.message : String(e) };
   }
