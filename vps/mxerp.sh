@@ -354,11 +354,12 @@ cmd_novo_cliente() {
 }
 
 # Termina uma criação interrompida (o cliente.env já existe): cria o banco se faltar, sobe o sistema e confere.
+# (usa $1, não uma variável: os laços "for c" do gerar/aplicar trocariam o valor de um "local c" daqui)
 cmd_completar_cliente() {
-  local c=${1:?informe o cliente}; existe "$c"
+  existe "${1:?informe o cliente}"
   aplicar
-  esperar_saude "$c" || falhar "Subiu com erro. Veja: ./vps/mxerp.sh logs $c"
-  verde "No ar: https://$(valor "$c" DOMINIOS | cut -d, -f1)"
+  esperar_saude "$1" || falhar "Subiu com erro. Veja: ./vps/mxerp.sh logs $1"
+  verde "No ar: https://$(valor "$1" DOMINIOS | cut -d, -f1)"
 }
 
 cmd_backup() {
