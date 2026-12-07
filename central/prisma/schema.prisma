@@ -65,6 +65,8 @@ model Cliente {
   cep            String?
   // código IBGE do município (endereço do tomador na NFS-e); preenchido pelo CEP na primeira nota
   codigoMunicipio String?
+  // NFS-e automática da mensalidade (Configurações › Nota fiscal): só sai para quem tem marcado
+  emitirNota     Boolean         @default(false)
   dominio        String
   // cliente da casa (o próprio MXERP da MXTECH): sem plano, sem cobrança e sem licença; aparece só para acompanhar backups
   interno        Boolean         @default(false)
@@ -174,6 +176,7 @@ model NotaServico {
   situacao   SituacaoNota @default(RASCUNHO)
   chave      String?      @unique
   numeroNfse Int? // nº da NFS-e dado pela Sefin
+  cnpjPrestador String? // empresa emissora (a VFX), para o DANFSe e o cancelamento
   valor      Decimal      @db.Decimal(12, 2)
   xml        String?
   motivo     String?

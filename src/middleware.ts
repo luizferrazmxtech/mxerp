@@ -26,7 +26,7 @@ async function portal(req: NextRequest, caminho: string) {
 }
 
 /** Toda página, ação e API exige login, menos a tela de login, a rota do agendador e o webhook do Inter (que têm senha própria). */
-const LIVRES = ["/login", "/login/2fa", "/api/saude", "/api/inter/sincronizar", "/api/contratos/processar", "/api/dfe/sincronizar", "/api/frete/sincronizar", "/api/pagseguro/sincronizar", "/api/contador/processar", "/api/openfinance/sincronizar", "/api/agenda/sincronizar", "/api/mercadolivre/sincronizar", "/api/conciliacao/aviso", "/api/relatorios/resumo", "/api/desempenho"];
+const LIVRES = ["/login", "/login/2fa", "/api/saude", "/api/inter/sincronizar", "/api/contratos/processar", "/api/dfe/sincronizar", "/api/frete/sincronizar", "/api/pagseguro/sincronizar", "/api/contador/processar", "/api/openfinance/sincronizar", "/api/agenda/sincronizar", "/api/mercadolivre/sincronizar", "/api/conciliacao/aviso", "/api/relatorios/resumo", "/api/desempenho", "/api/central/nfse", "/api/central/danfse"];
 
 export async function middleware(req: NextRequest) {
   // Next 15.5 com middleware em Node: o corpo é copiado para o middleware e devolvido à rota sem esperar a cópia

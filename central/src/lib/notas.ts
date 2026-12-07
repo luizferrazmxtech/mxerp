@@ -2,7 +2,6 @@ import https from "node:https";
 import { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { ler, salvar } from "./config";
-import { cifrar, decifrar } from "./segredos";
 import { enviarEmail } from "./email";
 import { dataBR, moeda, somarDias } from "./datas";
 import { autoridadesSefaz, conferirTls, lerCertificado, NaoEnviadoError, opcoesTls, type Certificado } from "./nfse/certificado";
@@ -15,45 +14,28 @@ import { ClienteNfse, URL_DANFSE, assinarDps, idDps, montarDps, type DadosDps, t
  */
 
 export type ConfigNfse = {
-  /** emite sozinha na rotina de hora em hora */
+  /** emite sozinha na rotina de hora em hora (só para os clientes com "Emitir NFS-e" marcado no cadastro) */
   automatica: boolean;
   /** GERAR: quando a mensalidade é gerada (como os contratos do MXERP); PAGAR: só depois de paga */
   quando: "GERAR" | "PAGAR";
   /** manda a nota (PDF e XML) por e-mail ao cliente */
   enviarEmail: boolean;
-  ambiente: 1 | 2; // 1 produção, 2 homologação (produção restrita)
-  serie: number; // 1 a 49999 (faixa de aplicativo próprio)
+  /** CNPJ da empresa emissora no MXERP da MXTECH (a VFX): certificado e tributação vêm de lá */
+  cnpjEmissora: string;
+  /** a única coisa própria da Central: série da DPS (1 a 49999, diferente da série da emissora no MXERP) */
+  serie: number;
   numeroInicial: number; // próxima DPS quando a série ainda não tem nota
-  cnpj: string;
-  inscricaoMunicipal: string | null;
-  enviarIm: boolean;
-  codigoMunicipio: string; // IBGE do prestador (7 dígitos)
-  telefone: string | null;
-  email: string | null;
-  opSimpNac: 1 | 2 | 3; // 1 não optante, 2 MEI, 3 ME/EPP do Simples
-  apuracao: 1 | 2 | 3;
-  pTotTribSN: number | null;
-  regEspTrib: number;
-  natureza: 1 | 2 | 4;
-  cTribNac: string; // 6 dígitos
-  cNBS: string | null;
-  aliquotaIss: number | null;
-  /** texto da nota: {mes} {vencimento} {cliente} {plano} {valor} */
+  /** serviço do MXERP (código de tributação, NBS, alíquota); vazio = o mais usado nos contratos da emissora */
+  servicoId: string | null;
+  /** texto da nota: {mes} {vencimento} {cliente} {plano} {valor} (o texto padrão da emissora no MXERP vai no fim) */
   descricao: string;
-  certificadoCifrado: string | null;
-  senhaCifrada: string | null;
-  certificadoValidoAte: string | null;
-  certificadoCnpj: string | null;
 };
 
-/** a VFX usa a 900 no MXERP; a Central fica com a 901 */
-export const SERIE_PADRAO = 901;
+export const SERIE_PADRAO = 901; // a VFX usa a 900 no MXERP
+export const CNPJ_VFX = "36130603000155";
 export const DESCRICAO_PADRAO = "Licença de uso do sistema MXERP (software em nuvem) - mensalidade {mes}";
 export const NFSE_PADRAO: ConfigNfse = {
-  automatica: false, quando: "GERAR", enviarEmail: true, ambiente: 1, serie: SERIE_PADRAO, numeroInicial: 1,
-  cnpj: "", inscricaoMunicipal: null, enviarIm: true, codigoMunicipio: "", telefone: null, email: null,
-  opSimpNac: 3, apuracao: 1, pTotTribSN: null, regEspTrib: 0, natureza: 1, cTribNac: "", cNBS: null, aliquotaIss: null,
-  descricao: DESCRICAO_PADRAO, certificadoCifrado: null, senhaCifrada: null, certificadoValidoAte: null, certificadoCnpj: null,
+  automatica: false, quando: "GERAR", enviarEmail: true, cnpjEmissora: CNPJ_VFX, serie: SERIE_PADRAO, numeroInicial: 1, servicoId: null, descricao: DESCRICAO_PADRAO,
 };
 
 /** A NFS-e automática só sai sozinha para mensalidades com vencimento de até tantos dias atrás (igual aos contratos). */
@@ -63,54 +45,85 @@ const so = (v: string | null | undefined) => (v ?? "").replace(/\D/g, "");
 const msg = (e: unknown) => (e instanceof Error ? e.message : String(e));
 
 export async function configNfse(): Promise<ConfigNfse> {
-  return { ...NFSE_PADRAO, ...((await ler("nfse")) ?? {}) };
+  const salvo = (await ler("nfse")) ?? {};
+  const c = { ...NFSE_PADRAO } as Record<string, unknown>;
+  for (const k of Object.keys(NFSE_PADRAO)) if ((salvo as Record<string, unknown>)[k] !== undefined) c[k] = (salvo as Record<string, unknown>)[k];
+  return c as ConfigNfse;
 }
 
-/** Confere a configuração (pura, para testar). */
-export function validarConfigNfse(c: ConfigNfse) {
-  if (!Number.isInteger(c.serie) || c.serie < 1 || c.serie > 49999) throw new Error("NFS-e: a série vai de 1 a 49999 (faixa de emissão por sistema próprio)");
-  if (c.serie === 900) throw new Error("NFS-e: a série 900 é a da VFX no MXERP; use outra (padrão 901) para os números não se cruzarem");
-  if (!Number.isInteger(c.numeroInicial) || c.numeroInicial < 1) throw new Error("NFS-e: o número inicial da DPS precisa ser 1 ou mais");
-  if (so(c.cnpj).length !== 14) throw new Error("NFS-e: informe o CNPJ do prestador (ou envie o certificado A1)");
-  if (!/^\d{7}$/.test(c.codigoMunicipio)) throw new Error("NFS-e: o código IBGE do município do prestador tem 7 dígitos");
-  if (!/^\d{6}$/.test(c.cTribNac)) throw new Error("NFS-e: o código de tributação nacional do serviço tem 6 dígitos (ex.: 010501)");
-  if (c.cNBS && !/^\d{9}$/.test(c.cNBS)) throw new Error("NFS-e: o código NBS tem 9 dígitos");
-  if (c.aliquotaIss != null && !(c.aliquotaIss > 0 && c.aliquotaIss <= 5)) throw new Error("NFS-e: a alíquota do ISS vai de 0,01 a 5%");
-  if (!c.descricao.trim()) throw new Error("NFS-e: informe a descrição do serviço");
-  if (c.automatica && !c.certificadoCifrado) throw new Error("NFS-e: envie o certificado A1 para ligar a emissão automática");
-}
+// ───────────── configuração da emissora, lida do MXERP da MXTECH ─────────────
 
-/** Salva a tela de configuração. O certificado (.pfx) e a senha ficam cifrados; vazio = mantém o atual. */
-export async function salvarConfigNfse(d: Omit<ConfigNfse, "certificadoCifrado" | "senhaCifrada" | "certificadoValidoAte" | "certificadoCnpj"> & { pfx?: Buffer | null; senha?: string | null }) {
-  const atual = await configNfse();
-  const { pfx, senha, ...resto } = d;
-  const c: ConfigNfse = { ...atual, ...resto, cnpj: so(d.cnpj), codigoMunicipio: so(d.codigoMunicipio), cTribNac: so(d.cTribNac), cNBS: so(d.cNBS) || null };
-  if (pfx?.length) {
-    const s = senha ?? (atual.senhaCifrada ? decifrar(atual.senhaCifrada) : "");
-    const cert = lerCertificado(pfx, s);
-    if (cert.validoAte < new Date()) throw new Error(`O certificado venceu em ${cert.validoAte.toLocaleDateString("pt-BR")}`);
-    if (!c.cnpj && cert.cnpj) c.cnpj = cert.cnpj;
-    c.certificadoCifrado = cifrar(pfx.toString("base64"));
-    c.senhaCifrada = cifrar(s);
-    c.certificadoValidoAte = cert.validoAte.toISOString();
-    c.certificadoCnpj = cert.cnpj;
-  } else if (senha && atual.certificadoCifrado) {
-    lerCertificado(Buffer.from(decifrar(atual.certificadoCifrado), "base64"), senha);
-    c.senhaCifrada = cifrar(senha);
+/** O que o MXERP devolve em /api/central/nfse (src/lib/central/nfseCasa.ts). */
+export type NfseCasa = {
+  razaoSocial: string; cnpj: string; inscricaoMunicipal: string | null; codigoMunicipio: string | null; telefone: string | null; email: string | null;
+  ambiente: 1 | 2; serieDps: number; infCplNfse: string | null;
+  opSimpNac: 1 | 2 | 3; regEspTrib: number; enviarIm: boolean; apuracao: 1 | 2 | 3; pTotTribSN: number | null;
+  natureza: 1 | 2 | 4; tpImunidade: number | null; suspensao: { tpSusp: 1 | 2; nProcesso: string } | null;
+  certificado: { pfxB64: string; senha: string; validoAte: string; cnpj: string | null } | null;
+  certificadoErro: string | null;
+  servicos: { id: string; nome: string; cTribNac: string; cNBS: string | null; aliquotaIss: number | null; contratos: number }[];
+};
+export type BuscaCasa = (cnpj: string) => Promise<NfseCasa>;
+
+/** Endereço do MXERP da MXTECH: na VPS http://app-mxtech:3000; no PC, CLIENTE_ZERO_URL. */
+const urlCasa = () => process.env.CLIENTE_ZERO_URL || process.env.URL_SISTEMAS_MODELO?.replace("{slug}", process.env.CLIENTE_ZERO_SLUG || "mxtech") || "";
+
+async function chamarCasa(rota: string, corpo: unknown) {
+  const base = urlCasa();
+  const segredo = process.env.CLIENTE_ZERO_SEGREDO;
+  if (!base || !segredo) throw new Error("A Central ainda não tem acesso ao MXERP da MXTECH: rode ./vps/mxerp.sh atualizar na VPS");
+  const r = await fetch(`${base}${rota}`, {
+    method: "POST", cache: "no-store", signal: AbortSignal.timeout(20000),
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${segredo}` }, body: JSON.stringify(corpo),
+  });
+  if (!r.ok) {
+    const j = (await r.json().catch(() => null)) as { erro?: string } | null;
+    throw new Error(`MXERP da MXTECH: ${j?.erro ?? `HTTP ${r.status}`}${r.status === 404 ? " (atualize o MXERP)" : ""}`);
   }
-  if (c.certificadoCnpj && c.cnpj && c.certificadoCnpj.slice(0, 8) !== c.cnpj.slice(0, 8))
-    throw new Error(`O certificado é do CNPJ ${c.certificadoCnpj}, não do prestador ${c.cnpj}`);
-  validarConfigNfse(c);
+  return r;
+}
+
+export const buscarCasa: BuscaCasa = async (cnpj) => (await (await chamarCasa("/api/central/nfse", { cnpj })).json()) as NfseCasa;
+
+/** Confere a configuração com a emissora (pura, para testar). */
+export function validarConfigNfse(c: ConfigNfse, casa?: NfseCasa | null) {
+  if (!Number.isInteger(c.serie) || c.serie < 1 || c.serie > 49999) throw new Error("NFS-e: a série vai de 1 a 49999 (faixa de emissão por sistema próprio)");
+  if (casa && c.serie === casa.serieDps) throw new Error(`NFS-e: a série ${c.serie} é a que a ${casa.razaoSocial} usa no MXERP; use outra (padrão ${SERIE_PADRAO}) para os números não se cruzarem`);
+  if (!Number.isInteger(c.numeroInicial) || c.numeroInicial < 1) throw new Error("NFS-e: o número inicial da DPS precisa ser 1 ou mais");
+  if (so(c.cnpjEmissora).length !== 14) throw new Error("NFS-e: informe o CNPJ da empresa emissora");
+  if (!c.descricao.trim()) throw new Error("NFS-e: informe a descrição do serviço");
+}
+
+/** O que falta na emissora para emitir (vazio = pronta). */
+export function pendenciasCasa(casa: NfseCasa, servicoId: string | null) {
+  const p: string[] = [];
+  if (!casa.certificado) p.push(`certificado A1 (${casa.certificadoErro ?? "não enviado"})`);
+  else if (new Date(casa.certificado.validoAte) < new Date()) p.push(`certificado A1 vencido em ${new Date(casa.certificado.validoAte).toLocaleDateString("pt-BR")}`);
+  if (!/^\d{7}$/.test(so(casa.codigoMunicipio))) p.push("código IBGE do município");
+  if (!servicoDa(casa, servicoId)) p.push(servicoId ? "o serviço escolhido não existe mais (ou está sem código de tributação nacional)" : "um serviço com código de tributação nacional");
+  return p;
+}
+
+export const servicoDa = (casa: NfseCasa, servicoId: string | null) => (servicoId ? casa.servicos.find((s) => s.id === servicoId) : casa.servicos[0]) ?? null;
+
+export async function salvarConfigNfse(d: ConfigNfse, deps: { casa?: BuscaCasa } = {}) {
+  const c: ConfigNfse = { ...d, cnpjEmissora: so(d.cnpjEmissora), descricao: d.descricao.trim() };
+  const casa = await (deps.casa ?? buscarCasa)(c.cnpjEmissora).catch((e) => { if (c.automatica) throw e; return null; });
+  validarConfigNfse(c, casa);
+  if (c.automatica && casa) {
+    const p = pendenciasCasa(casa, c.servicoId);
+    if (p.length) throw new Error(`Para ligar a emissão automática, acerte na ${casa.razaoSocial} no MXERP: ${p.join(", ")}`);
+  }
   await salvar("nfse", c);
   return c;
 }
 
 let cacheCert: { chave: string; cert: Certificado } | null = null;
-function certificadoDa(c: ConfigNfse): Certificado {
-  if (!c.certificadoCifrado || !c.senhaCifrada) throw new Error("Envie o certificado A1 em Configurações › Nota fiscal");
-  if (cacheCert?.chave === c.certificadoCifrado) return cacheCert.cert;
-  const cert = lerCertificado(Buffer.from(decifrar(c.certificadoCifrado), "base64"), decifrar(c.senhaCifrada));
-  cacheCert = { chave: c.certificadoCifrado, cert };
+function certificadoDa(casa: NfseCasa): Certificado {
+  if (!casa.certificado) throw new Error(`Certificado A1 da ${casa.razaoSocial} no MXERP: ${casa.certificadoErro ?? "não enviado"}`);
+  if (cacheCert?.chave === casa.certificado.pfxB64) return cacheCert.cert;
+  const cert = lerCertificado(Buffer.from(casa.certificado.pfxB64, "base64"), casa.certificado.senha);
+  cacheCert = { chave: casa.certificado.pfxB64, cert };
   return cert;
 }
 
@@ -133,30 +146,42 @@ const ibgePeloCep: BuscaIbge = async (cep) => {
   return j.ibge && /^\d{7}$/.test(j.ibge) ? j.ibge : null;
 };
 
-export type DepsNfse = { cert?: Certificado; transporte?: TransporteRest; agora?: Date; ibge?: BuscaIbge; transporteBinario?: TransporteBinario };
+export type DepsNfse = {
+  cert?: Certificado; transporte?: TransporteRest; agora?: Date; ibge?: BuscaIbge; transporteBinario?: TransporteBinario;
+  /** configuração da emissora no MXERP (nos testes, uma falsa) */
+  casa?: BuscaCasa;
+  /** DANFSe com o logo, montado pelo MXERP */
+  danfseCasa?: (cnpj: string, xml: string, cancelada: boolean) => Promise<Buffer>;
+};
 
 const numeroMsg = (n: { numeroNfse: number | null; numero: number }) => (n.numeroNfse ? `NFS-e nº ${n.numeroNfse}` : `NFS-e (DPS nº ${n.numero})`);
 
 /** Emite a NFS-e de uma mensalidade. Devolve a nota (AUTORIZADA ou REJEITADA); erro antes do envio vira exceção. */
 export async function emitirNfseFatura(faturaId: string, deps: DepsNfse = {}) {
   const c = await configNfse();
-  validarConfigNfse({ ...c, automatica: false });
+  const casa = await (deps.casa ?? buscarCasa)(c.cnpjEmissora);
+  validarConfigNfse(c, casa);
+  const pend = pendenciasCasa(casa, c.servicoId);
+  if (pend.length) throw new Error(`Falta na ${casa.razaoSocial} no MXERP: ${pend.join(", ")}`);
+  const serv = servicoDa(casa, c.servicoId)!;
+  const amb = casa.ambiente;
   const f = await prisma.fatura.findUniqueOrThrow({ where: { id: faturaId }, include: { cliente: { include: { plano: true } }, notas: { orderBy: { createdAt: "desc" } } } });
   if (f.situacao === "CANCELADA") throw new Error("Mensalidade cancelada: não emite NFS-e");
   if (f.cliente.interno) throw new Error("O sistema da casa não tem mensalidade");
   const ja = f.notas.find((n) => n.situacao === "AUTORIZADA");
   if (ja) throw new Error(`Esta mensalidade já tem ${numeroMsg(ja)}`);
-  const cert = deps.cert ?? certificadoDa(c);
+  const cert = deps.cert ?? certificadoDa(casa);
   conferirTls(cert);
-  const nfse = new ClienteNfse(cert, c.ambiente, deps.transporte);
+  const nfse = new ClienteNfse(cert, amb, deps.transporte);
   const agora = deps.agora ?? new Date();
+  // igual à NFS-e da emissora no MXERP (src/lib/fiscal/emissao.ts): IM opcional (E0120), pTotTribSN do Simples (E0712)
   const prestador: DadosDps["prestador"] = {
-    cnpj: c.cnpj, im: c.enviarIm ? c.inscricaoMunicipal : null, codigoMunicipio: c.codigoMunicipio, fone: c.telefone, email: c.email,
-    opSimpNac: c.opSimpNac, regApTribSN: c.apuracao, regEspTrib: c.regEspTrib, pTotTribSN: c.pTotTribSN,
+    cnpj: casa.cnpj, im: casa.enviarIm ? casa.inscricaoMunicipal : null, codigoMunicipio: so(casa.codigoMunicipio), fone: casa.telefone, email: casa.email,
+    opSimpNac: casa.opSimpNac, regApTribSN: casa.apuracao, regEspTrib: casa.regEspTrib, pTotTribSN: casa.pTotTribSN,
   };
 
   // tentativa anterior sem resposta certa (caiu a conexão, recusada): se a DPS foi registrada, só recupera a nota
-  const anterior = f.notas.find((n) => n.ambiente === c.ambiente && n.serie === c.serie && ["RASCUNHO", "ASSINADA", "REJEITADA"].includes(n.situacao));
+  const anterior = f.notas.find((n) => n.ambiente === amb && n.serie === c.serie && ["RASCUNHO", "ASSINADA", "REJEITADA"].includes(n.situacao));
   if (anterior && anterior.situacao !== "RASCUNHO") {
     const achou = await nfse.chaveDaDps(idDps({ prestador, serie: String(anterior.serie), numero: anterior.numero })).catch(() => null);
     if (achou?.chave) {
@@ -168,14 +193,14 @@ export async function emitirNfseFatura(faturaId: string, deps: DepsNfse = {}) {
   }
 
   const valor = Number(f.valor);
-  const dados = { faturaId: f.id, ambiente: c.ambiente, serie: c.serie, valor };
+  const dados = { faturaId: f.id, ambiente: amb, serie: c.serie, valor, cnpjPrestador: casa.cnpj };
   // DPS recusada e não registrada: a nova tentativa usa o mesmo número (não deixa buraco na série)
   const reusar = anterior && (anterior.situacao === "RASCUNHO" || !DPS_REGISTRADA.test(anterior.motivo ?? "")) ? anterior : null;
   let nota = reusar
     ? await prisma.notaServico.update({ where: { id: reusar.id }, data: { ...dados, situacao: "RASCUNHO", xml: null, motivo: null } })
     : null;
   for (let i = 0; !nota && i < 5; i++) {
-    const max = await prisma.notaServico.aggregate({ where: { ambiente: c.ambiente, serie: c.serie }, _max: { numero: true } });
+    const max = await prisma.notaServico.aggregate({ where: { ambiente: amb, serie: c.serie }, _max: { numero: true } });
     const numero = Math.max((max._max.numero ?? 0) + 1, c.numeroInicial);
     try {
       nota = await prisma.notaServico.create({ data: { ...dados, numero } });
@@ -194,15 +219,16 @@ export async function emitirNfseFatura(faturaId: string, deps: DepsNfse = {}) {
       if (cMun) await prisma.cliente.update({ where: { id: cl.id }, data: { codigoMunicipio: cMun } });
     }
     const { xml } = montarDps({
-      tpAmb: c.ambiente, emissao: agora, competencia: agora, serie: String(c.serie), numero: nota.numero, prestador,
+      tpAmb: amb, emissao: agora, competencia: agora, serie: String(c.serie), numero: nota.numero, prestador,
       tomador: {
         documento: cl.documento, nome: cl.nome, email: cl.email, fone: cl.telefone,
         endereco: cMun && so(cl.cep).length === 8 && cl.logradouro && cl.bairro
           ? { codigoMunicipio: cMun, cep: cl.cep!, logradouro: cl.logradouro, numero: cl.numero || "SN", complemento: cl.complemento, bairro: cl.bairro } : null,
       },
       servico: {
-        codigoMunicipioPrestacao: c.codigoMunicipio, cTribNac: c.cTribNac, cNBS: c.cNBS,
-        descricao: descricaoDaFatura(c.descricao, f, cl, cl.plano?.nome), valor, aliquotaIss: c.aliquotaIss, tribISSQN: c.natureza,
+        codigoMunicipioPrestacao: so(casa.codigoMunicipio), cTribNac: serv.cTribNac, cNBS: serv.cNBS,
+        descricao: [descricaoDaFatura(c.descricao, f, cl, cl.plano?.nome), casa.infCplNfse].filter(Boolean).join(" | "), valor, aliquotaIss: serv.aliquotaIss,
+        tribISSQN: casa.natureza, tpImunidade: casa.tpImunidade, suspensao: casa.natureza === 1 ? casa.suspensao : null,
       },
     });
     const assinada = assinarDps(xml, cert);
@@ -263,12 +289,25 @@ const transporteBinario: TransporteBinario = (url, cert) =>
 export async function danfsePdf(notaId: string, deps: DepsNfse = {}) {
   const n = await prisma.notaServico.findUniqueOrThrow({ where: { id: notaId } });
   if (!n.chave) throw new Error("A NFS-e ainda não foi autorizada");
-  const cert = deps.cert ?? certificadoDa(await configNfse());
+  // 1º o DANFSe do MXERP (leiaute nacional com o logo da emissora, igual às notas de lá); o portal nacional cai muito
+  if (n.xml && n.situacao !== "RASCUNHO") {
+    try {
+      return await (deps.danfseCasa ?? danfseDoMxerp)(n.cnpjPrestador ?? (await configNfse()).cnpjEmissora, n.xml, n.situacao === "CANCELADA");
+    } catch { /* tenta o do portal */ }
+  }
+  const cert = deps.cert ?? certificadoDa(await (deps.casa ?? buscarCasa)(n.cnpjPrestador ?? (await configNfse()).cnpjEmissora));
   const r = await (deps.transporteBinario ?? transporteBinario)(`${URL_DANFSE[n.ambiente === 1 ? 1 : 2]}/${n.chave}`, cert);
   if (r.status < 200 || r.status >= 300 || r.corpo.subarray(0, 5).toString("latin1") !== "%PDF-")
     throw new Error(r.status >= 502 && r.status <= 504 ? `portal da NFS-e Nacional fora do ar (HTTP ${r.status}), tente mais tarde` : `portal da NFS-e Nacional respondeu HTTP ${r.status}`);
   return r.corpo;
 }
+
+const danfseDoMxerp = async (cnpj: string, xml: string, cancelada: boolean) => {
+  const r = await chamarCasa("/api/central/danfse", { cnpj, xml, cancelada });
+  const b = Buffer.from(await r.arrayBuffer());
+  if (b.subarray(0, 5).toString("latin1") !== "%PDF-") throw new Error("O MXERP não devolveu um PDF");
+  return b;
+};
 
 export const nomeNota = (n: { numeroNfse: number | null; numero: number }) => `NFSe-${n.numeroNfse ?? `DPS${n.numero}`}`;
 
@@ -299,9 +338,10 @@ export async function enviarNotaPorEmail(notaId: string, deps: DepsNfse = {}) {
 export async function cancelarNfse(notaId: string, motivo: string, deps: DepsNfse = {}) {
   const n = await prisma.notaServico.findUniqueOrThrow({ where: { id: notaId } });
   if (n.situacao !== "AUTORIZADA" || !n.chave) throw new Error("Só é possível cancelar NFS-e autorizada");
-  const c = await configNfse();
-  const r = await new ClienteNfse(deps.cert ?? certificadoDa(c), n.ambiente === 1 ? 1 : 2, deps.transporte)
-    .cancelar({ cnpj: c.cnpj, chave: n.chave, cMotivo: 9, motivo, data: deps.agora });
+  const cnpj = n.cnpjPrestador ?? (await configNfse()).cnpjEmissora;
+  const casa = deps.cert ? null : await (deps.casa ?? buscarCasa)(cnpj);
+  const r = await new ClienteNfse(deps.cert ?? certificadoDa(casa!), n.ambiente === 1 ? 1 : 2, deps.transporte)
+    .cancelar({ cnpj, chave: n.chave, cMotivo: 9, motivo, data: deps.agora });
   if (!r.ok) throw new Error(`Cancelamento recusado: ${r.mensagem}`);
   await prisma.notaServico.update({ where: { id: n.id }, data: { situacao: "CANCELADA", motivo: `Cancelada: ${motivo}`.slice(0, 1000) } });
   await prisma.fatura.update({ where: { id: n.faturaId }, data: { nfseMsg: `${numeroMsg(n)} cancelada` } });
@@ -314,7 +354,7 @@ export async function processarNotas(hoje: Date, deps: DepsNfse = {}) {
   if (!c?.automatica) return res;
   const faturas = await prisma.fatura.findMany({
     where: {
-      nfseTentadaEm: null, cliente: { interno: false }, vencimento: { gte: somarDias(hoje, -JANELA_NOTA_DIAS) },
+      nfseTentadaEm: null, cliente: { interno: false, emitirNota: true }, vencimento: { gte: somarDias(hoje, -JANELA_NOTA_DIAS) },
       situacao: c.quando === "PAGAR" ? "PAGA" : { in: ["ABERTA", "PAGA"] }, notas: { none: { situacao: "AUTORIZADA" } },
     },
     select: { id: true, competencia: true }, orderBy: { vencimento: "asc" },

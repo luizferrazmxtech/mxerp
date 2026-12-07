@@ -152,8 +152,12 @@ EOF
     # a MXTECH aparece na Central como cliente da casa (sem cobrança), para acompanhar os backups dela
     if [ -f "$CLIENTES/mxtech/cliente.env" ]; then
       printf '  central:\n    environment:\n      CLIENTE_ZERO_SLUG: mxtech\n      CLIENTE_ZERO_DOMINIO: "%s"\n' "$(valor mxtech DOMINIOS | cut -d, -f1)"
+      # a NFS-e das mensalidades usa a configuração da VFX que está no MXERP da MXTECH (rotas /api/central/*,
+      # protegidas pelo CRON_SECRET dela); "$" vira "$$" para o compose não tentar trocar por variável
+      printf '      CLIENTE_ZERO_SEGREDO: "%s"\n' "$(valor mxtech CRON_SECRET | sed 's/\$/$$/g')"
     fi
   } > "$GERADO/docker-compose.clientes.yml"
+  chmod 600 "$GERADO/docker-compose.clientes.yml"  # tem o segredo da MXTECH para a Central
   # compose não aceita "services:" vazio
   grep -q '^  [a-z]' "$GERADO/docker-compose.clientes.yml" || echo "services: {}" > "$GERADO/docker-compose.clientes.yml"
 }
