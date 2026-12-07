@@ -1,6 +1,7 @@
 import Link from "next/link";
 import type { ReactNode } from "react";
 import Icone, { type NomeIcone } from "./Icone";
+import { versaoAtual, nomeVersao, quandoVersao, mesmaVersao, type Versao } from "@/lib/versao";
 
 /** Título da página com ícone e trilha "Início › …" à direita (igual ao MXERP). */
 export function Pagina({ titulo, icone, trilha = [], sub, acoes, children }: {
@@ -150,4 +151,22 @@ export function Abas({ itens, atual }: { itens: { chave: string; rotulo: string;
 
 export function NoAr({ ar }: { ar: boolean | null }) {
   return ar === null ? <span className="text-slate-400">—</span> : ar ? <Pilula valor="OK" rotulo="no ar" /> : <Pilula valor="ERRO" rotulo="fora do ar" />;
+}
+
+/**
+ * Versão que o sistema do cliente está rodando e quando foi atualizado. Todos os clientes usam a mesma imagem,
+ * montada junto com a Central: versão diferente da Central quer dizer que o atualizar parou antes deste cliente.
+ */
+export function VersaoSistema({ ar, versao }: { ar: boolean | null; versao: Versao | null }) {
+  if (ar !== true) return <span className="text-slate-400">—</span>;
+  if (!versao?.commit) return <span className="text-[12px] text-slate-500" title="Sistema anterior a 07/12 ou montado fora do ./vps/mxerp.sh">sem versão</span>;
+  const igual = mesmaVersao(versao, versaoAtual());
+  const quando = quandoVersao(versao.montadaEm);
+  return (
+    <span className="whitespace-nowrap">
+      <span className="text-[13px]">{nomeVersao(versao)}</span>
+      {quando && <div className="text-[11px] text-slate-500">atualizado {quando}</div>}
+      {igual === false && <div className="text-[11px] font-semibold text-amber-700" title={`A Central está na ${nomeVersao(versaoAtual())}`}>diferente da Central</div>}
+    </span>
+  );
 }

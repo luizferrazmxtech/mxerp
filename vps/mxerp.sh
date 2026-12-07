@@ -211,12 +211,38 @@ esperar_saude() {
   return 1
 }
 
+# Versão do código baixado: commit curto, nº do último PR juntado (da mensagem do merge "Merge pull request #183
+# from ..." ou "Título (#183)") e datas em ISO. Sai como --build-arg para o docker build.
+args_versao() {
+  local commit pr data montada
+  commit=$(git -C "$RAIZ" rev-parse --short HEAD 2>/dev/null || true)
+  pr=$(git -C "$RAIZ" log -1 --first-parent --format=%s 2>/dev/null | grep -o '#[0-9]\+' | head -1 | tr -d '#' || true)
+  data=$(git -C "$RAIZ" log -1 --format=%cI 2>/dev/null || true)
+  montada=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+  echo "--build-arg VERSAO_COMMIT=$commit --build-arg VERSAO_PR=$pr --build-arg VERSAO_DATA=$data --build-arg VERSAO_MONTADA=$montada"
+}
+
+# Versão gravada numa imagem ou contêiner (ou "sem versão" para o que foi montado antes de 07/12)
+versao_imagem() {
+  docker inspect -f '{{range .Config.Env}}{{println .}}{{end}}' "$1" 2>/dev/null | awk -F= '
+    $1=="MXERP_VERSAO_COMMIT"{c=$2} $1=="MXERP_VERSAO_PR"{p=$2} $1=="MXERP_VERSAO_MONTADA"{m=$2}
+    END{ if (c=="") { print "sem versão"; exit }
+         s=(p!="" ? "PR #"p" · " : "") c
+         if (m!="") { cmd="TZ=America/Sao_Paulo date -d "m" +\"%d/%m/%Y %H:%M\" 2>/dev/null"; cmd | getline q; close(cmd); if (q!="") s=s", montada em "q }
+         print s }'
+}
+
 construir() {
   [ "${MXERP_SEM_BUILD:-}" = 1 ] && return 0  # só para testes: usa as imagens que já existem
   verde "Montando a versão nova do sistema e da Central (leva alguns minutos)..."
   docker image inspect "$IMAGEM" >/dev/null 2>&1 && docker tag "$IMAGEM" mxerp:anterior
-  docker build -t "$IMAGEM" "$RAIZ"
-  docker build -t mxerp-central:atual "$RAIZ/central"
+  # a versão (commit, último PR juntado e quando foi montada) vai para dentro das imagens: aparece no menu do
+  # usuário do sistema e da Central, e a Central mostra a de cada cliente
+  local v; v=$(args_versao)
+  # shellcheck disable=SC2086
+  docker build $v -t "$IMAGEM" "$RAIZ"
+  # shellcheck disable=SC2086
+  docker build $v -t mxerp-central:atual "$RAIZ/central"
   # o operador só é montado na instalação (ele mesmo roda a atualização e não pode se trocar no meio)
   docker image inspect mxerp-operador:atual >/dev/null 2>&1 || docker build -t mxerp-operador:atual "$VPS/operador"
 }
@@ -427,17 +453,21 @@ cmd_atualizar() {
   limpar_docker
   # rodando do terminal: o operador relê o operador.sh (pela Central não, ele mesmo está executando isto)
   pela_central || docker restart mxerp-operador-1 >/dev/null 2>&1 || true
-  verde "Todos atualizados."
+  verde "Todos atualizados. Versão no ar: $(versao_imagem "$IMAGEM")"
 }
 
 cmd_status() {
-  printf '%-14s %-36s %-10s %-10s %s\n' CLIENTE ENDEREÇO SITUAÇÃO PROCESSOS "ÚLTIMO BACKUP"
+  echo "Versão do sistema: $(versao_imagem "$IMAGEM")"
+  echo "Código baixado:    $(git -C "$RAIZ" log -1 --format='%h %s' 2>/dev/null || echo '?')"
+  echo
+  printf '%-14s %-36s %-10s %-10s %-26s %s\n' CLIENTE ENDEREÇO SITUAÇÃO PROCESSOS "ÚLTIMO BACKUP" "VERSÃO NO AR"
   for c in $(clientes); do
     local s="suspenso"
     [ "$(valor "$c" SUSPENSO)" = "1" ] || s=$(docker inspect -f '{{.State.Health.Status}}' "mxerp-app-$c-1" 2>/dev/null || echo parado)
     local u; u=$(ls -1t "$VPS/backups/$c"/*.dump 2>/dev/null | head -1 | xargs -r basename || true)
     recursos "$c"
-    printf '%-14s %-36s %-10s %-10s %s\n' "$c" "$(valor "$c" DOMINIOS)" "$s" "$R_PROCS" "${u:--}"
+    local v="-"; docker inspect "mxerp-app-$c-1" >/dev/null 2>&1 && v=$(versao_imagem "mxerp-app-$c-1" | cut -d, -f1)
+    printf '%-14s %-36s %-10s %-10s %-26s %s\n' "$c" "$(valor "$c" DOMINIOS)" "$s" "$R_PROCS" "${u:--}" "$v"
   done
   echo; df -h / | tail -1 | awk '{print "Disco: "$3" usados de "$2" ("$5")"}'
   free -h | awk '/Mem:/{print "Memória: "$3" usados de "$2}'

@@ -4,9 +4,9 @@ import { ler } from "@/lib/config";
 import { diaSP, moeda } from "@/lib/datas";
 import { situacaoLicenca, ROTULO_LICENCA } from "@/lib/regua";
 import { valorDoCliente } from "@/lib/faturas";
-import { noAr, conferirCriando } from "@/lib/saude";
+import { estadoSistema, conferirCriando } from "@/lib/saude";
 import { urlSistema } from "@/lib/clienteZero";
-import { Pagina, Pilula, Aviso, Resumo, Lista, NoAr } from "@/components/ui";
+import { Pagina, Pilula, Aviso, Resumo, Lista, NoAr, VersaoSistema } from "@/components/ui";
 import Icone from "@/components/Icone";
 
 export const dynamic = "force-dynamic";
@@ -20,7 +20,7 @@ export default async function Clientes({ searchParams }: { searchParams: Promise
     ler("regua"),
   ]);
   const linhas = await Promise.all(clientes.map(async (c) => ({
-    c, l: situacaoLicenca(c, c.faturas.filter((f) => f.vencimento <= hoje), hoje, regua), ar: c.situacao === "ATIVO" ? await noAr(c) : null,
+    c, l: situacaoLicenca(c, c.faturas.filter((f) => f.vencimento <= hoje), hoje, regua), ...(c.situacao === "ATIVO" ? await estadoSistema(c) : { ar: null, versao: null }),
   })));
   const revenda = linhas.filter((x) => !x.c.interno);
   const visiveis = sp.filtro === "atraso" ? revenda.filter((x) => x.l.situacao !== "EM_DIA")
@@ -41,10 +41,10 @@ export default async function Clientes({ searchParams }: { searchParams: Promise
       ]} />
       <Lista total={visiveis.length}>
         <table className="tabela">
-          <thead><tr><th>Cliente</th><th>Endereço</th><th>Plano</th><th className="text-right">Mensalidade</th><th>Cadastro</th><th>Licença</th><th>Sistema</th></tr></thead>
+          <thead><tr><th>Cliente</th><th>Endereço</th><th>Plano</th><th className="text-right">Mensalidade</th><th>Cadastro</th><th>Licença</th><th>Sistema</th><th>Versão</th></tr></thead>
           <tbody>
-            {visiveis.length === 0 && <tr><td colSpan={7} className="text-slate-500">Nenhum cliente.</td></tr>}
-            {visiveis.map(({ c, l, ar }) => (
+            {visiveis.length === 0 && <tr><td colSpan={8} className="text-slate-500">Nenhum cliente.</td></tr>}
+            {visiveis.map(({ c, l, ar, versao }) => (
               <tr key={c.id}>
                 <td><Link className="sublinhado" href={`/clientes/${c.id}`}>{c.nome}</Link><div className="text-[12px] text-slate-500">{c.slug}</div></td>
                 <td><a className="inline-flex items-center gap-1 text-marca hover:underline" href={urlSistema(c.dominio)} target="_blank" rel="noreferrer">{c.dominio} <Icone nome="abrir" size={12} /></a></td>
@@ -59,6 +59,7 @@ export default async function Clientes({ searchParams }: { searchParams: Promise
                   </>
                 )}
                 <td><NoAr ar={ar} /></td>
+                <td><VersaoSistema ar={ar} versao={versao} /></td>
               </tr>
             ))}
           </tbody>

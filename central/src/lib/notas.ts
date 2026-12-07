@@ -10,8 +10,8 @@ import { ClienteNfse, URL_DANFSE, assinarDps, idDps, montarDps, type DadosDps, t
 
 /**
  * NFS-e (padrão nacional) das mensalidades da revenda, como a NFS-e automática dos contratos do MXERP.
- * Sai pelo CNPJ e certificado A1 da MXTECH, numa SÉRIE PRÓPRIA da Central: o MXERP da MXTECH emite com o mesmo
- * CNPJ e tem a própria sequência de DPS; série diferente = os números nunca se cruzam.
+ * Sai pelo CNPJ e certificado A1 da VFX INFO SERVICE (empresa de serviços do grupo), numa SÉRIE PRÓPRIA da Central:
+ * a VFX também emite NFS-e pelo MXERP com a série 900; série diferente = os números de DPS nunca se cruzam.
  */
 
 export type ConfigNfse = {
@@ -46,7 +46,8 @@ export type ConfigNfse = {
   certificadoCnpj: string | null;
 };
 
-export const SERIE_PADRAO = 900;
+/** a VFX usa a 900 no MXERP; a Central fica com a 901 */
+export const SERIE_PADRAO = 901;
 export const DESCRICAO_PADRAO = "Licença de uso do sistema MXERP (software em nuvem) - mensalidade {mes}";
 export const NFSE_PADRAO: ConfigNfse = {
   automatica: false, quando: "GERAR", enviarEmail: true, ambiente: 1, serie: SERIE_PADRAO, numeroInicial: 1,
@@ -68,6 +69,7 @@ export async function configNfse(): Promise<ConfigNfse> {
 /** Confere a configuração (pura, para testar). */
 export function validarConfigNfse(c: ConfigNfse) {
   if (!Number.isInteger(c.serie) || c.serie < 1 || c.serie > 49999) throw new Error("NFS-e: a série vai de 1 a 49999 (faixa de emissão por sistema próprio)");
+  if (c.serie === 900) throw new Error("NFS-e: a série 900 é a da VFX no MXERP; use outra (padrão 901) para os números não se cruzarem");
   if (!Number.isInteger(c.numeroInicial) || c.numeroInicial < 1) throw new Error("NFS-e: o número inicial da DPS precisa ser 1 ou mais");
   if (so(c.cnpj).length !== 14) throw new Error("NFS-e: informe o CNPJ do prestador (ou envie o certificado A1)");
   if (!/^\d{7}$/.test(c.codigoMunicipio)) throw new Error("NFS-e: o código IBGE do município do prestador tem 7 dígitos");

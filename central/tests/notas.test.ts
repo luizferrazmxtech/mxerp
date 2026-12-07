@@ -67,9 +67,10 @@ async function cliente() {
 describe("NFS-e das mensalidades", () => {
   it("configuração: série própria na faixa de sistema próprio e CNPJ vindo do certificado", async () => {
     const c = await configurar();
-    expect(c).toMatchObject({ cnpj: "12345678000195", certificadoCnpj: "12345678000195", serie: 900 });
+    expect(c).toMatchObject({ cnpj: "12345678000195", certificadoCnpj: "12345678000195", serie: 901 });
     expect(c.certificadoCifrado).not.toContain("MII");
     expect(() => validarConfigNfse({ ...c, serie: 70000 })).toThrow(/1 a 49999/);
+    expect(() => validarConfigNfse({ ...c, serie: 900 })).toThrow(/900 é a da VFX/);
     await expect(configurar({ cnpj: "99888777000100" })).rejects.toThrow(/certificado é do CNPJ/);
   });
 
@@ -85,11 +86,11 @@ describe("NFS-e das mensalidades", () => {
     const r = await processar({ cliente: null, hoje: d("2026-12-01"), nfse: s.deps });
     expect(r).toMatchObject({ criadas: 1, notas: 1, erros: [] });
     expect(s.dps).toHaveLength(1);
-    expect(s.dps[0]).toContain("<serie>900</serie>");
+    expect(s.dps[0]).toContain("<serie>901</serie>");
     expect(s.dps[0]).toContain("<nDPS>1</nDPS>");
     expect(s.dps[0]).toMatch(/<cMun>3550308<\/cMun>/); // endereço do tomador com o IBGE pelo CEP
     const n = await prisma.notaServico.findFirstOrThrow();
-    expect(n).toMatchObject({ situacao: "AUTORIZADA", serie: 900, numero: 1, numeroNfse: 101 });
+    expect(n).toMatchObject({ situacao: "AUTORIZADA", serie: 901, numero: 1, numeroNfse: 101 });
     const email = emails.find((e) => e.assunto.startsWith("Nota fiscal"));
     expect(email?.anexos?.map((a) => a.nome)).toEqual(["NFSe-101.pdf", "NFSe-101.xml"]);
     expect((await prisma.fatura.findFirstOrThrow()).nfseMsg).toMatch(/NFS-e nº 101 autorizada e enviada/);

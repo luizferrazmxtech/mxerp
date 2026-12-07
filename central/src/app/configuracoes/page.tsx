@@ -79,7 +79,7 @@ export default async function Configuracoes({ searchParams }: { searchParams: Pr
         <Bloco titulo={<><b>Nota fiscal</b> (NFS-e das mensalidades)</>} icone="mensalidades" acoes={<button className="btn">Salvar</button>}>
           {nf.certificadoCifrado
             ? <Aviso tipo="info">Certificado A1 do CNPJ {nf.certificadoCnpj ?? "—"}, válido até {nf.certificadoValidoAte ? new Date(nf.certificadoValidoAte).toLocaleDateString("pt-BR") : "—"} · emissão automática {nf.automatica ? "LIGADA" : "desligada"}</Aviso>
-            : <Aviso tipo="alerta">Envie o certificado A1 da MXTECH (o mesmo do MXERP) para emitir as notas.</Aviso>}
+            : <Aviso tipo="alerta">Envie o certificado A1 da VFX INFO SERVICE (o mesmo da VFX no MXERP) para emitir as notas.</Aviso>}
           <div className="grid gap-3 md:grid-cols-4">
             <label className="flex items-center gap-1 text-[13px] md:col-span-2"><input type="checkbox" name="automatica" defaultChecked={nf.automatica} /> <b>Emitir a NFS-e das mensalidades automaticamente</b></label>
             <Campo rotulo="Quando emitir"><select name="quando" defaultValue={nf.quando} className="campo"><option value="GERAR">Ao gerar a mensalidade</option><option value="PAGAR">Só depois de paga</option></select></Campo>
@@ -107,7 +107,7 @@ export default async function Configuracoes({ searchParams }: { searchParams: Pr
             <Campo rotulo="Alíquota ISS % (opcional)"><input name="aliquotaIss" defaultValue={nf.aliquotaIss == null ? "" : String(nf.aliquotaIss).replace(".", ",")} className="campo" /></Campo>
             <Campo rotulo="Descrição do serviço na nota" className="md:col-span-4"><input name="descricao" defaultValue={nf.descricao} placeholder={DESCRICAO_PADRAO} className="campo" /></Campo>
           </div>
-          <p className="mt-2 text-[12px] text-slate-500">Use os mesmos dados fiscais da MXTECH no MXERP (Configurações › Empresas) e um código de serviço de licença de software. A <b>série tem que ser diferente</b> da série de DPS da MXTECH no MXERP: as duas emitem com o mesmo CNPJ e cada uma tem a própria numeração. Na descrição dá para usar {"{mes}"}, {"{vencimento}"}, {"{cliente}"}, {"{plano}"} e {"{valor}"}.</p>
+          <p className="mt-2 text-[12px] text-slate-500">Use os mesmos dados fiscais da VFX INFO SERVICE no MXERP (Configurações › Empresas) e um código de serviço de licença de software. A <b>série tem que ser diferente</b> da série de DPS da VFX no MXERP (900): as duas emitem com o mesmo CNPJ e cada uma tem a própria numeração. A Central usa a 901. Na descrição dá para usar {"{mes}"}, {"{vencimento}"}, {"{cliente}"}, {"{plano}"} e {"{valor}"}.</p>
           <p className="mt-1 text-[12px] text-slate-500">A automática sai na rotina de hora em hora (8h às 20h), uma tentativa por mensalidade com vencimento de até 30 dias atrás. Se falhar, o motivo aparece em Mensalidades com o botão para tentar de novo.</p>
         </Bloco>
       </form>
