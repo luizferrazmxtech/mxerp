@@ -4,7 +4,7 @@ import { revalidatePath } from "next/cache";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { exigirAdmin } from "@/lib/auth";
-import { pedir } from "@/lib/tarefas";
+import { pedir, repetiveis, TIPOS, type TipoTarefa } from "@/lib/tarefas";
 import { ler, salvar } from "@/lib/config";
 import { diaSP } from "@/lib/datas";
 import { REGUA_PADRAO } from "@/lib/regua";
@@ -248,4 +248,19 @@ export async function salvarSmtpTela(f: FormData) {
     if (txt(f, "testar")) await enviarEmail({ para: txt(f, "testar"), assunto: "Teste da Central MXTECH", texto: "Se chegou, o e-mail da Central está funcionando." });
   } catch (e) { voltar("/configuracoes", { erro: msg(e) }); }
   voltar("/configuracoes", { ok: "E-mail salvo" });
+}
+
+// ---------- tarefas com erro
+
+export async function repetirTarefa(f: FormData) {
+  const admin = await exigirAdmin();
+  const volta = txt(f, "volta").startsWith("/") ? txt(f, "volta") : "/tarefas";
+  const t = await prisma.tarefa.findUnique({ where: { id: txt(f, "id") }, include: { cliente: true } });
+  if (!t || !(await repetiveis([t])).has(t.id)) voltar(volta, { erro: "Essa tarefa não pode ser pedida de novo (já foi refeita ou não faz mais sentido)." });
+  const c = t.cliente;
+  // criar usa os dados atuais do cliente (endereço pode ter sido corrigido depois do erro)
+  const parametros = t.tipo === "CRIAR" && c ? { slug: c.slug, dominio: c.dominio, token: c.licencaToken, horarios: c.backupHorarios }
+    : Object.fromEntries(Object.entries((t.parametros ?? {}) as Record<string, unknown>).map(([k, v]) => [k, String(v)]));
+  await pedir(t.tipo as TipoTarefa, t.clienteId, parametros, admin.email);
+  voltar(volta, { ok: `Pedido de novo à VPS: ${TIPOS[t.tipo as TipoTarefa] ?? t.tipo}. Atualize a página em instantes.` });
 }

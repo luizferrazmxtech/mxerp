@@ -11,7 +11,7 @@ sql() { psql -h "${PGHOST:-db}" -U postgres -d central -v ON_ERROR_STOP=1 -qAt "
 echo "operador: ativo em $(pwd)"
 until sql -c 'select 1 from "Tarefa" limit 1' >/dev/null 2>&1; do sleep 10; done
 # o que estava executando quando o operador parou (VPS reiniciou, atualização) não terminou
-sql -c "UPDATE \"Tarefa\" SET situacao='ERRO', saida=coalesce(saida,'')||E'\nInterrompida (o operador reiniciou). Peça de novo.', \"fimEm\"=now() WHERE situacao='EXECUTANDO'" >/dev/null
+sql -c "UPDATE \"Tarefa\" SET situacao='ERRO', saida=coalesce(saida,'')||E'\nInterrompida (o operador reiniciou). Use o botão Tentar de novo.', \"fimEm\"=now() WHERE situacao='EXECUTANDO'" >/dev/null
 
 while true; do
   linha=$(sql -F $'\t' -c "UPDATE \"Tarefa\" SET situacao='EXECUTANDO', \"iniciadoEm\"=now()
@@ -29,7 +29,7 @@ while true; do
     else
       case "$tipo" in
         CRIAR)
-          if [ -f "vps/clientes/$slug/cliente.env" ]; then ./vps/mxerp.sh aplicar
+          if [ -f "vps/clientes/$slug/cliente.env" ]; then ./vps/mxerp.sh completar-cliente "$slug"
           else MXERP_LICENCA_TOKEN=$(p token) MXERP_HORARIOS=$(p horarios) ./vps/mxerp.sh novo-cliente "$slug" "$(p dominio)"; fi ;;
         BACKUP) ./vps/mxerp.sh backup "$slug" ;;
         RESTAURAR)
