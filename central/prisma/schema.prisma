@@ -63,6 +63,8 @@ model Cliente {
   cidade         String?
   uf             String?
   cep            String?
+  // código IBGE do município (endereço do tomador na NFS-e); preenchido pelo CEP na primeira nota
+  codigoMunicipio String?
   dominio        String
   // cliente da casa (o próprio MXERP da MXTECH): sem plano, sem cobrança e sem licença; aparece só para acompanhar backups
   interno        Boolean         @default(false)
@@ -112,6 +114,10 @@ model Fatura {
   pixCopiaECola     String?
   emailEnviadoEm    DateTime?
   lembreteEm        DateTime?
+  // NFS-e automática: uma tentativa sozinha; se falhar, fica a mensagem e o botão "Emitir NFS-e"
+  nfseTentadaEm     DateTime?
+  nfseMsg           String?
+  notas             NotaServico[]
   createdAt         DateTime       @default(now())
   updatedAt         DateTime       @updatedAt
 
@@ -146,4 +152,36 @@ model Configuracao {
   chave     String   @id
   valor     Json
   updatedAt DateTime @updatedAt
+}
+
+enum SituacaoNota {
+  RASCUNHO // número reservado, DPS ainda não enviada
+  ASSINADA // enviada, sem resposta ainda
+  AUTORIZADA
+  REJEITADA
+  CANCELADA
+}
+
+// NFS-e (padrão nacional) das mensalidades. Série própria da Central (Configurações › Nota fiscal), para não
+// conflitar com a numeração de DPS do MXERP da MXTECH, que usa o mesmo CNPJ e certificado.
+model NotaServico {
+  id         String       @id @default(cuid())
+  faturaId   String
+  fatura     Fatura       @relation(fields: [faturaId], references: [id])
+  ambiente   Int // 1 produção, 2 homologação
+  serie      Int
+  numero     Int // nº da DPS
+  situacao   SituacaoNota @default(RASCUNHO)
+  chave      String?      @unique
+  numeroNfse Int? // nº da NFS-e dado pela Sefin
+  valor      Decimal      @db.Decimal(12, 2)
+  xml        String?
+  motivo     String?
+  emitidaEm  DateTime?
+  emailEm    DateTime?
+  createdAt  DateTime     @default(now())
+  updatedAt  DateTime     @updatedAt
+
+  @@unique([ambiente, serie, numero])
+  @@index([faturaId])
 }

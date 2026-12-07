@@ -12,6 +12,7 @@ import { cancelarBoleto, emitirBoleto, registrarWebhook, salvarInter, testarInte
 import { salvarSmtp, enviarEmail } from "@/lib/email";
 import { processar } from "@/lib/faturas";
 import { erroDocumento } from "@/lib/documentos";
+import { cancelarNfse, emitirNfseFatura, enviarNotaPorEmail, salvarConfigNfse } from "@/lib/notas";
 
 const txt = (f: FormData, k: string) => String(f.get(k) ?? "").trim();
 const num = (f: FormData, k: string) => Number(txt(f, k).replace(/\./g, "").replace(",", ".")) || 0;
@@ -186,6 +187,7 @@ export async function acaoFatura(f: FormData) {
   await exigirAdmin();
   const id = txt(f, "id"), acao = txt(f, "acao");
   const volta = txt(f, "volta") || "/faturas";
+  let ok = "Feito";
   try {
     if (acao === "emitir") await emitirBoleto(id);
     else if (acao === "consultar") await atualizarBoleto(id);
@@ -195,17 +197,27 @@ export async function acaoFatura(f: FormData) {
     } else if (acao === "cancelar") {
       await cancelarBoleto(id, "Mensalidade cancelada");
       await prisma.fatura.update({ where: { id }, data: { situacao: "CANCELADA" } });
+    } else if (acao === "nfse") {
+      const n = await emitirNfseFatura(id);
+      if (n.situacao !== "AUTORIZADA") throw new Error(`NFS-e recusada: ${n.motivo}`);
+      ok = (await prisma.fatura.findUnique({ where: { id } }))?.nfseMsg ?? "NFS-e autorizada";
+    } else if (acao === "nfseEmail") {
+      await enviarNotaPorEmail(txt(f, "notaId"));
+      ok = "NFS-e enviada por e-mail ao cliente";
+    } else if (acao === "nfseCancelar") {
+      await cancelarNfse(txt(f, "notaId"), "Mensalidade cancelada, servico nao sera cobrado");
+      ok = "NFS-e cancelada";
     } else if (acao === "reabrir") {
       await prisma.fatura.update({ where: { id }, data: { situacao: "ABERTA", pagaEm: null, valorPago: null, formaPagamento: null } });
     }
   } catch (e) { voltar(volta, { erro: msg(e) }); }
-  voltar(volta, { ok: "Feito" });
+  voltar(volta, { ok });
 }
 
 export async function processarAgora() {
   await exigirAdmin();
   const r = await processar();
-  voltar("/faturas", r.erros.length ? { erro: `Feito com erros: ${r.erros.slice(0, 2).join(" · ")}` } : { ok: `${r.criadas} criada(s), ${r.boletos} boleto(s), ${r.emails} e-mail(s), ${r.lembretes} lembrete(s), ${r.pagas} paga(s)` });
+  voltar("/faturas", r.erros.length ? { erro: `Feito com erros: ${r.erros.slice(0, 2).join(" · ")}` } : { ok: `${r.criadas} criada(s), ${r.boletos} boleto(s), ${r.emails} e-mail(s), ${r.lembretes} lembrete(s), ${r.pagas} paga(s), ${r.notas} NFS-e` });
 }
 
 // ---------- configurações
@@ -257,6 +269,28 @@ export async function salvarSmtpTela(f: FormData) {
     if (txt(f, "testar")) await enviarEmail({ para: txt(f, "testar"), assunto: "Teste da Central MXTECH", texto: "Se chegou, o e-mail da Central está funcionando." });
   } catch (e) { voltar("/configuracoes", { erro: msg(e) }); }
   voltar("/configuracoes", { ok: "E-mail salvo" });
+}
+
+export async function salvarNfseTela(f: FormData) {
+  await exigirAdmin();
+  const pct = (k: string) => (txt(f, k) ? num(f, k) : null);
+  try {
+    const a = f.get("pfx");
+    const pfx = a instanceof File && a.size ? Buffer.from(await a.arrayBuffer()) : null;
+    const op = Math.trunc(num(f, "opSimpNac"));
+    const ap = Math.trunc(num(f, "apuracao"));
+    const nat = Math.trunc(num(f, "natureza"));
+    await salvarConfigNfse({
+      automatica: f.get("automatica") === "on", quando: txt(f, "quando") === "PAGAR" ? "PAGAR" : "GERAR", enviarEmail: f.get("enviarEmail") === "on",
+      ambiente: txt(f, "ambiente") === "2" ? 2 : 1, serie: Math.trunc(num(f, "serie")), numeroInicial: Math.trunc(num(f, "numeroInicial")) || 1,
+      cnpj: txt(f, "cnpj"), inscricaoMunicipal: opc(f, "inscricaoMunicipal"), enviarIm: f.get("enviarIm") === "on", codigoMunicipio: txt(f, "codigoMunicipio"),
+      telefone: opc(f, "telefone"), email: opc(f, "email"),
+      opSimpNac: op === 1 || op === 2 ? op : 3, apuracao: ap === 2 || ap === 3 ? ap : 1, pTotTribSN: pct("pTotTribSN"), regEspTrib: Math.trunc(num(f, "regEspTrib")),
+      natureza: nat === 2 || nat === 4 ? nat : 1, cTribNac: txt(f, "cTribNac"), cNBS: opc(f, "cNBS"), aliquotaIss: pct("aliquotaIss"), descricao: txt(f, "descricao"),
+      pfx, senha: txt(f, "senha") || null,
+    });
+  } catch (e) { voltar("/configuracoes", { erro: msg(e) }); }
+  voltar("/configuracoes", { ok: "Nota fiscal salva" });
 }
 
 // ---------- tarefas com erro

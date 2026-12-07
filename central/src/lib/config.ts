@@ -1,6 +1,7 @@
 import type { Prisma } from "@prisma/client";
 import { prisma } from "./db";
 import { REGUA_PADRAO, normalizarRegua, type Regua } from "./regua";
+import type { ConfigNfse } from "./notas";
 
 /** Dados gerais da Central. */
 export type Geral = {
@@ -21,8 +22,8 @@ export type InterSalvo = {
 /** E-mail que manda as faturas. Senha cifrada. */
 export type Smtp = { host: string; porta: number; seguro: boolean; usuario: string; senhaCifrada: string; remetente: string };
 
-type Mapa = { geral: Geral; regua: Regua; inter: InterSalvo | null; smtp: Smtp | null };
-const PADRAO: Mapa = { geral: GERAL_PADRAO, regua: REGUA_PADRAO, inter: null, smtp: null };
+type Mapa = { geral: Geral; regua: Regua; inter: InterSalvo | null; smtp: Smtp | null; nfse: ConfigNfse | null };
+const PADRAO: Mapa = { geral: GERAL_PADRAO, regua: REGUA_PADRAO, inter: null, smtp: null, nfse: null };
 
 export async function ler<K extends keyof Mapa>(chave: K): Promise<Mapa[K]> {
   const r = await prisma.configuracao.findUnique({ where: { chave } });

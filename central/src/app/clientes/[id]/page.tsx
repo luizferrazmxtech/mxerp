@@ -12,7 +12,7 @@ import { TIPOS, repetiveis, type TipoTarefa } from "@/lib/tarefas";
 import BotaoRepetir from "@/components/BotaoRepetir";
 import FormCliente from "@/components/FormCliente";
 import { clienteForm, planosForm } from "@/lib/formCliente";
-import TabelaFaturas from "@/components/TabelaFaturas";
+import TabelaFaturas, { NOTA_LISTA } from "@/components/TabelaFaturas";
 import { Pagina, Bloco, Pilula, Aviso, Campo, Abas, NoAr, Resumo } from "@/components/ui";
 import Icone, { type NomeIcone } from "@/components/Icone";
 import { acaoCliente, salvarCliente, backupAgora, salvarHorarios, restaurar } from "../../acoes";
@@ -28,7 +28,7 @@ export default async function ClienteVer({ params, searchParams }: { params: Pro
   const sp = await searchParams;
   const aba = sp.aba ?? "resumo";
   await conferirCriando().catch(() => {});
-  const c = await prisma.cliente.findUnique({ where: { id }, include: { plano: true, faturas: { orderBy: { vencimento: "desc" } }, tarefas: { orderBy: { createdAt: "desc" }, take: 30 } } });
+  const c = await prisma.cliente.findUnique({ where: { id }, include: { plano: true, faturas: { orderBy: { vencimento: "desc" }, include: { notas: { select: NOTA_LISTA, orderBy: { createdAt: "desc" } } } }, tarefas: { orderBy: { createdAt: "desc" }, take: 30 } } });
   if (!c) notFound();
   const hoje = diaSP();
   const repetir = aba === "tarefas" ? await repetiveis(c.tarefas) : new Set<string>();
@@ -101,7 +101,7 @@ export default async function ClienteVer({ params, searchParams }: { params: Pro
         </form>
       )}
 
-      {aba === "faturas" && !c.interno && <Bloco titulo="Mensalidades"><TabelaFaturas faturas={c.faturas.map((f) => ({ ...f, cliente: c }))} volta={`/clientes/${c.id}?aba=faturas`} semCliente /></Bloco>}
+      {aba === "faturas" && !c.interno && <Bloco titulo="Mensalidades"><TabelaFaturas faturas={c.faturas.map((f) => ({ ...f, cliente: c }))} volta={`/clientes/${c.id}?aba=faturas`} semCliente nfse={!!(await ler("nfse"))?.certificadoCifrado} /></Bloco>}
 
       {aba === "backups" && <Backups c={c} />}
 
