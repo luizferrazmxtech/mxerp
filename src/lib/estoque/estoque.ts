@@ -175,9 +175,9 @@ export async function cobrirFaltas(tx: Tx, produtoId: string) {
 async function somarSaldo(tx: Tx, produtoId: string, localId: string, delta: number) {
   await tx.$executeRaw`
     INSERT INTO "Saldo" ("produtoId", "localId", quantidade, "updatedAt")
-    VALUES (${produtoId}, ${localId}, ${delta}, now())
+    VALUES (${produtoId}, ${localId}, ${delta}, (now() AT TIME ZONE 'UTC'))
     ON CONFLICT ("produtoId", "localId")
-    DO UPDATE SET quantidade = "Saldo".quantidade + ${delta}, "updatedAt" = now()`;
+    DO UPDATE SET quantidade = "Saldo".quantidade + ${delta}, "updatedAt" = (now() AT TIME ZONE 'UTC')`;
 }
 
 /** Entrada de mercadoria em um local (compra, devolução, ajuste, implantação). */
