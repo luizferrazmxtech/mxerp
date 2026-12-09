@@ -13,7 +13,7 @@ export default async function PaginaFormServico({ id }: { id?: string }) {
   ]);
   let inicial: InicialServico = {
     nome: "", codigo: "", comissao: "", custo: "0,00", preco: "0,00", descricao: "", ativo: true, camposExtras: {},
-    atividade: "", codigoLc116: "", codigoTributacaoMunicipal: "", codigoTributacaoNacional: "", codigoNbs: "", cnae: "", descricaoAtividade: "",
+    atividade: "", codigoLc116: "", codigoTributacaoMunicipal: "", codigoTributacaoNacional: "", codigoNbs: "", cIndOp: "", cClassTrib: "", cnae: "", descricaoAtividade: "",
     aliquotaIss: "", aliquotaCofins: "", aliquotaPis: "", aliquotaCsll: "", aliquotaIr: "", aliquotaInss: "",
     descontarImpostos: false, descontarDeducoes: false, construcaoCivil: false, reterIss: false,
     fornecedores: [], lojas: empresas.map((e) => e.id), fotos: [],
@@ -27,7 +27,7 @@ export default async function PaginaFormServico({ id }: { id?: string }) {
       id, nome: s.nome, codigo: s.codigo, comissao: n(s.comissao), custo: n(s.custo), preco: n(s.preco), descricao: t(s.descricao), ativo: s.ativo,
       camposExtras: (s.camposExtras ?? {}) as Record<string, string>,
       atividade: t(s.atividade), codigoLc116: t(s.codigoLc116), codigoTributacaoMunicipal: t(s.codigoTributacaoMunicipal), codigoTributacaoNacional: t(s.codigoTributacaoNacional),
-      codigoNbs: t(s.codigoNbs), cnae: t(s.cnae), descricaoAtividade: t(s.descricaoAtividade),
+      codigoNbs: t(s.codigoNbs), cIndOp: t(s.cIndOp), cClassTrib: t(s.cClassTrib), cnae: t(s.cnae), descricaoAtividade: t(s.descricaoAtividade),
       aliquotaIss: n(s.aliquotaIss), aliquotaCofins: n(s.aliquotaCofins), aliquotaPis: n(s.aliquotaPis), aliquotaCsll: n(s.aliquotaCsll), aliquotaIr: n(s.aliquotaIr), aliquotaInss: n(s.aliquotaInss),
       descontarImpostos: s.descontarImpostos, descontarDeducoes: s.descontarDeducoes, construcaoCivil: s.construcaoCivil, reterIss: s.reterIss,
       fornecedores: s.fornecedores.map((f) => ({ fornecedorId: f.fornecedorId, nome: f.fornecedor.nome, codigo: t(f.codigo) })),

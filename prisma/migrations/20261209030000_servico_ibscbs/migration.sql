@@ -1,0 +1,2 @@
+ALTER TABLE "Servico" ADD COLUMN "cIndOp" TEXT;
+ALTER TABLE "Servico" ADD COLUMN "cClassTrib" TEXT;

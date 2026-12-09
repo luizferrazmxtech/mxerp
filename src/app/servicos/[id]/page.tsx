@@ -97,7 +97,7 @@ export default async function VerServico({ params, searchParams }: { params: Pro
                 <h3 className="mb-2 font-semibold">Dados fiscais (NFS-e)</h3>
                 <dl className="grid gap-2 sm:grid-cols-2">
                   {[["Atividade", s.atividade], ["Código do serviço (LC 116)", s.codigoLc116], ["Código de tributação nacional", s.codigoTributacaoNacional], ["Código de tributação municipal", s.codigoTributacaoMunicipal],
-                    ["Código NBS", s.codigoNbs], ["CNAE", s.cnae], ["Descrição da atividade", s.descricaoAtividade]].map(([k, v]) => <div key={k as string}><b>{k}:</b> {v || "—"}</div>)}
+                    ["Código NBS", s.codigoNbs], ["cIndOp (IBS/CBS)", s.cIndOp], ["cClassTrib (IBS/CBS)", s.cClassTrib], ["CNAE", s.cnae], ["Descrição da atividade", s.descricaoAtividade]].map(([k, v]) => <div key={k as string}><b>{k}:</b> {v || "—"}</div>)}
                 </dl>
               </div>
               <div className="cartao p-4">

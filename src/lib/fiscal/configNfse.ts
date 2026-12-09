@@ -20,7 +20,27 @@ export type ConfigNfse = {
   enviarIm: boolean;
   /** % aproximado dos tributos do Simples na NFS-e (pTotTribSN, só ME/EPP); vazio = 6% */
   pTotTribSN: number | null;
+  /**
+   * Grupo IBS/CBS da reforma tributária na DPS (leiaute 1.01): "auto" = a partir da competência 01/01/2027 (obrigação
+   * do Simples Nacional), "sempre" = já agora, "nunca" = DPS 1.00 sem o grupo.
+   */
+  ibsCbs: "auto" | "sempre" | "nunca";
+  /** cClassTrib padrão da empresa (6 dígitos) quando o serviço e o Anexo VIII não dizem; o CST são os 3 primeiros */
+  cClassTrib: string | null;
 };
+
+/** Competência a partir da qual o modo "auto" manda o grupo IBS/CBS (Simples Nacional: 01/01/2027). */
+export const INICIO_IBSCBS = "2027-01-01";
+export const MODOS_IBSCBS: [string, string][] = [
+  ["auto", "Automático: a partir da competência 01/01/2027"], ["sempre", "Enviar já (testar antes da obrigação)"], ["nunca", "Não enviar (leiaute antigo 1.00)"],
+];
+
+/** Se a DPS desta competência leva o grupo IBS/CBS. */
+export function enviaIbsCbs(c: Pick<ConfigNfse, "ibsCbs">, competencia: Date) {
+  if (c.ibsCbs === "nunca") return false;
+  if (c.ibsCbs === "sempre") return true;
+  return new Date(competencia.getTime() - 3 * 3600000).toISOString().slice(0, 10) >= INICIO_IBSCBS;
+}
 
 export const NATUREZAS_NFSE: [number, string][] = [
   [1, "Operação tributável - Não reter PIS/Cofins"], [2, "Imunidade"], [4, "Não incidência"],
@@ -61,6 +81,8 @@ export function lerConfigNfse(v: unknown): ConfigNfse {
     indicadorOperacao: txt(o.indicadorOperacao),
     enviarIm: o.enviarIm !== false && o.enviarIm !== "0" && o.enviarIm !== "false",
     pTotTribSN: pct(o.pTotTribSN),
+    ibsCbs: o.ibsCbs === "sempre" || o.ibsCbs === "nunca" ? o.ibsCbs : "auto",
+    cClassTrib: /^\d{6}$/.test(String(o.cClassTrib ?? "").replace(/\D/g, "")) ? String(o.cClassTrib).replace(/\D/g, "") : null,
   };
 }
 

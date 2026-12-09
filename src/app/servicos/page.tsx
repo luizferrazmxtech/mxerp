@@ -74,6 +74,7 @@ export default async function Servicos({ searchParams }: { searchParams: Promise
         colunas={<GerenciarColunas lista="/servicos" colunas={COLUNAS} visiveis={vis} />}
         maisAcoes={<>
           <LinkSuspenso href="/servicos/importar" icone="importar">Importar</LinkSuspenso>
+          <LinkSuspenso href="/servicos/nbs" icone="fiscal">NBS dos serviços</LinkSuspenso>
           <a data-baixar="a planilha" href={urlCom("/api/itens/exportar", { ...filtros, tipo: "servicos" }, {})} className="flex items-center gap-2 px-3 py-[7px] hover:bg-slate-100"><Icone nome="exportar" size={15} /> Exportar cadastros</a>
           <LinkSuspenso href={urlCom("/servicos", sp, { acao: "excluir" })} icone="excluir">Excluir serviços</LinkSuspenso>
         </>} />

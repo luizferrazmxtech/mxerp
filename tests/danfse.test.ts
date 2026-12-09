@@ -64,4 +64,12 @@ describe("DANFSe", () => {
     expect(d.valores).toMatchObject({ servico: "320.00", liquido: "320.00" });
     expect(d.servico.descricao).toBe("Mão de obra técnica");
   });
+
+  it("lê os grupos IBS/CBS da reforma tributária (DANFSe v2.0)", () => {
+    const xml = XML.replace("<valores><vLiq>", `<IBSCBS><cLocalidadeIncid>3548906</cLocalidadeIncid><xLocalidadeIncid>São Carlos</xLocalidadeIncid><valores><vBC>320.00</vBC><uf><pIBSUF>0.10</pIBSUF><pAliqEfetUF>0.10</pAliqEfetUF></uf><mun><pIBSMun>0</pIBSMun><pAliqEfetMun>0</pAliqEfetMun></mun><fed><pCBS>0.90</pCBS><pAliqEfetCBS>0.90</pAliqEfetCBS></fed></valores><totCIBS><vTotNF>323.20</vTotNF><gIBS><vIBSTot>0.32</vIBSTot><gIBSUFTot><vIBSUF>0.32</vIBSUF></gIBSUFTot><gIBSMunTot><vIBSMun>0</vIBSMun></gIBSMunTot></gIBS><gCBS><vCBS>2.88</vCBS></gCBS></totCIBS></IBSCBS><valores><vLiq>`)
+      .replace("</valores></infDPS>", "</valores><IBSCBS><finNFSe>0</finNFSe><cIndOp>050101</cIndOp><indDest>0</indDest><valores><trib><gIBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib></gIBSCBS></trib></valores></IBSCBS></infDPS>");
+    const d = lerNfse(xml);
+    expect(d.ibscbs).toMatchObject({ declarado: true, calculado: true, finalidade: "0", cIndOp: "050101", cst: "000", cClassTrib: "000001", cLocalidadeIncid: "3548906", vIBSTot: "0.32", vCBS: "2.88", vTotNF: "323.20" });
+    expect(lerNfse(XML).ibscbs).toMatchObject({ declarado: false, calculado: false });
+  });
 });

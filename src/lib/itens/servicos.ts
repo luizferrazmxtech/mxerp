@@ -12,6 +12,10 @@ export async function gerarCodigoServico() {
 
 export async function salvarServico(d: DadosServico, id?: string) {
   if (!d.nome.trim()) throw new Error("Informe o nome do serviço");
+  for (const [k, r] of [["cIndOp", "O indicador da operação (cIndOp)"], ["cClassTrib", "O cClassTrib"]] as const) {
+    const v = (d[k] ?? "").replace(/\D/g, "");
+    if (v && v.length !== 6) throw new Error(`${r} tem 6 dígitos`);
+  }
   const codigo = d.codigo.trim() || (await gerarCodigoServico());
   const outro = await prisma.servico.findUnique({ where: { codigo }, select: { id: true } });
   if (outro && outro.id !== id) throw new Error(`Já existe serviço com o código ${codigo}`);
@@ -21,6 +25,7 @@ export async function salvarServico(d: DadosServico, id?: string) {
     descricao: t(d.descricao), ativo: d.ativo, camposExtras: (d.camposExtras ?? {}) as Prisma.InputJsonValue, lojas: d.lojas,
     atividade: t(d.atividade), codigoLc116: t(d.codigoLc116), codigoTributacaoMunicipal: t(d.codigoTributacaoMunicipal),
     codigoTributacaoNacional: t(d.codigoTributacaoNacional)?.replace(/\D/g, "") ?? null, codigoNbs: t(d.codigoNbs)?.replace(/\D/g, "") ?? null,
+    cIndOp: t(d.cIndOp)?.replace(/\D/g, "") || null, cClassTrib: t(d.cClassTrib)?.replace(/\D/g, "") || null,
     cnae: t(d.cnae)?.replace(/\D/g, "") ?? null, descricaoAtividade: t(d.descricaoAtividade),
     aliquotaIss: D(lerNumero(d.aliquotaIss)), aliquotaCofins: D(lerNumero(d.aliquotaCofins)), aliquotaPis: D(lerNumero(d.aliquotaPis)),
     aliquotaCsll: D(lerNumero(d.aliquotaCsll)), aliquotaIr: D(lerNumero(d.aliquotaIr)), aliquotaInss: D(lerNumero(d.aliquotaInss)),

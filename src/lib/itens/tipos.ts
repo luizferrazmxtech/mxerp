@@ -31,7 +31,7 @@ export type DadosProduto = {
 export type DadosServico = {
   nome: string; codigo: string; comissao: string; custo: string; preco: string; descricao: string; ativo: boolean;
   camposExtras: Record<string, string>;
-  atividade: string; codigoLc116: string; codigoTributacaoMunicipal: string; codigoTributacaoNacional: string; codigoNbs: string; cnae: string; descricaoAtividade: string;
+  atividade: string; codigoLc116: string; codigoTributacaoMunicipal: string; codigoTributacaoNacional: string; codigoNbs: string; cIndOp?: string; cClassTrib?: string; cnae: string; descricaoAtividade: string;
   aliquotaIss: string; aliquotaCofins: string; aliquotaPis: string; aliquotaCsll: string; aliquotaIr: string; aliquotaInss: string;
   descontarImpostos: boolean; descontarDeducoes: boolean; construcaoCivil: boolean; reterIss: boolean;
   fornecedores: FornecedorForm[]; lojas: string[];

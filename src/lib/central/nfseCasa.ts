@@ -2,6 +2,7 @@ import { prisma } from "@/lib/db";
 import { naLoja } from "@/lib/empresa/loja";
 import { certificadoDaEmpresa } from "@/lib/fiscal/certificado";
 import { lerConfigNfse } from "@/lib/fiscal/configNfse";
+import { tributacaoIbsCbs } from "@/lib/fiscal/nbs";
 import { gerarDanfsePdf } from "@/lib/fiscal/danfse";
 import type { RegimeTributario } from "@prisma/client";
 
@@ -23,7 +24,9 @@ export type NfseParaCentral = {
   certificado: { pfxB64: string; senha: string; validoAte: string; cnpj: string | null } | null;
   certificadoErro: string | null;
   /** serviços com código de tributação nacional disponíveis na empresa (os usados nos contratos dela primeiro) */
-  servicos: { id: string; nome: string; cTribNac: string; cNBS: string | null; aliquotaIss: number | null; contratos: number }[];
+  servicos: { id: string; nome: string; cTribNac: string; cNBS: string | null; aliquotaIss: number | null; contratos: number; ibsCbs: { cIndOp: string; cst: string; cClassTrib: string } }[];
+  /** grupo IBS/CBS (reforma tributária): "auto" a partir da competência 01/01/2027, "sempre" ou "nunca" */
+  ibsCbs: "auto" | "sempre" | "nunca";
 };
 
 const so = (v: string | null | undefined) => (v ?? "").replace(/\D/g, "");
@@ -43,14 +46,16 @@ export async function nfseParaCentral(cnpj: string): Promise<NfseParaCentral> {
   const servicos = await naLoja(e.id, async () => {
     const lista = await prisma.servico.findMany({
       where: { ativo: true, codigoTributacaoNacional: { not: null }, OR: [{ lojas: { isEmpty: true } }, { lojas: { has: e.id } }] },
-      select: { id: true, nome: true, codigoTributacaoNacional: true, codigoNbs: true, aliquotaIss: true },
+      select: { id: true, nome: true, codigoTributacaoNacional: true, codigoNbs: true, cIndOp: true, cClassTrib: true, aliquotaIss: true },
       orderBy: { nome: "asc" },
     });
     const usos = await prisma.contratoServico.groupBy({ by: ["servicoId"], where: { contrato: { empresaId: e.id } }, _count: { _all: true } });
     const n = new Map(usos.map((u) => [u.servicoId, u._count._all]));
     return lista
       .filter((s) => /^\d{6}$/.test(so(s.codigoTributacaoNacional)))
-      .map((s) => ({ id: s.id, nome: s.nome, cTribNac: so(s.codigoTributacaoNacional), cNBS: so(s.codigoNbs) || null, aliquotaIss: s.aliquotaIss == null ? null : Number(s.aliquotaIss), contratos: n.get(s.id) ?? 0 }))
+      .map((s) => ({ id: s.id, nome: s.nome, cTribNac: so(s.codigoTributacaoNacional), cNBS: so(s.codigoNbs) || null, aliquotaIss: s.aliquotaIss == null ? null : Number(s.aliquotaIss), contratos: n.get(s.id) ?? 0,
+        // mensalidade de sistema: serviço remoto, sem visita (cIndOp de bem móvel cai no estabelecimento)
+        ibsCbs: (({ cIndOp, cst, cClassTrib }) => ({ cIndOp, cst, cClassTrib }))(tributacaoIbsCbs({ cTribNac: s.codigoTributacaoNacional, nbs: s.codigoNbs, servico: s, padrao: { cIndOp: cfg.indicadorOperacao, cClassTrib: cfg.cClassTrib } })) }))
       .sort((a, b) => b.contratos - a.contratos);
   });
   return {
@@ -58,7 +63,7 @@ export async function nfseParaCentral(cnpj: string): Promise<NfseParaCentral> {
     ambiente: e.ambienteNfse === "PRODUCAO" ? 1 : 2, serieDps: e.serieDps, infCplNfse: e.infCplNfse,
     opSimpNac: OP_SIMPLES[e.regimeTributario], regEspTrib: e.regimeEspecialNfse, enviarIm: cfg.enviarIm, apuracao: cfg.apuracao, pTotTribSN: cfg.pTotTribSN,
     natureza: cfg.natureza, tpImunidade: cfg.tpImunidade, suspensao: cfg.tpSusp && cfg.nProcesso ? { tpSusp: cfg.tpSusp, nProcesso: cfg.nProcesso } : null,
-    certificado, certificadoErro, servicos,
+    certificado, certificadoErro, servicos, ibsCbs: cfg.ibsCbs,
   };
 }
 

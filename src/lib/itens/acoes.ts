@@ -171,3 +171,17 @@ export async function alterarConversaoForm(_: Resultado, form: FormData): Promis
   } catch (e) { return erro(e); }
   redirect(destino);
 }
+
+/** Grava as NBS de vários serviços de uma vez (tela Serviços › NBS dos serviços). Campos do form: nbs_<id>. */
+export async function salvarNbsServicosAcao(_: Resultado, form: FormData): Promise<Resultado> {
+  await exigirUsuario(["ADMIN", "GERENTE", "OPERADOR"]);
+  try {
+    const pares = [...form.entries()].filter(([k, v]) => k.startsWith("nbs_") && String(v).trim()).map(([k, v]) => [k.slice(4), String(v).replace(/\D/g, "")] as const);
+    const ruins = pares.filter(([, n]) => !/^1\d{8}$/.test(n));
+    if (ruins.length) throw new Error(`NBS inválida (9 dígitos começando com 1): ${ruins.map(([, n]) => n || "vazia").join(", ")}`);
+    for (const [id, n] of pares) await prisma.servico.update({ where: { id }, data: { codigoNbs: n } });
+    revalidatePath("/servicos");
+    revalidatePath("/servicos/nbs");
+    return { ok: true, mensagem: pares.length ? `NBS gravada em ${pares.length} serviço(s).` : "Nenhuma NBS preenchida." };
+  } catch (e) { return erro(e); }
+}

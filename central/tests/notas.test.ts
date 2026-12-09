@@ -4,7 +4,7 @@ import { prisma } from "@/lib/db";
 import { processar } from "@/lib/faturas";
 import { usarTransporteDeTeste, type Mensagem } from "@/lib/email";
 import { salvar } from "@/lib/config";
-import { descricaoDaFatura, emitirNfseFatura, NFSE_PADRAO, salvarConfigNfse, validarConfigNfse, type DepsNfse, type NfseCasa } from "@/lib/notas";
+import { descricaoDaFatura, emitirNfseFatura, enviaIbsCbs, pendenciasCasa, NFSE_PADRAO, salvarConfigNfse, validarConfigNfse, type DepsNfse, type NfseCasa } from "@/lib/notas";
 import { gunzipB64, gzipB64 } from "@/lib/nfse/dps";
 import { lerCertificado } from "@/lib/nfse/certificado";
 import { pfxDeTeste } from "./helpers/certificado-teste";
@@ -48,7 +48,7 @@ function casaFalsa(o: Partial<NfseCasa> = {}): NfseCasa {
     razaoSocial: "VFX INFO SERVICE LTDA", cnpj: "36130603000155", inscricaoMunicipal: "999", codigoMunicipio: "3548906", telefone: null, email: "vfx@vfx.inf.br",
     ambiente: 1, serieDps: 900, infCplNfse: "Empresa do grupo MXTECH", opSimpNac: 3, regEspTrib: 0, enviarIm: false, apuracao: 1, pTotTribSN: 6,
     natureza: 1, tpImunidade: null, suspensao: null, certificado: { pfxB64: pfx.toString("base64"), senha, validoAte: cert.validoAte.toISOString(), cnpj: cert.cnpj }, certificadoErro: null,
-    servicos: [{ id: "s1", nome: "Suporte mensal", cTribNac: "010701", cNBS: null, aliquotaIss: 2, contratos: 3 }, { id: "s2", nome: "Licença de software", cTribNac: "010501", cNBS: "115013000", aliquotaIss: 2, contratos: 0 }],
+    servicos: [{ id: "s1", nome: "Suporte mensal", cTribNac: "010701", cNBS: "115013000", aliquotaIss: 2, contratos: 3 }, { id: "s2", nome: "Licença de software", cTribNac: "010501", cNBS: "115013000", aliquotaIss: 2, contratos: 0 }],
     ...o,
   };
 }
@@ -117,6 +117,21 @@ describe("NFS-e das mensalidades", () => {
     expect(r2.notas).toBe(0);
     expect(s.dps).toHaveLength(1);
     await expect(emitirNfseFatura(n.faturaId, s.deps)).rejects.toThrow(/já tem NFS-e nº 101/);
+  });
+
+  it("IBS/CBS: vai com o cIndOp/cClassTrib que o MXERP calculou (DPS 1.01); sem NBS não emite", async () => {
+    await configurar();
+    await cliente();
+    const s = sefin();
+    const rtc = { cIndOp: "100301", cst: "000", cClassTrib: "000001" };
+    const casa = casaFalsa({ ibsCbs: "sempre", servicos: casaFalsa().servicos.map((x) => ({ ...x, ibsCbs: rtc })) });
+    await processar({ cliente: null, hoje: d("2026-12-01"), nfse: { ...s.deps, casa: async () => casa } });
+    expect(s.dps[0]).toContain('versao="1.01"');
+    expect(s.dps[0]).toContain("<IBSCBS><finNFSe>0</finNFSe><cIndOp>100301</cIndOp><indDest>0</indDest>");
+    expect(pendenciasCasa(casaFalsa({ servicos: [{ ...casaFalsa().servicos[1], cNBS: null }] }), null).join()).toMatch(/NBS do serviço Licença de software/);
+    // MXERP antigo (sem ibsCbs) e competência de 2026: DPS 1.00 de sempre
+    expect(enviaIbsCbs(undefined, d("2026-12-01"))).toBe(false);
+    expect(enviaIbsCbs(undefined, d("2027-01-02"))).toBe(true);
   });
 
   it("cliente sem 'Emitir NFS-e' no cadastro não gera nota", async () => {

@@ -30,6 +30,16 @@ const dados: DadosDps = {
 };
 
 describe("NFS-e nacional", () => {
+  it("DPS com o grupo IBS/CBS (reforma tributária) sai na versão 1.01 e é válida no schema RTC", () => {
+    const { xml } = montarDps({ ...dados, servico: { ...dados.servico, cNBS: "120012000" }, ibsCbs: { cIndOp: "050101", cst: "000", cClassTrib: "000001" } });
+    expect(xml).toContain('versao="1.01"');
+    expect(xml).toContain("<IBSCBS><finNFSe>0</finNFSe><cIndOp>050101</cIndOp><indDest>0</indDest><valores><trib><gIBSCBS><CST>000</CST><cClassTrib>000001</cClassTrib></gIBSCBS></trib></valores></IBSCBS></infDPS>");
+    expect(xsd(assinarDps(xml, cert), "DPS_v1.01.xsd")).toBe("ok");
+    // sem o grupo continua a 1.00 de hoje
+    expect(montarDps(dados).xml).toContain('versao="1.00"');
+    expect(() => montarDps({ ...dados, ibsCbs: { cIndOp: "5", cst: "000", cClassTrib: "000001" } })).toThrow(/6 dígitos/);
+  });
+
   it("Id da DPS tem 45 posições", () => {
     expect(idDps(dados)).toBe("DPS354890621234567800019500001000000000000042");
     expect(idDps(dados)).toHaveLength(45);
