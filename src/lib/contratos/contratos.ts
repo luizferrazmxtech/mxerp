@@ -284,19 +284,20 @@ type ParcelaCobranca = Prisma.LancamentoGetPayload<{ include: { formaPagamento: 
  * para aparecer em Contratos → Com erro.
  */
 async function boletoPronto(l: ParcelaCobranca, empresaContrato: string | null, deps: Deps) {
-  const forma = l.formaPagamento?.nome ?? "sem forma de pagamento";
-  if (!l.formaPagamento?.boletoInter)
-    throw new ContratoError(`A cobrança não saiu: a forma de pagamento da conta (${forma}) não gera boleto do Inter. Use no contrato uma forma marcada para gerar boleto do Inter (Financeiro → Formas de pagamento)`);
-  // o Inter da empresa da conta (o agendador roda fora de uma loja; antes pegava o Inter da empresa principal)
-  const ctx = await contextoBoletos(deps.cliente, deps.cliente ? undefined : await idInterDaEmpresa(l.empresaId ?? empresaContrato));
-  if (!ctx) throw new ContratoError("A cobrança não saiu: a empresa do contrato não tem o Banco Inter configurado com a permissão de boletos");
-  if (!ctx.ajustes.emitirBoletos) throw new ContratoError("A cobrança não saiu: a emissão de boletos está desligada na configuração do Banco Inter desta empresa");
-  // conta já paga (só pelo "Reenviar"): o boleto que foi pago
+  // boleto que a conta já tem (emitido pela forma, à mão ou pelo agendador): é ele que vai, seja qual for a forma.
+  // Conta já paga (só pelo "Reenviar"): o boleto que foi pago.
   const boleto = l.boletos.find((b) => ATIVOS.includes(b.situacao)) ?? (l.pagoEm ? l.boletos.find((b) => b.linhaDigitavel && b.codigoSolicitacao) : undefined);
   if (!boleto) {
     if (l.pagoEm) throw new ContratoError("A conta já está paga e não tem boleto para reenviar");
     const erro = l.boletos.find((b) => b.situacao === "ERRO");
     if (erro) throw new ContratoError(`Boleto não emitido: ${erro.erro ?? "erro no Inter"}`);
+    const forma = l.formaPagamento?.nome ?? "sem forma de pagamento";
+    if (!l.formaPagamento?.boletoInter)
+      throw new ContratoError(`A cobrança não saiu: a conta não tem boleto e a forma de pagamento dela (${forma}) não gera boleto do Inter. Emita o boleto pela conta a receber ou marque a forma para gerar boleto do Inter (Financeiro → Formas de pagamento)`);
+    // o Inter da empresa da conta (o agendador roda fora de uma loja; antes pegava o Inter da empresa principal)
+    const ctx = await contextoBoletos(deps.cliente, deps.cliente ? undefined : await idInterDaEmpresa(l.empresaId ?? empresaContrato));
+    if (!ctx) throw new ContratoError("A cobrança não saiu: a empresa do contrato não tem o Banco Inter configurado com a permissão de boletos");
+    if (!ctx.ajustes.emitirBoletos) throw new ContratoError("A cobrança não saiu: a emissão de boletos está desligada na configuração do Banco Inter desta empresa");
     if (!deveEmitir(l, ctx.ajustes)) throw new ContratoError("A cobrança não saiu: a conta não gera boleto sozinha (lançada antes de ligar os boletos do Inter). Emita o boleto pela conta a receber");
     // ainda não pediu ao Inter (ex.: o salvar da venda não esperou): pede agora, sem duplicar (só parcela sem boleto)
     await boletosDoDocumento({ lancamentoIds: [l.id] }, { cliente: deps.cliente, esperaMs: 0 }).catch(() => null);
@@ -304,7 +305,7 @@ async function boletoPronto(l: ParcelaCobranca, empresaContrato: string | null, 
   }
   if (!boleto.linhaDigitavel || !boleto.codigoSolicitacao) return "AGUARDANDO" as const;
   try {
-    const pdf = { nome: `${(await nomeBoleto(boleto.id).catch(() => null)) ?? `Boleto ${boleto.seuNumero}`}.pdf`, conteudo: await pdfBoleto(boleto.id, ctx), tipo: "application/pdf" };
+    const pdf = { nome: `${(await nomeBoleto(boleto.id).catch(() => null)) ?? `Boleto ${boleto.seuNumero}`}.pdf`, conteudo: await pdfBoleto(boleto.id, deps.cliente ? await contextoBoletos(deps.cliente) : null), tipo: "application/pdf" };
     return { boleto, pdf };
   } catch (e) {
     if (e instanceof BoletoEmProcessamento) return "AGUARDANDO" as const;

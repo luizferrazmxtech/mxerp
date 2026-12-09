@@ -181,6 +181,8 @@ export default async function VerContrato({ params }: { params: Promise<{ id: st
                             const rot = saiu ? "Mandar lembrete" : "Enviar cobrança";
                             return (
                               <span className="flex flex-col gap-1">
+                                {saiu && c.canalEmail && <BotaoResultado acao={reenviarAcao.bind(null, x.id, "BOLETO", "EMAIL")} icone="email" confirmar="Reenviar a cobrança com o boleto (o mesmo boleto, sem emitir outro) por e-mail?" className="btn-sec !py-1 text-[12px]">Reenviar cobrança{c.canalWhatsapp || zapAtivo ? " (e-mail)" : ""}</BotaoResultado>}
+                                {saiu && (c.canalWhatsapp || zapAtivo) && <BotaoResultado acao={reenviarAcao.bind(null, x.id, "BOLETO", "WHATSAPP")} icone="whatsapp" confirmar="Reenviar a cobrança com o boleto (o mesmo boleto, sem emitir outro) pelo WhatsApp?" className="btn-sec !py-1 text-[12px]">Reenviar cobrança (WhatsApp)</BotaoResultado>}
                                 {c.canalEmail && <BotaoResultado acao={reenviarAcao.bind(null, x.id, tipo, "EMAIL")} icone="email" className="btn-sec !py-1 text-[12px]">{rot}{c.canalWhatsapp || zapAtivo ? " (e-mail)" : ""}</BotaoResultado>}
                                 {(c.canalWhatsapp || zapAtivo) && <BotaoResultado acao={reenviarAcao.bind(null, x.id, tipo, "WHATSAPP")} icone="whatsapp" className="btn-sec !py-1 text-[12px]">{rot} (WhatsApp)</BotaoResultado>}
                               </span>

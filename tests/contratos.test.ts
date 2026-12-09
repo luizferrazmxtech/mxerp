@@ -316,6 +316,25 @@ describe("contratos", () => {
     expect(inter.cobrancas.size).toBe(1); // não duplicou o boleto
   }, 20000);
 
+  it("conta que já tem boleto emitido: a cobrança vai com ele mesmo que a forma não esteja marcada como boleto do Inter", async () => {
+    const inter = interFalso(); const cx = caixaDeSaida();
+    const deps = { cliente: inter.cliente(), transporte: cx.transporte, hoje };
+    inter.estado.pdfProcessando = true;
+    await ct.salvarContrato(dados(), u);
+    await ct.processarContratos(deps); // boleto emitido, e-mail esperando o PDF
+    inter.estado.pdfProcessando = false;
+    await prisma.formaPagamento.update({ where: { id: boleto }, data: { boletoInter: false } });
+    expect((await ct.processarContratos(deps)).boletosEnviados).toBe(1);
+    expect(cx.enviados[0].anexos).toHaveLength(1);
+    expect(cx.enviados[0].texto).toContain("07790.00116 1");
+    // "Reenviar cobrança" depois de enviada: o mesmo boleto, sem emitir outro
+    const cob = await prisma.contratoCobranca.findFirstOrThrow();
+    expect(await ct.enviarCobranca(cob.id, "BOLETO", deps, { canais: ["EMAIL"], usuarioNome: "Luiz" })).toBe("ENVIADO");
+    expect(cx.enviados).toHaveLength(2);
+    expect(cx.enviados[1].texto).toContain("07790.00116 1");
+    expect(inter.cobrancas.size).toBe(1);
+  }, 20000);
+
   it("cliente sem e-mail: avisa uma vez e manda quando o e-mail de cobrança é preenchido", async () => {
     const inter = interFalso(); const cx = caixaDeSaida();
     const deps = { cliente: inter.cliente(), transporte: cx.transporte, hoje };
