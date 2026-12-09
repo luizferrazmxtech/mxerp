@@ -296,6 +296,13 @@ describe("contratos", () => {
     const cob = await prisma.contratoCobranca.findFirstOrThrow();
     await expect(ct.enviarCobranca(cob.id, "BOLETO", deps, { canais: ["EMAIL"], usuarioNome: "Luiz" })).rejects.toThrow(/não gera boleto do Inter/);
     expect(cx.enviados).toHaveLength(0);
+    // marcada a forma, o "Enviar cobrança" emite o boleto da conta e já manda com ele no mesmo clique
+    await prisma.formaPagamento.update({ where: { id: boleto }, data: { boletoInter: true } });
+    expect(await ct.enviarCobranca(cob.id, "BOLETO", deps, { canais: ["EMAIL"], usuarioNome: "Luiz" })).toBe("ENVIADO");
+    expect(inter.cobrancas.size).toBe(1);
+    expect(cx.enviados).toHaveLength(1);
+    expect(cx.enviados[0].anexos).toHaveLength(1);
+    expect((await prisma.contratoCobranca.findFirstOrThrow()).envioErro).toBeNull();
   });
 
   it("e-mail espera o PDF do boleto: com o Inter ainda processando não manda; quando o PDF sai, manda com o anexo", async () => {

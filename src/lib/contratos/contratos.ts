@@ -293,7 +293,7 @@ async function boletoPronto(l: ParcelaCobranca, empresaContrato: string | null, 
     if (erro) throw new ContratoError(`Boleto não emitido: ${erro.erro ?? "erro no Inter"}`);
     const forma = l.formaPagamento?.nome ?? "sem forma de pagamento";
     if (!l.formaPagamento?.boletoInter)
-      throw new ContratoError(`A cobrança não saiu: a conta não tem boleto e a forma de pagamento dela (${forma}) não gera boleto do Inter. Emita o boleto pela conta a receber ou marque a forma para gerar boleto do Inter (Financeiro → Formas de pagamento)`);
+      throw new ContratoError(`A cobrança não saiu: a conta não tem boleto e a forma de pagamento dela (${forma}) não gera boleto do Inter. Emita o boleto pela conta a receber ou marque a forma para gerar boleto do Inter (Financeiro → Formas de pagamento, com a empresa do contrato selecionada no topo) e clique em Enviar cobrança`);
     // o Inter da empresa da conta (o agendador roda fora de uma loja; antes pegava o Inter da empresa principal)
     const ctx = await contextoBoletos(deps.cliente, deps.cliente ? undefined : await idInterDaEmpresa(l.empresaId ?? empresaContrato));
     if (!ctx) throw new ContratoError("A cobrança não saiu: a empresa do contrato não tem o Banco Inter configurado com a permissão de boletos");
@@ -301,8 +301,19 @@ async function boletoPronto(l: ParcelaCobranca, empresaContrato: string | null, 
     if (!deveEmitir(l, ctx.ajustes)) throw new ContratoError("A cobrança não saiu: a conta não gera boleto sozinha (lançada antes de ligar os boletos do Inter). Emita o boleto pela conta a receber");
     // ainda não pediu ao Inter (ex.: o salvar da venda não esperou): pede agora, sem duplicar (só parcela sem boleto)
     await boletosDoDocumento({ lancamentoIds: [l.id] }, { cliente: deps.cliente, esperaMs: 0 }).catch(() => null);
-    return "AGUARDANDO" as const;
+    // o Inter costuma registrar na hora: se já saiu, manda neste mesmo clique/rodada
+    const novo = await prisma.boleto.findFirst({ where: { lancamentoId: l.id, situacao: { in: ATIVOS } }, orderBy: { createdAt: "desc" } });
+    if (!novo) {
+      const falhou = await prisma.boleto.findFirst({ where: { lancamentoId: l.id, situacao: "ERRO" }, orderBy: { createdAt: "desc" } });
+      if (falhou) throw new ContratoError(`Boleto não emitido: ${falhou.erro ?? "erro no Inter"}`);
+      return "AGUARDANDO" as const;
+    }
+    return pdfPronto(novo, deps);
   }
+  return pdfPronto(boleto, deps);
+}
+
+async function pdfPronto(boleto: Prisma.BoletoGetPayload<object>, deps: Deps) {
   if (!boleto.linhaDigitavel || !boleto.codigoSolicitacao) return "AGUARDANDO" as const;
   try {
     const pdf = { nome: `${(await nomeBoleto(boleto.id).catch(() => null)) ?? `Boleto ${boleto.seuNumero}`}.pdf`, conteudo: await pdfBoleto(boleto.id, deps.cliente ? await contextoBoletos(deps.cliente) : null), tipo: "application/pdf" };
