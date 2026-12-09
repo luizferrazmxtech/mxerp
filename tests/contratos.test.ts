@@ -26,6 +26,7 @@ const hoje = diaSP();
 /** Banco Inter de mentira (só o que a emissão de boletos usa). */
 function interFalso() {
   const cobrancas = new Map<string, Record<string, unknown>>();
+  const estado = { pdfProcessando: false };
   let n = 0;
   const fake = async (metodo: string, url: string, _h: Record<string, string>, corpo: string | null) => {
     const u = new globalThis.URL(url);
@@ -46,11 +47,12 @@ function interFalso() {
     const c = cobrancas.get(cs);
     if (!c) return { status: 404, corpo: "{}" };
     if (metodo === "GET" && !acao) return { status: 200, corpo: JSON.stringify(c) };
+    if (metodo === "GET" && acao === "pdf" && estado.pdfProcessando) return { status: 400, corpo: JSON.stringify({ title: "tente novamente após conclusão do processamento da cobranca" }) };
     if (metodo === "GET" && acao === "pdf") return { status: 200, corpo: JSON.stringify({ pdf: Buffer.from("%PDF-1.4 boleto").toString("base64") }) };
     return { status: 400, corpo: "{}" };
   };
   const cliente = () => new ClienteInter({ clientId: "id", clientSecret: "s", cert: "", key: "", conta: null, base: "https://inter.teste", contaErp: "INTER MXTECH", escopos: ESCOPOS_PADRAO }, fake);
-  return { cobrancas, cliente };
+  return { cobrancas, cliente, estado };
 }
 
 function caixaDeSaida() {
@@ -279,6 +281,40 @@ describe("contratos", () => {
     expect(t.rejectUnauthorized).toBe(true);
     expect(opcoesTls({ aceitarCertificado: true }).rejectUnauthorized).toBe(false);
   });
+
+  it("e-mail nunca sai sem o boleto: forma que não é boleto do Inter vira erro e nada é enviado", async () => {
+    const inter = interFalso(); const cx = caixaDeSaida();
+    const deps = { cliente: inter.cliente(), transporte: cx.transporte, hoje };
+    await prisma.formaPagamento.update({ where: { id: boleto }, data: { boletoInter: false } });
+    await ct.salvarContrato(dados(), u);
+    const r = await ct.processarContratos(deps);
+    expect(r.boletosEnviados).toBe(0);
+    expect(r.erros[0]).toMatch(/não gera boleto do Inter/);
+    expect(cx.enviados).toHaveLength(0);
+    expect((await prisma.contratoCobranca.findFirstOrThrow()).envioErro).toMatch(/não gera boleto do Inter/);
+    // o "Reenviar" manual também não manda sem boleto
+    const cob = await prisma.contratoCobranca.findFirstOrThrow();
+    await expect(ct.enviarCobranca(cob.id, "BOLETO", deps, { canais: ["EMAIL"], usuarioNome: "Luiz" })).rejects.toThrow(/não gera boleto do Inter/);
+    expect(cx.enviados).toHaveLength(0);
+  });
+
+  it("e-mail espera o PDF do boleto: com o Inter ainda processando não manda; quando o PDF sai, manda com o anexo", async () => {
+    const inter = interFalso(); const cx = caixaDeSaida();
+    const deps = { cliente: inter.cliente(), transporte: cx.transporte, hoje };
+    inter.estado.pdfProcessando = true;
+    await ct.salvarContrato(dados(), u);
+    const r = await ct.processarContratos(deps);
+    expect(r).toMatchObject({ vendas: 1, boletosEnviados: 0, erros: [] });
+    expect(cx.enviados).toHaveLength(0);
+    const cob = await prisma.contratoCobranca.findFirstOrThrow();
+    expect(cob.boletoEnviadoEm).toBeNull();
+    inter.estado.pdfProcessando = false;
+    expect((await ct.processarContratos(deps)).boletosEnviados).toBe(1);
+    expect(cx.enviados).toHaveLength(1);
+    expect(cx.enviados[0].anexos).toHaveLength(1);
+    expect(cx.enviados[0].texto).not.toContain("Linha digitável do boleto: -");
+    expect(inter.cobrancas.size).toBe(1); // não duplicou o boleto
+  }, 20000);
 
   it("cliente sem e-mail: avisa uma vez e manda quando o e-mail de cobrança é preenchido", async () => {
     const inter = interFalso(); const cx = caixaDeSaida();

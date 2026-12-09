@@ -5,7 +5,8 @@ import { empresaDoDocumento } from "@/lib/empresa/atual";
 import { diaSP, parseDia, somarDias } from "@/lib/datas";
 import { chaveDoc, numeroEmUso, proximoDocLivre, subirSequencia } from "@/lib/sequencia";
 import { nomeBoleto } from "@/lib/documentos/nomeArquivo";
-import { ATIVOS, boletosDoDocumento, pdfBoleto, contextoBoletos, baseLinks } from "@/lib/financeiro/boletos";
+import { ATIVOS, BoletoEmProcessamento, boletosDoDocumento, deveEmitir, pdfBoleto, contextoBoletos, baseLinks } from "@/lib/financeiro/boletos";
+import { idInterDaEmpresa } from "@/lib/financeiro/inter";
 import type { ClienteInter } from "@/lib/financeiro/inter";
 import { emitirNfseVenda, type DependenciasNfse } from "@/lib/fiscal/emissao";
 import { salvarPedido } from "@/lib/vendas/pedidos";
@@ -275,6 +276,42 @@ export const canaisPendentes = (cob: CobrancaEnvio, c: ContratoCanais, tipo: "BO
 const enviadoEm = (cob: CobrancaEnvio, tipo: "BOLETO" | "LEMBRETE") =>
   [cob[COLUNA[tipo].EMAIL], cob[COLUNA[tipo].WHATSAPP]].filter((d): d is Date => !!d).sort((a, b) => a.getTime() - b.getTime())[0] ?? null;
 
+type ParcelaCobranca = Prisma.LancamentoGetPayload<{ include: { formaPagamento: true; boletos: true } }>;
+/**
+ * A cobrança só sai com o boleto pronto: linha digitável e PDF (vai em anexo). Regra do Luiz: o e-mail nunca sai
+ * sem o boleto. Devolve "AGUARDANDO" enquanto o Inter registra (o agendador tenta de novo de hora em hora) e lança
+ * o erro quando o boleto não tem como sair (forma que não é boleto do Inter, empresa sem Inter, boleto recusado),
+ * para aparecer em Contratos → Com erro.
+ */
+async function boletoPronto(l: ParcelaCobranca, empresaContrato: string | null, deps: Deps) {
+  const forma = l.formaPagamento?.nome ?? "sem forma de pagamento";
+  if (!l.formaPagamento?.boletoInter)
+    throw new ContratoError(`A cobrança não saiu: a forma de pagamento da conta (${forma}) não gera boleto do Inter. Use no contrato uma forma marcada para gerar boleto do Inter (Financeiro → Formas de pagamento)`);
+  // o Inter da empresa da conta (o agendador roda fora de uma loja; antes pegava o Inter da empresa principal)
+  const ctx = await contextoBoletos(deps.cliente, deps.cliente ? undefined : await idInterDaEmpresa(l.empresaId ?? empresaContrato));
+  if (!ctx) throw new ContratoError("A cobrança não saiu: a empresa do contrato não tem o Banco Inter configurado com a permissão de boletos");
+  if (!ctx.ajustes.emitirBoletos) throw new ContratoError("A cobrança não saiu: a emissão de boletos está desligada na configuração do Banco Inter desta empresa");
+  // conta já paga (só pelo "Reenviar"): o boleto que foi pago
+  const boleto = l.boletos.find((b) => ATIVOS.includes(b.situacao)) ?? (l.pagoEm ? l.boletos.find((b) => b.linhaDigitavel && b.codigoSolicitacao) : undefined);
+  if (!boleto) {
+    if (l.pagoEm) throw new ContratoError("A conta já está paga e não tem boleto para reenviar");
+    const erro = l.boletos.find((b) => b.situacao === "ERRO");
+    if (erro) throw new ContratoError(`Boleto não emitido: ${erro.erro ?? "erro no Inter"}`);
+    if (!deveEmitir(l, ctx.ajustes)) throw new ContratoError("A cobrança não saiu: a conta não gera boleto sozinha (lançada antes de ligar os boletos do Inter). Emita o boleto pela conta a receber");
+    // ainda não pediu ao Inter (ex.: o salvar da venda não esperou): pede agora, sem duplicar (só parcela sem boleto)
+    await boletosDoDocumento({ lancamentoIds: [l.id] }, { cliente: deps.cliente, esperaMs: 0 }).catch(() => null);
+    return "AGUARDANDO" as const;
+  }
+  if (!boleto.linhaDigitavel || !boleto.codigoSolicitacao) return "AGUARDANDO" as const;
+  try {
+    const pdf = { nome: `${(await nomeBoleto(boleto.id).catch(() => null)) ?? `Boleto ${boleto.seuNumero}`}.pdf`, conteudo: await pdfBoleto(boleto.id, ctx), tipo: "application/pdf" };
+    return { boleto, pdf };
+  } catch (e) {
+    if (e instanceof BoletoEmProcessamento) return "AGUARDANDO" as const;
+    throw new ContratoError(`A cobrança não saiu: o PDF do boleto não veio do Inter (${msg(e)}). Tenta de novo na próxima rodada`);
+  }
+}
+
 /**
  * Manda a cobrança (boleto) ou o lembrete pelos canais do contrato (e-mail e/ou WhatsApp pelo MXChat), só pelos que
  * ainda não mandaram (ou pelos `canais` pedidos, no "Reenviar"). Espera o boleto ficar pronto quando a forma é boleto
@@ -291,29 +328,18 @@ export async function enviarCobranca(cobrancaId: string, tipo: "BOLETO" | "LEMBR
   if (!lanc.length) throw new ContratoError("A venda gerada não tem contas a receber (confira a situação usada em Contratos → Configurações)");
   if (lanc.every((l) => l.pagoEm) && (tipo === "LEMBRETE" || !opts.canais)) return "PAGO" as const; // pago: não cobra de novo (o "Reenviar" ainda manda a cobrança)
   const l = lanc.find((x) => !x.pagoEm) ?? lanc[0];
-  const boleto = l.boletos.find((b) => ATIVOS.includes(b.situacao));
-  const ctx = l.formaPagamento?.boletoInter ? await contextoBoletos(deps.cliente) : null;
-  if (ctx?.ajustes.emitirBoletos) {
-    if (!boleto) {
-      const erro = l.boletos.find((b) => b.situacao === "ERRO");
-      if (erro) throw new ContratoError(`Boleto não emitido: ${erro.erro ?? "erro no Inter"}`);
-      return "AGUARDANDO" as const;
-    }
-    if (!boleto.linhaDigitavel) return "AGUARDANDO" as const;
-  }
+  const pronto = await boletoPronto(l, c.empresaId, deps);
+  if (pronto === "AGUARDANDO") return "AGUARDANDO" as const;
+  const { boleto, pdf } = pronto;
 
   const cfg = await configContratos();
   const emp = await empresaDoDocumento(c.empresaId);
   const base = await baseLinks();
   const valores: Record<string, string> = {
     nome_cliente: c.cliente.nome, numero_contrato: String(c.numero), referencia: cob.referencia, valor: brl(Number(l.valor)), vencimento: dataBr(l.vencimento),
-    linha_digitavel: boleto?.linhaDigitavel ?? "-", pix_copia_cola: boleto?.pixCopiaECola ?? "-",
-    link_boleto: boleto && base ? `${base}/cobranca/boleto/${boleto.token}` : "-", nome_empresa: emp?.nomeFantasia || emp?.razaoSocial || "",
+    linha_digitavel: boleto.linhaDigitavel ?? "-", pix_copia_cola: boleto.pixCopiaECola ?? "-",
+    link_boleto: base ? `${base}/cobranca/boleto/${boleto.token}` : "-", nome_empresa: emp?.nomeFantasia || emp?.razaoSocial || "",
   };
-  let pdf: { nome: string; conteudo: Buffer; tipo: string } | null = null;
-  if (boleto?.codigoSolicitacao) {
-    try { pdf = { nome: `${(await nomeBoleto(boleto.id).catch(() => null)) ?? `Boleto ${boleto.seuNumero}`}.pdf`, conteudo: await pdfBoleto(boleto.id, ctx ?? (await contextoBoletos(deps.cliente))), tipo: "application/pdf" }; } catch { /* vai sem o PDF; a linha digitável e o Pix estão no texto */ }
-  }
   const nome = tipo === "BOLETO" ? "Cobrança" : "Lembrete de pagamento";
   const erros: string[] = [];
   for (const canal of canais) {
@@ -325,14 +351,14 @@ export async function enviarCobranca(cobrancaId: string, tipo: "BOLETO" | "LEMBR
         if (!email) throw new ContratoError(`O cliente ${c.cliente.nome} não tem e-mail: preencha no cadastro ou no campo "E-mail de cobrança" do contrato`);
         const assunto = preencher(tipo === "BOLETO" ? cfg.assuntoBoleto : cfg.assuntoLembrete, valores);
         const texto = preencher(tipo === "BOLETO" ? cfg.textoBoleto : cfg.textoLembrete, valores);
-        await enviarEmail({ para: email, assunto, texto, anexos: pdf ? [pdf] : [] }, { transporte: deps.transporte });
+        await enviarEmail({ para: email, assunto, texto, anexos: [pdf] }, { transporte: deps.transporte });
         para = email;
       } else {
         const numero = c.whatsappCobranca ?? numeroDaPessoa(c.cliente);
         para = numero ? `WhatsApp ${numero}` : null;
         if (!numero) throw new ContratoError(`O cliente ${c.cliente.nome} não tem celular: preencha no cadastro ou no campo "WhatsApp de cobrança" do contrato`);
         const texto = preencher(tipo === "BOLETO" ? cfg.whatsBoleto : cfg.whatsLembrete, valores);
-        const m = await enviarWhatsapp({ numero, texto, arquivo: tipo === "BOLETO" && pdf ? pdf : undefined, entidade: "CONTRATO", entidadeId: c.id, pessoaId: c.clienteId, automatica: !opts.usuarioNome, usuarioNome: opts.usuarioNome }, { transporte: deps.transporteWhatsapp });
+        const m = await enviarWhatsapp({ numero, texto, arquivo: tipo === "BOLETO" ? pdf : undefined, entidade: "CONTRATO", entidadeId: c.id, pessoaId: c.clienteId, automatica: !opts.usuarioNome, usuarioNome: opts.usuarioNome }, { transporte: deps.transporteWhatsapp });
         para = `WhatsApp ${m.numero}`;
       }
       await prisma.$transaction([

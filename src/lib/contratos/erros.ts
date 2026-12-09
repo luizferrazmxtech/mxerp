@@ -24,6 +24,9 @@ export function motivoDoErro(tipo: TipoErroContrato, texto: string): string {
   if (t.includes("não tem e-mail")) return "Cliente sem e-mail";
   if (t.includes("não tem celular")) return "Cliente sem WhatsApp";
   if (t.includes("boleto não emitido")) return "Boleto não emitido no Inter";
+  if (t.includes("não gera boleto do inter")) return "Forma de pagamento sem boleto";
+  if (t.includes("pdf do boleto")) return "PDF do boleto não saiu";
+  if (t.includes("banco inter") || t.includes("boleto sozinha")) return "Boleto do Inter não configurado";
   if (t.includes("não tem contas a receber")) return "Venda sem contas a receber";
   if (/e-mail inválido|invalid|recipient|mailbox|address|550|553|501/.test(t)) return "E-mail do cliente recusado";
   if (/whatsapp|mxchat/.test(t)) return "WhatsApp não enviado";
