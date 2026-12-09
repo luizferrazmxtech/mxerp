@@ -1,3 +1,4 @@
+import { nbsValida } from "./nbs";
 import type { Prisma, Empresa, ModeloNota, OrigemDocumento, Pessoa, RegimeTributario } from "@prisma/client";
 import { stRetidoDosProdutos } from "./st";
 import { bloqueioAvulsoOs } from "@/lib/itens/avulso";
@@ -407,6 +408,9 @@ async function emitirNfse(a: { origemTipo: "OS" | "VENDA"; origemId: string; emp
   const codigos = [...new Set(a.servicos.map((s) => s.servico.codigoTributacaoNacional))];
   if (codigos.some((c) => !c)) throw new FiscalError(`Informe o código de tributação nacional dos serviços: ${a.servicos.filter((s) => !s.servico.codigoTributacaoNacional).map((s) => s.servico.nome).join(", ")}`);
   if (codigos.length > 1) throw new FiscalError(`A NFS-e aceita um código de serviço por nota: separe os serviços com códigos diferentes`);
+  // NBS obrigatória (reforma tributária): vai em cServ/cNBS e define o IBS/CBS; preencher em Serviços › NBS dos serviços
+  const semNbs = a.servicos.filter((s) => !nbsValida(s.servico.codigoNbs));
+  if (semNbs.length) throw new FiscalError(`Informe o código NBS dos serviços (Serviços › NBS dos serviços): ${[...new Set(semNbs.map((s) => s.servico.nome))].join(", ")}`);
 
   const cert = deps.cert ?? certificadoDaEmpresa(e);
   const amb: 1 | 2 = e.ambienteNfse === "PRODUCAO" ? 1 : 2;

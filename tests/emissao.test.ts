@@ -175,7 +175,7 @@ describe("NFS-e da OS", () => {
   it("emite com os serviços da OS e cancela", async () => {
     await prisma.empresa.updateMany({ data: { inscricaoMunicipal: "12345" } });
     const cli = await prisma.pessoa.create({ data: { nome: "Condomínio", documento: "11222333000181" } });
-    const sv = await prisma.servico.create({ data: { codigo: "INST", nome: "Instalação de rede", preco: 600, codigoTributacaoNacional: "140101" } });
+    const sv = await prisma.servico.create({ data: { codigo: "INST", nome: "Instalação de rede", preco: 600, codigoTributacaoNacional: "140101", codigoNbs: "120012000" } });
     const o = await osSvc.criarOs({ clienteId: cli.id, equipamentos: [{ equipamento: "Rack" }] });
     await osSvc.adicionarServico(o.id, { servicoId: sv.id });
     await expect(fiscal.emitirNfseOs(o.id, { cert })).rejects.toThrow(/Conclua/);
@@ -203,7 +203,7 @@ describe("NFS-e da OS", () => {
 
   it("emite sem inscrição municipal, e com IM cadastrada mas marcada para não enviar", async () => {
     const cli = await prisma.pessoa.create({ data: { nome: "Condomínio", documento: "11222333000181" } });
-    const sv = await prisma.servico.create({ data: { codigo: "INST", nome: "Instalação", preco: 300, codigoTributacaoNacional: "140101" } });
+    const sv = await prisma.servico.create({ data: { codigo: "INST", nome: "Instalação", preco: 300, codigoTributacaoNacional: "140101", codigoNbs: "120012000" } });
     const o = await osSvc.criarOs({ clienteId: cli.id, equipamentos: [{ equipamento: "Rack" }] });
     await osSvc.adicionarServico(o.id, { servicoId: sv.id });
     await osSvc.alterarSituacao(o.id, "CONCLUIDA");
@@ -232,5 +232,16 @@ describe("NFS-e da OS", () => {
     await osSvc.adicionarServico(o.id, { servicoId: sv.id });
     await osSvc.alterarSituacao(o.id, "CONCLUIDA");
     await expect(fiscal.emitirNfseOs(o.id, { cert })).rejects.toThrow(/código de tributação nacional/);
+  });
+
+  it("exige a NBS do serviço (reforma tributária) antes de ir à Sefin", async () => {
+    await prisma.empresa.updateMany({ data: { inscricaoMunicipal: "12345" } });
+    const cli = await prisma.pessoa.create({ data: { nome: "X" } });
+    const sv = await prisma.servico.create({ data: { codigo: "V", nome: "Visita técnica", preco: 100, codigoTributacaoNacional: "140101" } });
+    const o = await osSvc.criarOs({ clienteId: cli.id });
+    await osSvc.adicionarServico(o.id, { servicoId: sv.id });
+    await osSvc.alterarSituacao(o.id, "CONCLUIDA");
+    await expect(fiscal.emitirNfseOs(o.id, { cert })).rejects.toThrow(/NBS dos serviços.*Visita técnica/);
+    expect(await prisma.notaFiscal.count()).toBe(0);
   });
 });

@@ -9,6 +9,7 @@ import { gerarCodigoServicoAcao, salvarServicoForm, type Resultado } from "@/lib
 import type { DadosServico } from "@/lib/itens/tipos";
 import AbasVerticais, { Ajuda, Fotos, LinhaToggle } from "./AbasVerticais";
 import BuscaFornecedor from "./BuscaFornecedor";
+import { fmtNbs, nbsValida, sugerirNbs } from "@/lib/fiscal/nbs";
 
 export type InicialServico = DadosServico & { id?: string; fotos: string[] };
 type Opcoes = { lojas: { id: string; nome: string; cnpj: string }[]; campos: { id: string; nome: string }[] };
@@ -89,10 +90,15 @@ export default function FormServico({ inicial, op }: { inicial: InicialServico; 
                 <Campo rotulo="Código do serviço (LC 116)"><input {...txt("codigoLc116")} placeholder="14.01" /></Campo>
                 <div><span className="rotulo">Código de tributação nacional <Ajuda texto="6 dígitos (item, subitem e desdobramento da LC 116). Ex.: 14.01.01 → 140101. Obrigatório na NFS-e nacional." /></span><input {...txt("codigoTributacaoNacional")} /></div>
                 <Campo rotulo="Código de tributação (municipal)"><input {...txt("codigoTributacaoMunicipal")} /></Campo>
-                <Campo rotulo="Código NBS"><input {...txt("codigoNbs")} /></Campo>
+                <div>
+                  <span className="rotulo obrig">Código NBS <Ajuda texto="Nomenclatura Brasileira de Serviços (9 dígitos, ex.: 1.2001.20.00). Obrigatório para emitir a NFS-e: vai na nota junto com o IBS/CBS da reforma tributária." /></span>
+                  <input {...txt("codigoNbs")} placeholder="1.2001.20.00" onBlur={() => nbsValida(d.codigoNbs) && set("codigoNbs", fmtNbs(d.codigoNbs))} />
+                  {d.codigoNbs && !nbsValida(d.codigoNbs) && <p className="mt-1 text-[12px] text-red-600">A NBS tem 9 dígitos e começa com 1.</p>}
+                </div>
                 <Campo rotulo="CNAE"><input {...txt("cnae")} /></Campo>
                 <Campo rotulo="Descrição da atividade"><input {...txt("descricaoAtividade")} /></Campo>
               </div>
+              <SugestoesNbs cTribNac={d.codigoTributacaoNacional} texto={`${d.nome} ${d.descricao ?? ""} ${d.atividade ?? ""}`} atual={d.codigoNbs} onEscolher={(n) => set("codigoNbs", fmtNbs(n))} />
             </Bloco>
             <Bloco icone="percentual" titulo={<>Defina as <b>alíquotas</b> dos tributos</>}>
               <div className="grid gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -152,5 +158,31 @@ export default function FormServico({ inicial, op }: { inicial: InicialServico; 
         </div>
       </div>
     </form>
+  );
+}
+
+/** NBS sugeridas pelo código de tributação nacional (Anexo VIII da NFS-e) e pelo nome do serviço. */
+function SugestoesNbs({ cTribNac, texto, atual, onEscolher }: { cTribNac: string; texto: string; atual: string; onEscolher: (nbs: string) => void }) {
+  const [todas, setTodas] = useState(false);
+  const lista = sugerirNbs(cTribNac, texto);
+  const cod = (cTribNac ?? "").replace(/\D/g, "");
+  if (!cod) return <p className="mt-3 text-[12px] text-slate-500">Preencha o código de tributação nacional para ver as NBS sugeridas.</p>;
+  if (!lista.length) return <p className="mt-3 text-[12px] text-slate-500">Sem NBS sugerida para o código {cod}. Consulte a tabela de correlação (Anexo VIII) no portal da NFS-e ou com o contador.</p>;
+  const sel = (atual ?? "").replace(/\D/g, "");
+  const mostrar = todas ? lista : lista.slice(0, 5);
+  return (
+    <div className="mt-3 rounded-md border border-slate-200 p-2">
+      <p className="mb-1 text-[12px] font-semibold text-slate-600">NBS aceitas para o código {cod} (clique para usar)</p>
+      <ul className="space-y-0.5">
+        {mostrar.map((l) => (
+          <li key={l.nbs}>
+            <button type="button" onClick={() => onEscolher(l.nbs)} className={`w-full rounded px-2 py-1 text-left text-[12.5px] hover:bg-slate-100 ${sel === l.nbs ? "bg-teal-50 font-semibold text-teal-800" : ""}`}>
+              <span className="mr-2 font-mono">{fmtNbs(l.nbs)}</span>{l.descricao}{l.cClassTrib && l.cClassTrib !== "000001" ? ` (cClassTrib ${l.cClassTrib})` : ""}
+            </button>
+          </li>
+        ))}
+      </ul>
+      {lista.length > 5 && <button type="button" className="mt-1 text-[12px] text-teal-700 hover:underline" onClick={() => setTodas(!todas)}>{todas ? "Ver menos" : `Ver todas (${lista.length})`}</button>}
+    </div>
   );
 }
