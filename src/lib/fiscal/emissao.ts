@@ -1,9 +1,9 @@
-import { nbsValida } from "./nbs";
+import { nbsValida, tributacaoIbsCbs } from "./nbs";
 import type { Prisma, Empresa, ModeloNota, OrigemDocumento, Pessoa, RegimeTributario } from "@prisma/client";
 import { stRetidoDosProdutos } from "./st";
 import { bloqueioAvulsoOs } from "@/lib/itens/avulso";
 import { dividirDesconto } from "./desconto";
-import { lerConfigNfse } from "./configNfse";
+import { enviaIbsCbs, lerConfigNfse } from "./configNfse";
 import { empresaDosServicos } from "@/lib/os/faturamento";
 import { prisma } from "@/lib/db";
 import { proximoNumero } from "@/lib/sequencia";
@@ -382,7 +382,7 @@ export async function emitirNfseOs(osId: string, deps: DependenciasNfse = {}) {
     // os serviços podem ser faturados por outra empresa do grupo (ex.: VFX): a NFS-e sai pelo CNPJ/certificado dela
     origemTipo: "OS", origemId: osId, empresaId: empresaDosServicos(os) ?? os.empresaId, rotulo: "OS", referencia: `OS ${os.numero}`, cliente: os.cliente, servicos: os.servicos,
     extras: os.equipamentos.map((q) => `Equipamento: ${[q.equipamento, q.marca, q.modelo, q.serie].filter(Boolean).join(" ")}`),
-    competencia: os.saida ?? undefined,
+    competencia: os.saida ?? undefined, local: os.tipoAtendimento === "VISITA" ? "cliente" : "estabelecimento",
     desconto: dividirDesconto(os.produtos.reduce((s, i) => s + Number(i.subtotal), 0), os.servicos.reduce((s, i) => s + Number(i.subtotal), 0), Number(os.desconto)).servicos,
   }, deps);
 }
@@ -397,9 +397,9 @@ export async function emitirNfseVenda(vendaId: string, deps: DependenciasNfse = 
 }
 
 type Tomador = { documento: string | null; nome: string; email: string | null; telefone: string | null; codigoMunicipio: string | null; cep: string | null; logradouro: string | null; numero: string | null; complemento: string | null; bairro: string | null };
-type ServicoNota = { quantidade: Prisma.Decimal; subtotal: Prisma.Decimal; servico: { nome: string; cnae?: string | null; codigoTributacaoNacional: string | null; codigoNbs: string | null; aliquotaIss: Prisma.Decimal | null } };
+type ServicoNota = { quantidade: Prisma.Decimal; subtotal: Prisma.Decimal; servico: { nome: string; cnae?: string | null; codigoTributacaoNacional: string | null; codigoNbs: string | null; cIndOp?: string | null; cClassTrib?: string | null; aliquotaIss: Prisma.Decimal | null } };
 
-async function emitirNfse(a: { origemTipo: "OS" | "VENDA"; origemId: string; empresaId?: string | null; rotulo: string; referencia: string; cliente: Tomador; servicos: ServicoNota[]; extras: string[]; competencia?: Date; desconto?: number }, deps: DependenciasNfse) {
+async function emitirNfse(a: { origemTipo: "OS" | "VENDA"; origemId: string; empresaId?: string | null; rotulo: string; referencia: string; cliente: Tomador; servicos: ServicoNota[]; extras: string[]; competencia?: Date; desconto?: number; local?: "estabelecimento" | "cliente" }, deps: DependenciasNfse) {
   const e = await empresa(a.empresaId);
   // inscrição municipal é opcional: municípios sem cadastro complementar no CNC NFS-e recusam a IM (E0120)
   if (!a.servicos.length) throw new FiscalError(`A ${a.rotulo === "OS" ? "OS" : "venda"} não tem serviços`);
@@ -441,8 +441,13 @@ async function emitirNfse(a: { origemTipo: "OS" | "VENDA"; origemId: string; emp
   });
   try {
     const descricao = [...a.servicos.map((s) => `${Number(s.quantidade)} x ${s.servico.nome}`), ...a.extras, a.referencia, e.infCplNfse].filter(Boolean).join(" | ");
+    const competencia = a.competencia ?? agora;
+    const s0 = a.servicos[0].servico;
+    const ibsCbs = enviaIbsCbs(cfgNfse, competencia)
+      ? tributacaoIbsCbs({ cTribNac: codigos[0], nbs: s0.codigoNbs, servico: s0, padrao: { cIndOp: cfgNfse.indicadorOperacao, cClassTrib: cfgNfse.cClassTrib }, local: a.local })
+      : null;
     const { xml } = montarDps({
-      tpAmb: amb, emissao: agora, competencia: a.competencia ?? agora, serie, numero: nota.numero,
+      tpAmb: amb, emissao: agora, competencia, ibsCbs, serie, numero: nota.numero,
       prestador: { cnpj: e.cnpj, im: cfgNfse.enviarIm ? e.inscricaoMunicipal : null, codigoMunicipio: e.codigoMunicipio!, fone: e.telefone, email: e.email, opSimpNac: OP_SIMPLES[e.regimeTributario], regApTribSN: cfgNfse.apuracao, regEspTrib: e.regimeEspecialNfse, pTotTribSN: cfgNfse.pTotTribSN },
       tomador: c.documento ? {
         documento: c.documento, nome: c.nome, email: c.email, fone: c.telefone,

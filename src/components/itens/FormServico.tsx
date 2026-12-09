@@ -9,7 +9,7 @@ import { gerarCodigoServicoAcao, salvarServicoForm, type Resultado } from "@/lib
 import type { DadosServico } from "@/lib/itens/tipos";
 import AbasVerticais, { Ajuda, Fotos, LinhaToggle } from "./AbasVerticais";
 import BuscaFornecedor from "./BuscaFornecedor";
-import { fmtNbs, nbsValida, sugerirNbs } from "@/lib/fiscal/nbs";
+import { fmtNbs, nbsValida, sugerirNbs, tributacaoIbsCbs } from "@/lib/fiscal/nbs";
 
 export type InicialServico = DadosServico & { id?: string; fotos: string[] };
 type Opcoes = { lojas: { id: string; nome: string; cnpj: string }[]; campos: { id: string; nome: string }[] };
@@ -97,6 +97,11 @@ export default function FormServico({ inicial, op }: { inicial: InicialServico; 
                 </div>
                 <Campo rotulo="CNAE"><input {...txt("cnae")} /></Campo>
                 <Campo rotulo="Descrição da atividade"><input {...txt("descricaoAtividade")} /></Campo>
+              </div>
+              <div className="mt-4 grid gap-x-4 gap-y-3 sm:grid-cols-2 lg:grid-cols-3">
+                <div><span className="rotulo">Indicador da operação (cIndOp) <Ajuda texto="Reforma tributária: diz para qual município vai o IBS. Em branco, o MXERP usa a tabela oficial pelo código e pela NBS (manutenção: 050101 no estabelecimento, 050102 na visita técnica)." /></span><input {...txt("cIndOp")} placeholder="automático" inputMode="numeric" /></div>
+                <div><span className="rotulo">cClassTrib (IBS/CBS) <Ajuda texto="Classificação tributária do IBS/CBS (6 dígitos; o CST são os 3 primeiros). Em branco, vem da tabela oficial ou do padrão da empresa; 000001 = tributação integral." /></span><input {...txt("cClassTrib")} placeholder="automático" inputMode="numeric" /></div>
+                <p className="self-end text-[12px] text-slate-500">{(() => { const r = tributacaoIbsCbs({ cTribNac: d.codigoTributacaoNacional, nbs: d.codigoNbs, servico: d }); return r.origem === "padrão" ? `Sem linha na tabela oficial para este código/NBS: vale o padrão da empresa (Configurações › Empresas › NFS-e) ou cIndOp ${r.cIndOp}, cClassTrib ${r.cClassTrib}.` : `Vai na nota: cIndOp ${r.cIndOp}${r.cIndOp === "050101" ? " (050102 em visita técnica)" : ""}, CST ${r.cst}, cClassTrib ${r.cClassTrib} (${r.origem}).`; })()}</p>
               </div>
               <SugestoesNbs cTribNac={d.codigoTributacaoNacional} texto={`${d.nome} ${d.descricao ?? ""} ${d.atividade ?? ""}`} atual={d.codigoNbs} onEscolher={(n) => set("codigoNbs", fmtNbs(n))} />
             </Bloco>

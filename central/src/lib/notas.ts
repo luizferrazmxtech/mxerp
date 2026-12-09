@@ -61,8 +61,18 @@ export type NfseCasa = {
   natureza: 1 | 2 | 4; tpImunidade: number | null; suspensao: { tpSusp: 1 | 2; nProcesso: string } | null;
   certificado: { pfxB64: string; senha: string; validoAte: string; cnpj: string | null } | null;
   certificadoErro: string | null;
-  servicos: { id: string; nome: string; cTribNac: string; cNBS: string | null; aliquotaIss: number | null; contratos: number }[];
+  servicos: { id: string; nome: string; cTribNac: string; cNBS: string | null; aliquotaIss: number | null; contratos: number; ibsCbs?: { cIndOp: string; cst: string; cClassTrib: string } }[];
+  /** grupo IBS/CBS da reforma tributária (MXERP de antes não manda: vale "auto") */
+  ibsCbs?: "auto" | "sempre" | "nunca";
 };
+
+/** Competência a partir da qual o modo "auto" manda o grupo IBS/CBS (igual a src/lib/fiscal/configNfse.ts do MXERP). */
+export const INICIO_IBSCBS = "2027-01-01";
+export function enviaIbsCbs(modo: NfseCasa["ibsCbs"], competencia: Date) {
+  if (modo === "nunca") return false;
+  if (modo === "sempre") return true;
+  return new Date(competencia.getTime() - 3 * 3600000).toISOString().slice(0, 10) >= INICIO_IBSCBS;
+}
 export type BuscaCasa = (cnpj: string) => Promise<NfseCasa>;
 
 /** Endereço do MXERP da MXTECH: na VPS http://app-mxtech:3000; no PC, CLIENTE_ZERO_URL. */
@@ -100,7 +110,9 @@ export function pendenciasCasa(casa: NfseCasa, servicoId: string | null) {
   if (!casa.certificado) p.push(`certificado A1 (${casa.certificadoErro ?? "não enviado"})`);
   else if (new Date(casa.certificado.validoAte) < new Date()) p.push(`certificado A1 vencido em ${new Date(casa.certificado.validoAte).toLocaleDateString("pt-BR")}`);
   if (!/^\d{7}$/.test(so(casa.codigoMunicipio))) p.push("código IBGE do município");
-  if (!servicoDa(casa, servicoId)) p.push(servicoId ? "o serviço escolhido não existe mais (ou está sem código de tributação nacional)" : "um serviço com código de tributação nacional");
+  const sv = servicoDa(casa, servicoId);
+  if (!sv) p.push(servicoId ? "o serviço escolhido não existe mais (ou está sem código de tributação nacional)" : "um serviço com código de tributação nacional");
+  else if (!/^1\d{8}$/.test(so(sv.cNBS))) p.push(`a NBS do serviço ${sv.nome} (Serviços › NBS dos serviços)`);
   return p;
 }
 
@@ -230,6 +242,7 @@ export async function emitirNfseFatura(faturaId: string, deps: DepsNfse = {}) {
         descricao: [descricaoDaFatura(c.descricao, f, cl, cl.plano?.nome), casa.infCplNfse].filter(Boolean).join(" | "), valor, aliquotaIss: serv.aliquotaIss,
         tribISSQN: casa.natureza, tpImunidade: casa.tpImunidade, suspensao: casa.natureza === 1 ? casa.suspensao : null,
       },
+      ibsCbs: serv.ibsCbs && enviaIbsCbs(casa.ibsCbs ?? "auto", agora) ? serv.ibsCbs : null,
     });
     const assinada = assinarDps(xml, cert);
     await prisma.notaServico.update({ where: { id: nota.id }, data: { situacao: "ASSINADA", xml: assinada } });

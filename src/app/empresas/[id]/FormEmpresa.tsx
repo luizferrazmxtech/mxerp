@@ -8,7 +8,8 @@ import { buscarCep } from "@/components/cadastros/Endereco";
 import { Bloco, Campo } from "@/components/ui/Pagina";
 import { cnpjValido } from "@/lib/cadastros/documentos";
 import type { DadosCnpj } from "@/lib/cadastros/tipos";
-import { APURACOES_NFSE, IMUNIDADES_NFSE, NATUREZAS_NFSE, SUSPENSOES_NFSE, lerConfigNfse, type ConfigNfse } from "@/lib/fiscal/configNfse";
+import { APURACOES_NFSE, IMUNIDADES_NFSE, MODOS_IBSCBS, NATUREZAS_NFSE, SUSPENSOES_NFSE, lerConfigNfse, type ConfigNfse } from "@/lib/fiscal/configNfse";
+import TesteIbsCbs from "./TesteIbsCbs";
 import { consultarCnpjEmpresa, salvarEmpresa, testarSefaz, type Res } from "../actions";
 
 type Dados = {
@@ -255,8 +256,19 @@ export default function FormEmpresa({ e, ultimos, certificadoServidor }: {
           {t("nfseTipoOperacao", "Tipo operação", cfg.tipoOperacao)}
           {sel("nfseSuspensao", "Tipo suspensão", SUSPENSOES_NFSE, cfg.tpSusp, true)}
           {t("nfseProcesso", "Número processo (suspensão)", cfg.nProcesso)}
-          {t("nfseIndicador", "Código indicador da operação", cfg.indicadorOperacao)}
-          <p className="self-end text-[11px] text-slate-500 md:col-span-2">Natureza, apuração, imunidade e suspensão vão na DPS. Tipo operação e código indicador ficam guardados como no Gestão Click: a DPS do padrão nacional (versão 1.00) não tem campo para eles.</p>
+          <p className="self-end text-[11px] text-slate-500 md:col-span-2">Natureza, apuração, imunidade e suspensão vão na DPS. Tipo operação fica guardado como no Gestão Click.</p>
+        </div>
+        <div className="mt-4 border-t pt-3 text-[12px] font-semibold uppercase text-slate-500">Reforma tributária (IBS/CBS)</div>
+        <div className="mt-2 grid gap-3 md:grid-cols-3">
+          <Campo rotulo="Grupo IBS/CBS na NFS-e">
+            <select name="nfseIbsCbs" defaultValue={cfg.ibsCbs} className="campo">{MODOS_IBSCBS.map(([v, r]) => <option key={v} value={v}>{r}</option>)}</select>
+          </Campo>
+          {t("nfseIndicador", "Código indicador da operação (cIndOp) padrão", cfg.indicadorOperacao, "", { placeholder: "100301", inputMode: "numeric" })}
+          {t("nfseCClassTrib", "cClassTrib padrão", cfg.cClassTrib, "", { placeholder: "000001", inputMode: "numeric" })}
+          <p className="text-[11px] text-slate-500 md:col-span-3">
+            A NFS-e passa a levar finalidade, indicador da operação (cIndOp), CST e cClassTrib. Para cada serviço o MXERP usa o que estiver no cadastro do serviço; senão a tabela oficial (Anexo VIII) pelo código e pela NBS; senão estes padrões; senão 000001 (tributação integral). Confirme o cClassTrib com o contador.
+          </p>
+          {e?.id && <div className="md:col-span-3"><TesteIbsCbs empresaId={e.id} /></div>}
         </div>
       </Bloco>
 

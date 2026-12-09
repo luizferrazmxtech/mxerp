@@ -629,6 +629,9 @@ model Servico {
   codigoTributacaoMunicipal String?
   codigoTributacaoNacional  String? // cTribNac
   codigoNbs                 String?
+  /// reforma tributária (grupo IBSCBS da DPS): vazios = sugestão pelo Anexo VIII / padrão da empresa
+  cIndOp                    String?
+  cClassTrib                String?
   cnae                      String?
   descricaoAtividade        String?
   aliquotaIss               Decimal? @db.Decimal(7, 4)

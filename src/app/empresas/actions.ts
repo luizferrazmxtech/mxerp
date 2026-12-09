@@ -60,7 +60,9 @@ export async function salvarEmpresa(_: Res, form: FormData): Promise<Res> {
     const configNfse = lerConfigNfse({
       natureza: s(form.get("nfseNatureza")), apuracao: s(form.get("nfseApuracao")), tpImunidade: s(form.get("nfseImunidade")),
       tpSusp: s(form.get("nfseSuspensao")), nProcesso: s(form.get("nfseProcesso")), tipoOperacao: s(form.get("nfseTipoOperacao")), indicadorOperacao: s(form.get("nfseIndicador")), enviarIm: form.get("nfseEnviarIm") !== null, pTotTribSN: s(form.get("nfsePTotTribSN")),
+      ibsCbs: s(form.get("nfseIbsCbs")), cClassTrib: s(form.get("nfseCClassTrib")),
     });
+    if (s(form.get("nfseCClassTrib")) && !configNfse.cClassTrib) throw new Error("NFS-e: o cClassTrib padrão tem 6 dígitos");
     validarConfigNfse(configNfse);
     const dados = {
       razaoSocial, nomeFantasia: s(form.get("nomeFantasia")) || null, cnpj,
@@ -199,5 +201,16 @@ export async function consultarCnpjEmpresa(cnpj: string, id?: string | null): Pr
     return { ok: true, dados: await buscarDadosCnpj(cnpj, { cert, ufLoja: propria?.uf ?? candidatas[0]?.uf ?? null }) };
   } catch (err) {
     return { ok: false, mensagem: msg(err) };
+  }
+}
+
+/** Botão "Testar na produção restrita" do bloco Reforma tributária (IBS/CBS) da empresa. */
+export async function testarIbsCbsAcao(empresaId: string) {
+  await exigirUsuario(["ADMIN"]);
+  try {
+    const { testarIbsCbsProducaoRestrita } = await import("@/lib/fiscal/testeIbsCbs");
+    return await testarIbsCbsProducaoRestrita(empresaId);
+  } catch (e) {
+    return { ok: false, mensagem: (e as Error).message };
   }
 }

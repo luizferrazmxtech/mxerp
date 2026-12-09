@@ -105,3 +105,30 @@ export function sugerirNbs(cTribNac: string | null | undefined, texto: string, u
     .map(([nbs, q]) => ({ nbs, descricao: "Usada em outros serviços com o mesmo código", cIndOp: [], cClassTrib: "", pontos: q, usadaEm: q }));
   return [...oficiais, ...extras].sort((a, b) => b.pontos - a.pontos);
 }
+
+export type TributacaoIbsCbs = { cIndOp: string; cst: string; cClassTrib: string; origem: string };
+
+/**
+ * cIndOp, CST e cClassTrib do grupo IBSCBS da DPS. Ordem: o que está no cadastro do serviço; a linha do Anexo VIII
+ * para o código + NBS; o padrão da empresa (Configurações › Empresas › NFS-e); por fim tributação integral (000/000001).
+ * O CST são os 3 primeiros dígitos do cClassTrib (tabela de classificação tributária do IBS/CBS).
+ * `local`: onde o serviço é feito. Para os códigos de bem móvel (cIndOp 0501xx), "estabelecimento" = 050101 e
+ * "cliente" (visita técnica) = 050102.
+ */
+export function tributacaoIbsCbs(a: {
+  cTribNac: string | null | undefined; nbs: string | null | undefined; servico?: { cIndOp?: string | null; cClassTrib?: string | null };
+  padrao?: { cIndOp?: string | null; cClassTrib?: string | null }; local?: "estabelecimento" | "cliente";
+}): TributacaoIbsCbs {
+  const so = (v: string | null | undefined) => (v ?? "").replace(/\D/g, "");
+  const seis = (v: string | null | undefined) => (/^\d{6}$/.test(so(v)) ? so(v) : "");
+  const linha = (TABELA_NBS[so(a.cTribNac)] ?? []).find((l) => l.nbs === so(a.nbs));
+  let cIndOp = seis(a.servico?.cIndOp), origem = "serviço";
+  if (!cIndOp && linha?.cIndOp.length) {
+    const op = linha.cIndOp;
+    cIndOp = op.includes("050101") && op.includes("050102") ? (a.local === "cliente" ? "050102" : "050101") : op.includes("100301") ? "100301" : op[0];
+    origem = "Anexo VIII";
+  }
+  if (!cIndOp) { cIndOp = seis(a.padrao?.cIndOp) || "100301"; origem = seis(a.padrao?.cIndOp) ? "empresa" : "padrão"; }
+  const cClassTrib = seis(a.servico?.cClassTrib) || linha?.cClassTrib || seis(a.padrao?.cClassTrib) || "000001";
+  return { cIndOp, cst: cClassTrib.slice(0, 3), cClassTrib, origem };
+}

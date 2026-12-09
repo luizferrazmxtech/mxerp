@@ -234,6 +234,49 @@ describe("NFS-e da OS", () => {
     await expect(fiscal.emitirNfseOs(o.id, { cert })).rejects.toThrow(/código de tributação nacional/);
   });
 
+  it("IBS/CBS: competência 2027 leva o grupo (visita técnica = 050102); antes disso, DPS 1.00 sem o grupo", async () => {
+    const cli = await prisma.pessoa.create({ data: { nome: "Condomínio", documento: "11222333000181" } });
+    const sv = await prisma.servico.create({ data: { codigo: "MAN", nome: "Manutenção de computadores", preco: 300, codigoTributacaoNacional: "140101", codigoNbs: "120012000" } });
+    const o = await osSvc.criarOs({ clienteId: cli.id, tipoAtendimento: "VISITA", descricaoVisita: "Visita" } as never);
+    await osSvc.adicionarServico(o.id, { servicoId: sv.id });
+    await osSvc.alterarSituacao(o.id, "CONCLUIDA");
+    let xml = "";
+    const transporte = async (_m: string, _u: string, corpo: string | null) => {
+      xml = gunzipB64(JSON.parse(corpo!).dpsXmlGZipB64);
+      return { status: 400, corpo: JSON.stringify({ erros: [{ Codigo: "E9999", Descricao: "teste" }] }) };
+    };
+    await prisma.ordemServico.update({ where: { id: o.id }, data: { saida: new Date("2027-01-05T15:00:00Z"), tipoAtendimento: "VISITA" } });
+    await fiscal.emitirNfseOs(o.id, { cert, transporte, agora: new Date("2027-01-05T16:00:00Z") });
+    expect(xml).toContain('versao="1.01"');
+    expect(xml).toContain("<cIndOp>050102</cIndOp>");
+    expect(xml).toContain("<CST>000</CST><cClassTrib>000001</cClassTrib>");
+    await prisma.ordemServico.update({ where: { id: o.id }, data: { saida: new Date("2026-12-09T15:00:00Z"), tipoAtendimento: "MANUTENCAO" } });
+    await fiscal.emitirNfseOs(o.id, { cert, transporte, agora: new Date("2026-12-09T16:00:00Z") });
+    expect(xml).toContain('versao="1.00"');
+    expect(xml).not.toContain("IBSCBS");
+    await prisma.empresa.updateMany({ data: { configNfse: { ibsCbs: "sempre" } } });
+    await fiscal.emitirNfseOs(o.id, { cert, transporte, agora: new Date("2026-12-09T16:00:00Z") });
+    expect(xml).toContain("<cIndOp>050101</cIndOp>");
+  });
+
+  it("teste de IBS/CBS vai à produção restrita, série 49999, sem gravar nota", async () => {
+    const { testarIbsCbsProducaoRestrita } = await import("@/lib/fiscal/testeIbsCbs");
+    const e = await prisma.empresa.findFirstOrThrow();
+    await prisma.servico.create({ data: { codigo: "MAN", nome: "Manutenção de computadores", preco: 300, codigoTributacaoNacional: "140101", codigoNbs: "120012000" } });
+    let url = "", xml = "";
+    const r = await testarIbsCbsProducaoRestrita(e.id, { cert, agora: new Date("2026-12-09T16:00:00Z"), transporte: async (_m, u, corpo) => {
+      url = u; xml = gunzipB64(JSON.parse(corpo!).dpsXmlGZipB64);
+      return { status: 201, corpo: JSON.stringify({ chaveAcesso: "3".padEnd(50, "1") }) };
+    } });
+    expect(url).toContain("producaorestrita");
+    expect(xml).toContain("<tpAmb>2</tpAmb>");
+    expect(xml).toContain("<serie>49999</serie>");
+    expect(xml).toContain("<cClassTrib>000001</cClassTrib>");
+    expect(r).toMatchObject({ ok: true });
+    expect(r.mensagem).toMatch(/cIndOp 050101/);
+    expect(await prisma.notaFiscal.count()).toBe(0);
+  });
+
   it("exige a NBS do serviço (reforma tributária) antes de ir à Sefin", async () => {
     await prisma.empresa.updateMany({ data: { inscricaoMunicipal: "12345" } });
     const cli = await prisma.pessoa.create({ data: { nome: "X" } });

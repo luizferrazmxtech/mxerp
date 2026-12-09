@@ -35,7 +35,8 @@ describe("NFS-e da Central com a configuração da VFX", () => {
     expect(r).toMatchObject({ cnpj: "36130603000155", ambiente: 1, serieDps: 900, opSimpNac: 3, enviarIm: false, pTotTribSN: 6, natureza: 1, infCplNfse: "Grupo MXTECH", certificadoErro: null });
     expect(Buffer.from(r.certificado!.pfxB64, "base64").equals(pfx)).toBe(true);
     expect(r.certificado!.senha).toBe(senha);
-    expect(r.servicos).toEqual([{ id: expect.any(String), nome: "Licença de software", cTribNac: "010501", cNBS: "115013000", aliquotaIss: 2, contratos: 0 }]);
+    expect(r.servicos).toEqual([{ id: expect.any(String), nome: "Licença de software", cTribNac: "010501", cNBS: "115013000", aliquotaIss: 2, contratos: 0, ibsCbs: { cIndOp: "100301", cst: "000", cClassTrib: "000001" } }]);
+    expect(r.ibsCbs).toBe("auto");
     expect(vfx.id).toBeTruthy();
   });
 

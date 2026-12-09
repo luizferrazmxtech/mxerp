@@ -5,12 +5,14 @@ import { assinarXml } from "./assinatura";
 import { dataHoraTz, dec, g, so, t } from "./xml";
 
 /**
- * NFS-e padrão nacional (Sefin Nacional / ADN), DPS versão 1.00.
+ * NFS-e padrão nacional (Sefin Nacional / ADN). DPS versão 1.00; com o grupo IBS/CBS da reforma tributária, 1.01
+ * (leiaute RTC, NT 004 v2.00: esquemas em fiscal-schemas/nfse/DPS_v1.01.xsd).
  * A DPS é assinada, compactada (gzip) e enviada em base64 numa API REST com mTLS.
  */
 
 export const NS_NFSE = "http://www.sped.fazenda.gov.br/nfse";
 export const VERSAO_DPS = "1.00";
+export const VERSAO_DPS_RTC = "1.01";
 export const VER_APLIC = "MXERP1.0";
 
 export const URL_SEFIN = {
@@ -66,6 +68,11 @@ export type DadosDps = {
     /** exigibilidade do ISS suspensa: 1 decisão judicial, 2 processo administrativo */
     suspensao?: { tpSusp: 1 | 2; nProcesso: string } | null;
   };
+  /**
+   * Grupo IBSCBS (reforma tributária). Presente = DPS 1.01. finNFSe 0 (regular) e destinatário = tomador (indDest 0).
+   * cIndOp: indicador da operação (Anexo VII); CST/cClassTrib: classificação tributária do IBS/CBS.
+   */
+  ibsCbs?: { cIndOp: string; cst: string; cClassTrib: string } | null;
 };
 
 /** Id de 45 posições: DPS + cMun(7) + tpInsc(1) + inscrição(14) + série(5) + nDPS(15). */
@@ -83,6 +90,8 @@ export const PERCENTUAL_SIMPLES_PADRAO = 6;
 export function montarDps(d: DadosDps): { id: string; xml: string } {
   if (!/^\d{6}$/.test(d.servico.cTribNac)) throw new Error("Código de tributação nacional do serviço deve ter 6 dígitos");
   if (!(d.servico.valor > 0)) throw new Error("Valor do serviço deve ser maior que zero");
+  const rtc = d.ibsCbs ?? null;
+  if (rtc && (!/^\d{6}$/.test(rtc.cIndOp) || !/^\d{3}$/.test(rtc.cst) || !/^\d{6}$/.test(rtc.cClassTrib))) throw new Error("IBS/CBS: cIndOp e cClassTrib têm 6 dígitos e o CST 3");
   const id = idDps(d);
   const p = d.prestador;
   const tom = d.tomador;
@@ -139,8 +148,15 @@ export function montarDps(d: DadosDps): { id: string; xml: string } {
         g("totTrib", p.opSimpNac === 3 ? t("pTotTribSN", dec(Math.min(99.99, Math.max(0, p.pTotTribSN ?? PERCENTUAL_SIMPLES_PADRAO)))) : t("indTotTrib", 0)),
       ]),
     ]),
+    // reforma tributária: finalidade, indicador da operação, destinatário e classificação do IBS/CBS (a Sefin calcula os valores)
+    rtc && g("IBSCBS", [
+      t("finNFSe", 0),
+      t("cIndOp", rtc.cIndOp),
+      t("indDest", 0),
+      g("valores", g("trib", g("gIBSCBS", [t("CST", rtc.cst), t("cClassTrib", rtc.cClassTrib)]))),
+    ]),
   ], { Id: id });
-  return { id, xml: `<DPS xmlns="${NS_NFSE}" versao="${VERSAO_DPS}">${infDPS}</DPS>` };
+  return { id, xml: `<DPS xmlns="${NS_NFSE}" versao="${rtc ? VERSAO_DPS_RTC : VERSAO_DPS}">${infDPS}</DPS>` };
 }
 
 /**
