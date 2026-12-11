@@ -2,7 +2,7 @@
 
 import { useFormAcao } from "@/components/ui/useFormAcao";
 import Link from "@/components/Link";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Icone from "@/components/Icone";
 import { Bloco, Campo } from "@/components/ui/Pagina";
 import Busca from "@/components/ui/Busca";
@@ -19,7 +19,7 @@ import { salvarPedidoForm } from "@/lib/vendas/acoes";
 import { salvarOsForm } from "@/lib/os/acoes";
 import { CAMPOS_OS, DURACOES_AGENDA, PRIORIDADES, TIPOS_ATENDIMENTO, equipamentoVazio, totaisOs, type DadosOs, type EquipamentoForm } from "@/lib/os/tipos";
 import { BANDEIRAS, calcularTaxa, maxVezes, pct, temTabela, tipoCartao } from "@/lib/financeiro/taxasCartao";
-import { CAMPOS_DADOS, CAMPOS_VENDA, COLUNAS_ITENS, gerarParcelas, lerNumero, subtotalProduto, subtotalServico, totais, type DadosOrcamento, type LinhaProduto, type LinhaServico } from "@/lib/orcamentos/tipos";
+import { CAMPOS_DADOS, CAMPOS_VENDA, COLUNAS_ITENS, gerarParcelas, lerNumero, redistribuirParcelas, subtotalProduto, subtotalServico, totais, type DadosOrcamento, type LinhaProduto, type LinhaServico } from "@/lib/orcamentos/tipos";
 
 export type InicialOrcamento = DadosOrcamento & Partial<Omit<DadosOs, keyof DadosOrcamento>> & { id?: string; proximoNumero: number; anexos: { id: string; nome: string }[];
   /** só OS (faturamento por etapas): etapas já faturadas; os itens delas ficam travados e o pagamento é do resto */
@@ -102,6 +102,9 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
   const raiz = os ? "/os" : venda ? "/vendas" : "/orcamentos";
   const [d, setD] = useState(inicial);
   const [editNumero, setEditNumero] = useState(false);
+  /** Parcelas cujo valor o usuário digitou: não são recalculadas ao editar outra. */
+  const [parcelasFixas, setParcelasFixas] = useState<Set<number>>(new Set());
+  const valorAoEntrar = useRef("");
   const [enderecos, setEnderecos] = useState<{ id: string; texto: string }[]>([]);
   const [estado, , pendente, formAcao, demorando] = useFormAcao<Resultado>(os ? salvarOsForm : venda ? salvarPedidoForm : salvarOrcamentoForm, null);
   const set = <K extends keyof InicialOrcamento>(k: K, v: InicialOrcamento[K]) => setD((x) => ({ ...x, [k]: v }));
@@ -452,7 +455,7 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
                   <Campo rotulo="Intervalo (dias)"><input className="campo text-right" value={d.intervaloDias} onChange={(e) => set("intervaloDias", e.target.value)} /></Campo>
                   <Campo rotulo="Nº de parcelas" obrigatorio><input className="campo text-right" value={d.numParcelas} onChange={(e) => set("numParcelas", e.target.value)} /></Campo>
                   <Campo rotulo="Data da 1ª parcela" obrigatorio><input type="date" className="campo" value={d.primeiraParcela} onChange={(e) => set("primeiraParcela", e.target.value)} /></Campo>
-                  <button type="button" className="btn-sec" onClick={() => set("parcelas", gerarParcelas(os ? aFaturar : tot.total, lerNumero(d.numParcelas) ?? 1, d.primeiraParcela || hoje(), lerNumero(d.intervaloDias) ?? 30, d.formaPagamentoId))}><Icone nome="atualizar" size={14} /> Gerar parcelas</button>
+                  <button type="button" className="btn-sec" onClick={() => { setParcelasFixas(new Set()); set("parcelas", gerarParcelas(os ? aFaturar : tot.total, lerNumero(d.numParcelas) ?? 1, d.primeiraParcela || hoje(), lerNumero(d.intervaloDias) ?? 30, d.formaPagamentoId)); }}><Icone nome="atualizar" size={14} /> Gerar parcelas</button>
                 </>
               )}
             </div>
@@ -464,7 +467,9 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
                   return (
                     <tr key={i}><td>{i + 1}</td>
                       <td><input type="date" className="campo" value={p.vencimento} onChange={(e) => up({ vencimento: e.target.value })} /></td>
-                      <td><input className="campo text-right" value={p.valor} onChange={(e) => up({ valor: e.target.value })} /></td>
+                      <td><input className="campo text-right" value={p.valor} onChange={(e) => up({ valor: e.target.value })}
+                    onFocus={() => { valorAoEntrar.current = p.valor; }}
+                    onBlur={() => { if (p.valor === valorAoEntrar.current || lerNumero(p.valor) == null) return; const fx = new Set(parcelasFixas).add(i); setParcelasFixas(fx); set("parcelas", redistribuirParcelas(d.parcelas, os ? aFaturar : tot.total, i, fx)); }} /></td>
                       <td><select className="campo" value={p.formaPagamentoId} onChange={(e) => up({ formaPagamentoId: e.target.value })}><option value="">—</option>{op.formas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}</select></td>
                       {venda && op.formas.some((f) => ehCartao(f) || (f.taxa ?? 0) > 0) && <td><CartaoTaxa compacto forma={op.formas.find((f) => f.id === (p.formaPagamentoId || d.formaPagamentoId))} valor={lerNumero(p.valor) ?? 0} bandeira={p.bandeira ?? ""} vezes={p.vezes ?? "1"} onChange={(m) => up(m)} /></td>}
                       <td><input className="campo" value={p.observacao} onChange={(e) => up({ observacao: e.target.value })} /></td></tr>
