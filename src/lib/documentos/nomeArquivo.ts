@@ -1,12 +1,13 @@
 import type { Metadata } from "next";
 import { prisma } from "@/lib/db";
 import { numeroDaNota } from "@/lib/fiscal/numeroNota";
+import { todasAsLojas } from "@/lib/empresa/loja";
 
 /**
  * Nome dos documentos ao imprimir/salvar em PDF (o navegador sugere o <title> da página e,
  * no PDF do boleto, o filename do Content-Disposition). Padrão pedido pelo Luiz (25/11/2026):
  *   "OS 7097 - NOME DO CLIENTE", "Venda 123 - NOME DO CLIENTE",
- *   "BOLETO - OS 7097 - NOME DO CLIENTE - NFE 6906 - Parcela 2/4" (Venda no lugar de OS; nota e parcela só quando houver).
+ * Notas e boletos: ver nomeNota e nomeBoleto (padrão de 10/12/2026).
  */
 
 /** Tira caracteres que o Windows não aceita em nome de arquivo e espaços repetidos. */
@@ -45,8 +46,40 @@ export const tituloVenda = async (k: Chave, padrao = "Imprimir venda") => titulo
 export const tituloOrcamento = async (k: Chave, padrao = "Imprimir orçamento") => titulo(await nomeOrcamento(k), padrao);
 export const tituloCompra = async (id: string) => titulo(await nomeCompra(id), "Imprimir compra");
 
-/** Nome do PDF do boleto (sem a extensão): "BOLETO - OS 7097 - CLIENTE - NFE 6906 - Parcela 2/4".
- *  O nº do boleto não entra (confunde com o da OS/venda); a nota e a parcela só quando houver. */
+/** Tipo da nota no nome do arquivo: NFE, NFCE ou NFSE. */
+const siglaNota = (modelo: string) => (modelo === "NFSE" ? "NFSE" : modelo === "NFCE" ? "NFCE" : "NFE");
+
+/** Venda/OS de origem (de qualquer empresa do grupo: a NFS-e da VFX cita a OS da MXTECH). */
+async function documentoDeOrigem(origemTipo: string | null | undefined, origemId: string | null | undefined) {
+  if (!origemId || (origemTipo !== "OS" && origemTipo !== "VENDA")) return null;
+  const sel = { numero: true, empresaId: true, cliente: { select: { nome: true } } } as const;
+  const d = await todasAsLojas(() => (origemTipo === "OS"
+    ? prisma.ordemServico.findUnique({ where: { id: origemId }, select: sel })
+    : prisma.venda.findUnique({ where: { id: origemId }, select: sel }))).catch(() => null);
+  return d ? { rotulo: `${origemTipo === "OS" ? "OS" : "VENDA"} ${d.numero}`, empresaId: d.empresaId, cliente: d.cliente?.nome ?? null } : null;
+}
+
+/**
+ * Nome do PDF da nota (sem a extensão), padrão do Luiz (10/12/2026):
+ *   "OS 7050 - NFSE_311 - NOME DO CLIENTE", "VENDA 123 - NFE_6933 - NOME DO CLIENTE".
+ * A nota da VFX gerada por OS da MXTECH usa o número da OS de origem. Sem venda/OS: "NFE_6933 - CLIENTE".
+ */
+export async function nomeNota(notaId: string) {
+  const n = await prisma.notaFiscal.findUnique({
+    where: { id: notaId }, select: { modelo: true, numero: true, numeroNfse: true, origemTipo: true, origemId: true, destinatarioNome: true },
+  }).catch(() => null);
+  if (!n) return null;
+  const doc = await documentoDeOrigem(n.origemTipo, n.origemId);
+  const cliente = doc?.cliente?.trim() || n.destinatarioNome?.trim();
+  return limparNome([doc?.rotulo, `${siglaNota(n.modelo)}_${numeroDaNota(n)}`, cliente].filter(Boolean).join(" - "));
+}
+
+/**
+ * Nome do PDF do boleto (sem a extensão), padrão do Luiz (10/12/2026):
+ *   "OS 7050 - BOLETO SERVIÇOS - NFSE 311", "VENDA 123 - BOLETO PEÇAS - NFE 6933" (+ " - Parcela 2/4" se parcelado).
+ * PEÇAS/SERVIÇOS vem da nota da conta (NF-e/NFC-e = peças, NFS-e = serviços). Sem nota, conta de outra empresa do
+ * grupo que a da OS/venda é a dos serviços (VFX); senão fica só "BOLETO". O nº interno do boleto não entra (PR #113).
+ */
 export async function nomeBoleto(boletoId: string) {
   const b = await prisma.boleto.findUnique({
     where: { id: boletoId },
@@ -54,27 +87,24 @@ export async function nomeBoleto(boletoId: string) {
   });
   if (!b) return null;
   const l = b.lancamento;
-  const partes = ["BOLETO"];
-  if (l?.origemId && l.origemTipo === "OS") {
-    const o = await prisma.ordemServico.findUnique({ where: { id: l.origemId }, select: { numero: true } });
-    if (o) partes.push(`OS ${o.numero}`);
-  } else if (l?.origemId && l.origemTipo === "VENDA") {
-    const v = await prisma.venda.findUnique({ where: { id: l.origemId }, select: { numero: true } });
-    if (v) partes.push(`Venda ${v.numero}`);
-  }
-  if (l?.pessoa?.nome) partes.push(l.pessoa.nome.trim());
+  const doc = await documentoDeOrigem(l?.origemTipo, l?.origemId);
+  let notas: { modelo: string; numero: number; numeroNfse: number | null }[] = [];
   if (l?.origemTipo && l.origemId) {
-    const notas = await prisma.notaFiscal.findMany({
-      where: { origemTipo: l.origemTipo, origemId: l.origemId, status: { in: ["AUTORIZADA", "ENVIADA"] }, ambiente: "PRODUCAO" },
+    const todas = await todasAsLojas(() => prisma.notaFiscal.findMany({
+      where: { origemTipo: l.origemTipo!, origemId: l.origemId!, status: { in: ["AUTORIZADA", "ENVIADA"] }, ambiente: "PRODUCAO" },
       select: { numero: true, numeroNfse: true, modelo: true, empresaId: true }, orderBy: { numero: "asc" },
-    });
+    }));
     // OS com serviços faturados por outra empresa: a conta de cada empresa cita a nota dela
-    const daEmpresa = notas.filter((n) => n.empresaId === l.empresaId);
-    const usar = daEmpresa.length ? daEmpresa : notas;
-    for (const t of [...new Set(usar.map((n) => `${n.modelo} ${numeroDaNota(n)}`))]) partes.push(t);
+    const daEmpresa = todas.filter((n) => n.empresaId === l.empresaId);
+    notas = daEmpresa.length ? daEmpresa : todas;
   }
+  const pecas = notas.some((n) => n.modelo !== "NFSE");
+  const servicos = notas.some((n) => n.modelo === "NFSE") || (!notas.length && !!doc?.empresaId && !!l?.empresaId && doc.empresaId !== l.empresaId);
+  const boleto = `BOLETO${pecas && servicos ? " PEÇAS E SERVIÇOS" : pecas ? " PEÇAS" : servicos ? " SERVIÇOS" : ""}`;
+  const partes = doc ? [doc.rotulo, boleto] : [boleto, l?.pessoa?.nome?.trim()];
+  for (const t of new Set(notas.map((n) => `${siglaNota(n.modelo)} ${numeroDaNota(n)}`))) partes.push(t);
   if (l && l.totalParcelas > 1) partes.push(`Parcela ${l.parcela}/${l.totalParcelas}`);
-  return limparNome(partes.join(" - "));
+  return limparNome(partes.filter(Boolean).join(" - "));
 }
 
 /** Content-Disposition com o nome acentuado (filename*) e um reserva só ASCII (filename). */
