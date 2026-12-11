@@ -21,6 +21,7 @@ import Icone from "@/components/Icone";
 import BuscaPessoa from "@/components/orcamentos/BuscaPessoa";
 import FormSituacao from "@/components/orcamentos/FormSituacao";
 import TrocarVisualizacao from "@/components/os/TrocarVisualizacao";
+import ResumoJuntar from "@/components/os/ResumoJuntar";
 import MenuOs, { type DadosMenuOs } from "@/components/os/MenuOs";
 import Resumo, { type Cartao } from "@/components/ui/Resumo";
 import { brl } from "@/lib/ui/format";
@@ -117,11 +118,11 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
   const podeJuntar = !!u && (await pode(u.papel, "os.juntar"));
   const selecao = !kanban && (modo === "situacoes" || modo === "excluir" || modo === "imprimir" || modo === "nfse" || (modo === "juntar" && podeJuntar));
   const filtros = Object.fromEntries(Object.entries(sp).filter(([k, v]) => v && !["p", "pp", "acao", "busca", "o", "situacao"].includes(k)));
-  const sem = urlCom(base, sp, { acao: undefined, situacao: undefined });
+  const sem = urlCom(base, sp, { acao: undefined, situacao: undefined, marcar: undefined });
   const emSituacao = sp.situacao ? await prisma.ordemServico.findUnique({ where: { id: sp.situacao }, select: { id: true, numero: true, situacaoId: true } }) : null;
   const opcoesSit = situacoes.map((s) => ({ id: s.id, nome: s.nome, aviso: avisoSituacaoOs(s) }));
   const tecnicos = usuarios.filter((x) => x.tecnico || x.papel === "TECNICO");
-  const obras = sp.busca === "1" ? (await prisma.ordemServico.findMany({ where: { obra: { not: null } }, distinct: ["obra"], select: { obra: true }, orderBy: { obra: "asc" }, take: 300 })).map((x) => x.obra!) : [];
+  const obras = sp.busca === "1" || (modo === "juntar" && podeJuntar) ? (await prisma.ordemServico.findMany({ where: { obra: { not: null } }, distinct: ["obra"], select: { obra: true }, orderBy: { obra: "asc" }, take: 300 })).map((x) => x.obra!) : [];
   // filtro por obra: as OS da obra (todas as datas) e as contas a receber em aberto delas, para faturar a obra junta
   const daObra = sp.obra ? await prisma.ordemServico.findMany({ where: { obra: sp.obra, situacao: { notIn: ["CANCELADA", "DEVOLVIDA_SEM_REPARO"] } }, select: { id: true, total: true, clienteId: true }, take: 300 }) : [];
   const abertasObra = daObra.length ? await prisma.lancamento.aggregate({ where: { tipo: "RECEBER", pagoEm: null, OR: daObra.map((o) => ({ origemId: o.id })) }, _sum: { valor: true }, _count: true }) : null;
@@ -168,7 +169,7 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
         <tbody>
           {lista.map((o) => (
             <tr key={o.id}>
-              {selecao && <td><input type="checkbox" name="ids" value={o.id} /></td>}
+              {selecao && <td><input type="checkbox" name="ids" value={o.id} {...(modo === "juntar" ? { "data-valor": String(o.total), "data-produtos": String(o.totalProdutos), "data-servicos": String(o.totalServicos), "data-cliente": o.clienteId, "data-situacao": o.situacaoId ?? o.situacao, "data-obra": o.obra ?? "" } : {})} /></td>}
               {tem("numero") && <td>{o.numero}{o.juntadaEmId && <span className="block text-[10px] text-slate-500" title="OS juntada com outras numa OS nova">juntada</span>}</td>}
               {tem("nfse") && <td>{celulaNotas(o, "NFSE")}</td>}
               {tem("nfe") && <td>{celulaNotas(o, "NFE")}</td>}
@@ -324,7 +325,11 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
       ) : modo === "juntar" && podeJuntar ? (
         <FormSelecao acao={juntarOsAcao} titulo="Juntar OS" botao="Juntar marcadas" voltar={sem}
           confirmar="Juntar as OS marcadas numa OS nova? Equipamentos e itens vão para a nova (itens iguais somados, com as marcas e fotos do técnico), que fica na mesma situação; as marcadas são canceladas apontando para a nova."
-          campos={<p className="col-span-full text-[12px] text-slate-600">Marque OS do <b>mesmo cliente</b> e na <b>mesma situação</b>. Não dá para juntar OS com nota autorizada, conta recebida ou conciliada ou boleto registrado. Use a busca pelo cliente para achar as OS dele.</p>}>{tabela}</FormSelecao>
+          campos={<>
+            <p className="col-span-full text-[12px] text-slate-600">Marque OS do <b>mesmo cliente</b> e na <b>mesma situação</b>. Não dá para juntar OS com nota autorizada, conta recebida ou conciliada ou boleto registrado. Use a busca pelo cliente para achar as OS dele.</p>
+            <ResumoJuntar obras={obras} obraFiltro={sp.obra} marcar={sp.marcar === "1"} totalObra={sp.obra ? daObra.length : undefined}
+              urlObra={`${urlCom(base, {}, { acao: "juntar", v: "lista", pp: "100", marcar: "1" })}&obra=`} />
+          </>}>{tabela}</FormSelecao>
       ) : modo === "excluir" ? (
         <FormSelecao acao={excluirVariasOsAcao} perigo titulo="Excluir OS" botao="Excluir marcadas" voltar={sem} confirmar="Excluir as OS marcadas? As peças voltam ao estoque e as contas a receber em aberto são apagadas.">{tabela}</FormSelecao>
       ) : modo === "nfse" ? (
