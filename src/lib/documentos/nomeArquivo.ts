@@ -76,7 +76,7 @@ export async function nomeNota(notaId: string) {
 
 /**
  * Nome do PDF do boleto (sem a extensão), padrão do Luiz (10/12/2026):
- *   "OS 7050 - BOLETO SERVIÇOS - NFSE 311", "VENDA 123 - BOLETO PEÇAS - NFE 6933" (+ " - Parcela 2/4" se parcelado).
+ *   "OS 7050 - BOLETO SERVIÇOS - NFSE 311", "VENDA 123 - BOLETO PEÇAS - NFE 6933" (+ " - Parcela 02 de 04" se parcelado).
  * PEÇAS/SERVIÇOS vem da nota da conta (NF-e/NFC-e = peças, NFS-e = serviços). Sem nota, conta de outra empresa do
  * grupo que a da OS/venda é a dos serviços (VFX); senão fica só "BOLETO". O nº interno do boleto não entra (PR #113).
  */
@@ -103,13 +103,23 @@ export async function nomeBoleto(boletoId: string) {
   const boleto = `BOLETO${pecas && servicos ? " PEÇAS E SERVIÇOS" : pecas ? " PEÇAS" : servicos ? " SERVIÇOS" : ""}`;
   const partes = doc ? [doc.rotulo, boleto] : [boleto, l?.pessoa?.nome?.trim()];
   for (const t of new Set(notas.map((n) => `${siglaNota(n.modelo)} ${numeroDaNota(n)}`))) partes.push(t);
-  if (l && l.totalParcelas > 1) partes.push(`Parcela ${l.parcela}/${l.totalParcelas}`);
+  if (l && l.totalParcelas > 1) partes.push(parcelaPorExtenso(l.parcela, l.totalParcelas));
   return limparNome(partes.filter(Boolean).join(" - "));
 }
 
-/** Content-Disposition com o nome acentuado (filename*) e um reserva só ASCII (filename). */
+/** "Parcela 03 de 05": a barra de "3/5" vira espaço no Windows, e o zero à esquerda deixa a lista de arquivos em ordem. */
+export function parcelaPorExtenso(parcela: number, total: number) {
+  const casas = Math.max(2, String(total).length);
+  return `Parcela ${String(parcela).padStart(casas, "0")} de ${String(total).padStart(casas, "0")}`;
+}
+
+/** Content-Disposition do PDF com o nome acentuado (filename*) e um reserva só ASCII (filename). */
 export function disposicao(nome: string, modo: "inline" | "attachment" = "inline") {
-  const arquivo = `${nome}.pdf`;
+  return disposicaoArquivo(`${nome}.pdf`, modo);
+}
+
+/** Content-Disposition de qualquer arquivo (nome já com a extensão). */
+export function disposicaoArquivo(arquivo: string, modo: "inline" | "attachment" = "inline") {
   const ascii = arquivo.normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/[^\x20-\x7e]/g, "_").replace(/"/g, "");
   return `${modo}; filename="${ascii}"; filename*=UTF-8''${encodeURIComponent(arquivo)}`;
 }

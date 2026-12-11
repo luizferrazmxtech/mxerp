@@ -34,7 +34,8 @@ import { fotosDoHistorico } from "@/lib/os/historicoFotos";
 import CopiarLink from "@/components/orcamentos/CopiarLink";
 import FormAnotacaoOrc from "@/components/orcamentos/FormAnotacaoOrc";
 import BoletoParcela from "@/components/BoletoParcela";
-import { atualizarEmProcessamento, baseLinks, boletosDisponiveis } from "@/lib/financeiro/boletos";
+import { ATIVOS, atualizarEmProcessamento, baseLinks, boletosDisponiveis } from "@/lib/financeiro/boletos";
+import BaixarTodosBoletos from "@/components/BaixarTodosBoletos";
 import { divisaoOs, empresaDosServicos, servicosPorParcela } from "@/lib/os/faturamento";
 import { linkNaEmpresa } from "@/lib/empresa/abrirNaEmpresa";
 import { foneBonito, whatsappAtivo } from "@/lib/whatsapp/mxchat";
@@ -104,6 +105,10 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
   const zapOs = sp.whatsapp && zapAtivo ? await mensagemOs(id) : null;
   // serviços faturados por outra empresa do grupo (ex.: VFX): cada conta mostra de qual empresa é
   const servicosFora = empresaDosServicos(o);
+  // parcela 1 das peças, parcela 1 dos serviços, parcela 2…: na grade de 2 colunas as peças ficam à esquerda e os serviços à direita
+  const etapaPrimeiro = (x: { osEtapa: number | null }) => x.osEtapa ?? Number.MAX_SAFE_INTEGER; // etapas antes da conclusão
+  const servicosDepois = (x: { empresaId: string | null }) => (servicosFora && x.empresaId === servicosFora ? 1 : 0);
+  lancamentos.sort((a, b) => etapaPrimeiro(a) - etapaPrimeiro(b) || a.parcela - b.parcela || servicosDepois(a) - servicosDepois(b) || +a.vencimento - +b.vencimento);
   const nomesEmpresas = new Map((servicosFora ? await prisma.empresa.findMany({ where: { id: { in: [servicosFora, ...(o.empresaId ? [o.empresaId] : [])] } }, select: { id: true, nomeFantasia: true, razaoSocial: true } }) : []).map((e) => [e.id, e.id === servicosFora ? e.razaoSocial : e.nomeFantasia || e.razaoSocial]));
   // a empresa dos serviços aparece pela razão social (o nome que vai na NFS-e)
   const empresaServicos = servicosFora ? nomesEmpresas.get(servicosFora) ?? "outra empresa" : null;
@@ -420,6 +425,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
               )}
               <div className="px-1 text-[13px]"><b>Condição:</b> {o.condicao === "PARCELADO" ? `Parcelado em ${o.parcelas.length}x` : "À vista"}{o.formaPagamento ? ` · ${o.formaPagamento.nome}` : ""}</div>
               {o.etapas.length > 0 && <div className="px-1 text-[12px] text-slate-600">Faturamento por etapas: {brl(etapasOs?.faturado ?? 0)} já faturado nas etapas {o.etapas.map((e) => e.numero).join(", ")} (<Link href={`${base}?aba=etapas`} className="text-marca hover:underline">ver etapas</Link>). As parcelas da OS são só da conclusão: {brl(parteFinal.total)}.</div>}
+              <BaixarTodosBoletos tipo="OS" id={o.id} quantos={lancamentos.filter((l) => !l.pagoEm && l.boletos.some((b) => ATIVOS.includes(b.situacao))).length} />
               {lancamentos.length > 0 && (
                 <div className="grid gap-2 sm:grid-cols-2">
                   {lancamentos.map((l) => {

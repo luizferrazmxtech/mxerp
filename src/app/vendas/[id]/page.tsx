@@ -30,7 +30,8 @@ import CopiarLink from "@/components/orcamentos/CopiarLink";
 import FormAnotacaoOrc from "@/components/orcamentos/FormAnotacaoOrc";
 import { avisoSituacao, baseVendas, tituloVendas } from "@/components/vendas/ListaVendas";
 import BoletoParcela from "@/components/BoletoParcela";
-import { atualizarEmProcessamento, baseLinks, boletosDisponiveis } from "@/lib/financeiro/boletos";
+import { ATIVOS, atualizarEmProcessamento, baseLinks, boletosDisponiveis } from "@/lib/financeiro/boletos";
+import BaixarTodosBoletos from "@/components/BaixarTodosBoletos";
 import EnviosDaVenda from "@/components/frete/EnviosDaVenda";
 import { freteAtivo } from "@/lib/frete/melhorEnvio";
 
@@ -224,6 +225,7 @@ export default async function VerVenda({ params, searchParams }: { params: Promi
                 {([["Produtos", v.totalProdutos], ["Serviços", v.totalServicos], ["Frete", v.frete], ["Desconto", v.desconto], ["Total", v.total]] as [string, unknown][]).map(([k, x]) => <div key={k}><div className="text-slate-500">{k}</div><div className={`font-semibold ${k === "Total" ? "text-[18px] text-marca" : "text-[15px]"}`}>{brl(Number(x))}</div></div>)}
               </div>
               <div className="px-1 text-[13px]"><b>Condição:</b> {balcao ? v.pagamentos.map((p) => `${p.formaPagamento.nome}${p.parcelas > 1 ? ` ${p.parcelas}x` : ""}`).join(" + ") || "—" : v.condicao === "PARCELADO" ? `Parcelado em ${v.parcelas.length}x` : "À vista"}{!balcao && v.formaPagamento ? ` · ${v.formaPagamento.nome}` : ""}</div>
+              <BaixarTodosBoletos tipo="VENDA" id={v.id} quantos={lancamentos.filter((l) => !l.pagoEm && l.boletos.some((b) => ATIVOS.includes(b.situacao))).length} />
               {lancamentos.length ? (
                 <div className="grid gap-2 sm:grid-cols-2">
                   {lancamentos.map((l) => {
