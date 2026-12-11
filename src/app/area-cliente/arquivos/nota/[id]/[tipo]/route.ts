@@ -3,6 +3,7 @@ import { clienteAtual } from "@/lib/portal/atual";
 import { notaDoCliente } from "@/lib/portal/dados";
 import { gerarDanfePdf } from "@/lib/fiscal/danfePdf";
 import { danfseDaNota } from "@/lib/fiscal/danfse";
+import { disposicao, nomeNota } from "@/lib/documentos/nomeArquivo";
 
 const texto = (m: string, status: number) => new Response(m, { status, headers: { "Content-Type": "text/plain; charset=utf-8" } });
 
@@ -23,7 +24,7 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   if (n.modelo === "NFSE") {
     try {
       const d = await danfseDaNota(n.id);
-      return new Response(new Uint8Array(d.pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="${d.nome}"`, "Cache-Control": "private, no-store" } });
+      return new Response(new Uint8Array(d.pdf), { headers: { "Content-Type": "application/pdf", "Content-Disposition": disposicao((await nomeNota(n.id).catch(() => null)) ?? d.nome.replace(/\.pdf$/, "")), "Cache-Control": "private, no-store" } });
     } catch (e) {
       return texto((e as Error).message, 404);
     }
@@ -32,6 +33,6 @@ export async function GET(_: Request, { params }: { params: Promise<{ id: string
   const aviso = n.ambiente === "HOMOLOGACAO" ? "SEM VALOR FISCAL - HOMOLOGAÇÃO" : n.status === "CANCELADA" ? "NOTA CANCELADA" : null;
   const pdf = await gerarDanfePdf(n.xml, { logo: emp?.logo ? Buffer.from(emp.logo) : null, aviso });
   return new Response(new Uint8Array(pdf), {
-    headers: { "Content-Type": "application/pdf", "Content-Disposition": `inline; filename="DANFE-${base}.pdf"`, "Cache-Control": "private, no-store" },
+    headers: { "Content-Type": "application/pdf", "Content-Disposition": disposicao((await nomeNota(n.id).catch(() => null)) ?? `DANFE-${base}`), "Cache-Control": "private, no-store" },
   });
 }
