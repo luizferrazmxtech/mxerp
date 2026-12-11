@@ -2,7 +2,7 @@
 
 import { useFormAcao } from "@/components/ui/useFormAcao";
 import Link from "@/components/Link";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import Icone from "@/components/Icone";
 import { Bloco, Campo } from "@/components/ui/Pagina";
 import Busca from "@/components/ui/Busca";
@@ -16,7 +16,7 @@ import { salvarCompraForm, type Resultado } from "@/lib/compras/acoes";
 import { subtotalCompra, totaisCompra, type DadosCompra, type ItemNota, type LinhaCompra } from "@/lib/compras/tipos";
 import CadastrarProdutoNota from "./CadastrarProdutoNota";
 import type { EstoqueEntrada } from "@/lib/estoque/entrada";
-import { gerarParcelas, lerNumero, type LinhaServico } from "@/lib/orcamentos/tipos";
+import { gerarParcelas, lerNumero, redistribuirParcelas, type LinhaServico } from "@/lib/orcamentos/tipos";
 
 export type InicialCompra = DadosCompra & { id?: string; proximoNumero: number; anexos: { id: string; nome: string }[] };
 type Opcoes = { situacoes: { id: string; nome: string }[]; formas: { id: string; nome: string }[]; campos: { id: string; nome: string }[]; centros: string[]; estoques?: EstoqueEntrada[] };
@@ -49,6 +49,9 @@ function Desconto({ valor, pct, onValor, onPct }: { valor: string; pct: boolean;
 export default function FormCompra({ inicial, op }: { inicial: InicialCompra; op: Opcoes }) {
   const [d, setD] = useState(inicial);
   const [editNumero, setEditNumero] = useState(false);
+  /** Parcelas cujo valor o usuário digitou: não são recalculadas ao editar outra. */
+  const [parcelasFixas, setParcelasFixas] = useState<Set<number>>(new Set());
+  const valorAoEntrar = useRef("");
   const [estado, , pendente, formAcao] = useFormAcao<Resultado>(salvarCompraForm, null);
   const set = <K extends keyof InicialCompra>(k: K, v: InicialCompra[K]) => setD((x) => ({ ...x, [k]: v }));
   const tot = totaisCompra(d);
@@ -233,7 +236,7 @@ export default function FormCompra({ inicial, op }: { inicial: InicialCompra; op
               <Campo rotulo="Intervalo (dias)"><input className="campo text-right" value={d.intervaloDias} onChange={(e) => set("intervaloDias", e.target.value)} /></Campo>
               <Campo rotulo="Nº de parcelas" obrigatorio><input className="campo text-right" value={d.numParcelas} onChange={(e) => set("numParcelas", e.target.value)} /></Campo>
               <Campo rotulo="Data da 1ª parcela" obrigatorio><input type="date" className="campo" value={d.primeiraParcela} onChange={(e) => set("primeiraParcela", e.target.value)} /></Campo>
-              <button type="button" className="btn-sec" onClick={() => set("parcelas", gerarParcelas(tot.total, lerNumero(d.numParcelas) ?? 1, d.primeiraParcela || hoje(), lerNumero(d.intervaloDias) ?? 30, d.formaPagamentoId))}><Icone nome="atualizar" size={14} /> Gerar parcelas</button>
+              <button type="button" className="btn-sec" onClick={() => { setParcelasFixas(new Set()); set("parcelas", gerarParcelas(tot.total, lerNumero(d.numParcelas) ?? 1, d.primeiraParcela || hoje(), lerNumero(d.intervaloDias) ?? 30, d.formaPagamentoId)); }}><Icone nome="atualizar" size={14} /> Gerar parcelas</button>
             </>
           )}
         </div>
@@ -245,7 +248,9 @@ export default function FormCompra({ inicial, op }: { inicial: InicialCompra; op
               return (
                 <tr key={i}><td>{i + 1}</td>
                   <td><input type="date" className="campo" value={p.vencimento} onChange={(e) => up({ vencimento: e.target.value })} /></td>
-                  <td><input className="campo text-right" value={p.valor} onChange={(e) => up({ valor: e.target.value })} /></td>
+                  <td><input className="campo text-right" value={p.valor} onChange={(e) => up({ valor: e.target.value })}
+                    onFocus={() => { valorAoEntrar.current = p.valor; }}
+                    onBlur={() => { if (p.valor === valorAoEntrar.current || lerNumero(p.valor) == null) return; const fx = new Set(parcelasFixas).add(i); setParcelasFixas(fx); set("parcelas", redistribuirParcelas(d.parcelas, tot.total, i, fx)); }} /></td>
                   <td><select className="campo" value={p.formaPagamentoId} onChange={(e) => up({ formaPagamentoId: e.target.value })}><option value="">—</option>{op.formas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}</select></td>
                   <td><input className="campo" value={p.observacao} onChange={(e) => up({ observacao: e.target.value })} /></td></tr>
               );

@@ -101,6 +101,32 @@ export function gerarParcelas(total: number, num: number, primeira: string, inte
   }));
 }
 
+/**
+ * Ao alterar o valor de uma parcela, redistribui o que falta para fechar o total
+ * entre as parcelas que o usuário não digitou: primeiro as seguintes à editada;
+ * se não houver nenhuma depois dela (ex.: editou a última), as anteriores.
+ * As já digitadas (`fixas`) não mudam. A última recalculada leva os centavos.
+ * Se o que falta der negativo, não mexe em nada (a soma fica em vermelho).
+ */
+export function redistribuirParcelas(parcelas: Parcela[], total: number, editada: number, fixas: Set<number>): Parcela[] {
+  const fmt = (v: number) => v.toFixed(2).replace(".", ",");
+  const valorEditado = lerNumero(parcelas[editada]?.valor);
+  if (valorEditado == null) return parcelas;
+  const travadas = new Set(fixas); travadas.add(editada);
+  const livres = (idx: number[]) => idx.filter((j) => !travadas.has(j));
+  const todos = parcelas.map((_, j) => j);
+  let alvo = livres(todos.filter((j) => j > editada));
+  if (alvo.length === 0) alvo = livres(todos.filter((j) => j < editada));
+  const novas = parcelas.map((p, j) => (j === editada ? { ...p, valor: fmt(valorEditado) } : p));
+  if (alvo.length === 0) return novas;
+  const somaFixas = arred(novas.reduce((s, p, j) => s + (alvo.includes(j) ? 0 : lerNumero(p.valor) ?? 0), 0));
+  const resto = arred(total - somaFixas);
+  if (resto < 0) return novas;
+  const base = Math.floor((resto / alvo.length) * 100) / 100;
+  const ultimo = alvo[alvo.length - 1];
+  return novas.map((p, j) => (!alvo.includes(j) ? p : { ...p, valor: fmt(j === ultimo ? arred(resto - base * (alvo.length - 1)) : base) }));
+}
+
 /** Tags aceitas nos modelos de mensagem. */
 export const TAGS_MENSAGEM = ["[nome_cliente]", "[numero]", "[valor_total]", "[data]", "[validade]", "[vendedor]", "[link]", "[nome_empresa]"];
 
