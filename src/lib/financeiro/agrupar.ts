@@ -147,7 +147,7 @@ export async function agruparContas(ids: string[], u: Usuario, opts: { venciment
     for (const c of simples)
       await tx.lancamentoAgrupado.create({
         data: {
-          lancamentoId: titulo.id, origemTipo: c.origemTipo, origemId: c.origemId, descricao: c.descricao, valor: c.valor, vencimento: c.vencimento, competencia: c.competencia,
+          lancamentoId: titulo.id, origemTipo: c.origemTipo, origemId: c.origemId, osEtapa: c.osEtapa, descricao: c.descricao, valor: c.valor, vencimento: c.vencimento, competencia: c.competencia,
           parcela: c.parcela, totalParcelas: c.totalParcelas, categoriaId: c.categoriaId, centroCustoId: c.centroCustoId, formaPagamentoId: c.formaPagamentoId, observacao: c.observacao,
           idLegado: c.idLegado, rateio: c.rateio.map((r) => ({ categoriaId: r.categoriaId, fracao: Number(r.fracao) })),
         },
@@ -172,7 +172,7 @@ export async function desagruparConta(id: string) {
       await tx.lancamento.create({
         data: {
           tipo: "RECEBER", descricao: a.descricao, pessoaId: l.pessoaId, empresaId: l.empresaId, categoriaId: a.categoriaId, valor: a.valor, vencimento: a.vencimento, competencia: a.competencia,
-          parcela: a.parcela, totalParcelas: a.totalParcelas, origemTipo: a.origemTipo, origemId: a.origemId, centroCustoId: a.centroCustoId, formaPagamentoId: a.formaPagamentoId,
+          parcela: a.parcela, totalParcelas: a.totalParcelas, origemTipo: a.origemTipo, origemId: a.origemId, osEtapa: a.osEtapa, centroCustoId: a.centroCustoId, formaPagamentoId: a.formaPagamentoId,
           observacao: a.observacao, idLegado: a.idLegado, rateio: { create: rateio.map((r) => ({ categoriaId: r.categoriaId, fracao: r.fracao })) },
         },
       });

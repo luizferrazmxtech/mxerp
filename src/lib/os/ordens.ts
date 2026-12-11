@@ -4,13 +4,13 @@ import { prisma, type Tx } from "@/lib/db";
 import { entrada } from "@/lib/estoque/estoque";
 import { localDaLoja } from "@/lib/estoque/entrada";
 import { transicionarEstoque, type EstadoEstoque } from "@/lib/estoque/transicao";
-import { cancelarRecebimentos, temContas } from "@/lib/financeiro/lancamentos";
+import { cancelarRecebimentos } from "@/lib/financeiro/lancamentos";
 import { taxaDaParcela } from "@/lib/financeiro/taxas";
 import { cartao } from "@/lib/financeiro/taxasCartao";
 import { liberarOrcamentos } from "@/lib/orcamentos/vinculos";
 import { categoria, garantirPadroes, receitaDocumento } from "@/lib/financeiro/padroes";
 import { LOJA_ATUAL, lojaAtualId, naLoja } from "@/lib/empresa/loja";
-import { divisaoOs, empresaDosServicos, servicosPorParcela, valorServicos } from "@/lib/os/faturamento";
+import { divisaoOs, empresaDosServicos, parteConclusao, reajustarValores, servicosPorParcela, valorServicos, type ParteOs } from "@/lib/os/faturamento";
 import { chaveDoc, numeroEmUso, proximoDocLivre, subirSequencia } from "@/lib/sequencia";
 import { parseDia, periodoDia } from "@/lib/datas";
 import { descontoLinha, lerNumero, linhasProdutos, subtotalProduto, subtotalServico } from "@/lib/orcamentos/tipos";
@@ -76,23 +76,27 @@ async function estadoEfetivo(tx: Tx, osId: string, estado: EstadoEstoque, usuari
 
 type ParcelaFin = { numero: number; vencimento: Date; valor: Prisma.Decimal | number; formaPagamentoId: string | null; bandeira: string | null; vezes: number | null };
 
-/** Lança as parcelas da OS em contas a receber (pendentes). Com os serviços por outra empresa, cada parcela vira duas contas. */
-async function lancarFinanceiro(tx: Tx, osId: string) {
-  const o = await tx.ordemServico.findUniqueOrThrow({ where: { id: osId }, include: { parcelas: { orderBy: { numero: "asc" } } } });
-  if (!(Number(o.total) > 0)) return;
-  const parcelas: ParcelaFin[] = o.parcelas.length ? o.parcelas : [{ numero: 1, vencimento: o.saida ?? o.entrada, valor: o.total, formaPagamentoId: o.formaPagamentoId, bandeira: null, vezes: null }];
-  const fora = empresaDosServicos(o);
-  const div = divisaoOs(o);
+type OsDasContas = { id: string; numero: number; clienteId: string; empresaId: string | null; centroCusto: string | null; formaPagamentoId: string | null; saida: Date | null; entrada: Date };
+
+/**
+ * Lança uma parte da OS em contas a receber (pendentes): a conclusão (etapa nula) ou uma etapa do faturamento por
+ * etapas. Com os serviços por outra empresa, cada parcela vira duas contas (peças na empresa da OS, serviços na outra).
+ */
+export async function lancarContas(tx: Tx, o: OsDasContas, parte: ParteOs, parcelas: ParcelaFin[], fora: string | null, etapa: { numero: number; rotulo: string } | null = null) {
+  if (!(parte.total > 0) || !parcelas.length) return;
+  const div = divisaoOs(parte);
+  const comEtapa = etapa ? ` – ${etapa.rotulo}` : "";
+  const osEtapa = etapa?.numero ?? null;
   if (!fora || !(div.servicos > 0)) {
     await garantirPadroes(tx);
     const centro = await centroPorNome(tx, o.centroCusto);
-    const rec = await receitaDocumento(tx, Number(o.totalProdutos), Number(o.totalServicos));
+    const rec = await receitaDocumento(tx, parte.totalProdutos, parte.totalServicos);
     for (const p of parcelas) {
       const l = await tx.lancamento.create({
         data: {
-          tipo: "RECEBER", descricao: parcelas.length > 1 ? `OS de nº ${o.numero} (${p.numero}/${parcelas.length})` : `OS de nº ${o.numero}`,
+          tipo: "RECEBER", descricao: parcelas.length > 1 ? `OS de nº ${o.numero}${comEtapa} (${p.numero}/${parcelas.length})` : `OS de nº ${o.numero}${comEtapa}`,
           pessoaId: o.clienteId, categoriaId: rec.categoriaId, formaPagamentoId: p.formaPagamentoId ?? o.formaPagamentoId, valor: p.valor,
-          vencimento: p.vencimento, competencia: o.saida ?? o.entrada, parcela: p.numero, totalParcelas: parcelas.length, origemTipo: "OS", origemId: o.id, centroCustoId: centro, empresaId: o.empresaId,
+          vencimento: p.vencimento, competencia: o.saida ?? o.entrada, parcela: p.numero, totalParcelas: parcelas.length, origemTipo: "OS", origemId: o.id, osEtapa, centroCustoId: centro, empresaId: o.empresaId,
           rateio: { create: rec.rateio },
         },
       });
@@ -106,14 +110,14 @@ async function lancarFinanceiro(tx: Tx, osId: string) {
   if (div.pecas > 0) {
     await garantirPadroes(tx);
     const centro = await centroPorNome(tx, o.centroCusto);
-    const rec = await receitaDocumento(tx, Number(o.totalProdutos) > 0 ? div.pecas : 0, Number(o.totalProdutos) > 0 ? 0 : div.pecas);
+    const rec = await receitaDocumento(tx, parte.totalProdutos > 0 ? div.pecas : 0, parte.totalProdutos > 0 ? 0 : div.pecas);
     for (const [i, p] of parcelas.entries()) {
       const valor = Math.round((Number(p.valor) - partes[i]) * 100) / 100;
       if (!(valor > 0)) continue;
       const l = await tx.lancamento.create({
         data: {
-          tipo: "RECEBER", descricao: `OS de nº ${o.numero} – peças${sufixo(p)}`, pessoaId: o.clienteId, categoriaId: rec.categoriaId, formaPagamentoId: p.formaPagamentoId ?? o.formaPagamentoId,
-          valor: D(valor), vencimento: p.vencimento, competencia: o.saida ?? o.entrada, parcela: p.numero, totalParcelas: parcelas.length, origemTipo: "OS", origemId: o.id, centroCustoId: centro, empresaId: o.empresaId,
+          tipo: "RECEBER", descricao: `OS de nº ${o.numero}${comEtapa} – peças${sufixo(p)}`, pessoaId: o.clienteId, categoriaId: rec.categoriaId, formaPagamentoId: p.formaPagamentoId ?? o.formaPagamentoId,
+          valor: D(valor), vencimento: p.vencimento, competencia: o.saida ?? o.entrada, parcela: p.numero, totalParcelas: parcelas.length, origemTipo: "OS", origemId: o.id, osEtapa, centroCustoId: centro, empresaId: o.empresaId,
         },
       });
       await taxaDaParcela(tx, l, p);
@@ -133,9 +137,9 @@ async function lancarFinanceiro(tx: Tx, osId: string) {
       const formaOs = p.formaPagamentoId ?? o.formaPagamentoId;
       const l = await tx.lancamento.create({
         data: {
-          tipo: "RECEBER", descricao: `Serviços da OS nº ${o.numero}${sufixo(p)}`, pessoaId: o.clienteId, categoriaId: cat.id, formaPagamentoId: formaOs ? formaNaEmpresa.get(formaOs) ?? null : null,
-          valor: D(partes[i]), vencimento: p.vencimento, competencia: o.saida ?? o.entrada, parcela: p.numero, totalParcelas: parcelas.length, origemTipo: "OS", origemId: o.id, centroCustoId: centro, empresaId: fora,
-          observacao: `Serviços da OS nº ${o.numero}${empresaOs ? ` da ${empresaOs.nomeFantasia || empresaOs.razaoSocial}` : ""} (as peças são cobradas por ela)`,
+          tipo: "RECEBER", descricao: `Serviços da OS nº ${o.numero}${comEtapa}${sufixo(p)}`, pessoaId: o.clienteId, categoriaId: cat.id, formaPagamentoId: formaOs ? formaNaEmpresa.get(formaOs) ?? null : null,
+          valor: D(partes[i]), vencimento: p.vencimento, competencia: o.saida ?? o.entrada, parcela: p.numero, totalParcelas: parcelas.length, origemTipo: "OS", origemId: o.id, osEtapa, centroCustoId: centro, empresaId: fora,
+          observacao: `Serviços da OS nº ${o.numero}${comEtapa}${empresaOs ? ` da ${empresaOs.nomeFantasia || empresaOs.razaoSocial}` : ""} (as peças são cobradas por ela)`,
         },
       });
       await taxaDaParcela(tx, l, p);
@@ -143,13 +147,36 @@ async function lancarFinanceiro(tx: Tx, osId: string) {
   });
 }
 
+/** Lança as parcelas da conclusão da OS (o total menos as etapas já faturadas) em contas a receber. */
+async function lancarFinanceiro(tx: Tx, osId: string) {
+  const o = await tx.ordemServico.findUniqueOrThrow({ where: { id: osId }, include: {
+    parcelas: { orderBy: { numero: "asc" } }, produtos: { select: { subtotal: true, etapa: true } }, servicos: { select: { subtotal: true, etapa: true } }, etapas: true,
+  } });
+  const parte = parteConclusao(o, o.produtos, o.servicos, o.etapas);
+  if (!(parte.total > 0)) return;
+  const base: ParcelaFin[] = o.parcelas.length ? o.parcelas : [{ numero: 1, vencimento: o.saida ?? o.entrada, valor: parte.total, formaPagamentoId: o.formaPagamentoId, bandeira: null, vezes: null }];
+  // parcelas gravadas antes de uma etapa ser faturada: reparte o que falta na mesma proporção
+  const parcelas = Math.abs(base.reduce((s, p) => s + Number(p.valor), 0) - parte.total) > 0.009 ? reajustarValores(base, parte.total).map((p) => ({ ...p, valor: D(p.valor) })) : base;
+  await lancarContas(tx, o, parte, parcelas, empresaDosServicos(o));
+}
+
+/** Contas da conclusão (sem etapa) já lançadas, inclusive as agrupadas num título do financeiro. */
+export async function temContasConclusao(tx: Tx, osId: string) {
+  return (await tx.lancamento.count({ where: { origemTipo: "OS", origemId: osId, osEtapa: null } })) + (await tx.lancamentoAgrupado.count({ where: { origemTipo: "OS", origemId: osId, osEtapa: null } })) > 0;
+}
+
 /** Passagem de uma situação para outra: estoque, financeiro e data de saída. */
 export async function aplicar(tx: Tx, osId: string, de: EstadoEstoque, para: SituacaoOsConfig,
   opts: { refazerItens?: () => Promise<void>; refazerFinanceiro?: boolean; permitirNegativo?: boolean; forcar?: boolean; usuarioId?: string; usuarioNome?: string }) {
-  const temLanc = await temContas(tx, "OS", osId);
+  const temLanc = await temContasConclusao(tx, osId);
   const novo = estadoDe(para.estoque);
   // item avulso (sem cadastro) conclui e fatura como na venda: não mexe no estoque; só a NF-e das peças recusa
-  if (temLanc && (!para.financeiro || opts.refazerFinanceiro)) await cancelarRecebimentos(tx, "OS", osId, opts.forcar);
+  // as contas das etapas já faturadas ficam (a OS segue aberta até a conclusão); só o cancelamento da OS as desfaz
+  if (temLanc && (!para.financeiro || opts.refazerFinanceiro)) await cancelarRecebimentos(tx, "OS", osId, opts.forcar, { osEtapa: null });
+  if (enumDe(para) === "CANCELADA" && (await tx.osEtapa.count({ where: { osId } }))) {
+    await cancelarRecebimentos(tx, "OS", osId, opts.forcar);
+    await tx.osEtapa.deleteMany({ where: { osId } });
+  }
   if (opts.refazerItens || novo !== de) de = await estadoEfetivo(tx, osId, de, opts.usuarioId);
   if (opts.refazerItens) {
     await transicionarEstoque(tx, "OS", osId, de, "LIVRE", itensDoc(tx, osId), opts);
@@ -162,7 +189,7 @@ export async function aplicar(tx: Tx, osId: string, de: EstadoEstoque, para: Sit
   await tx.ordemServico.update({ where: { id: osId }, data: { situacaoId: para.id, situacao: enumDe(para), ...(para.preencherSaida && !atual.saida ? { saida: new Date() } : {}) } });
   // OS cancelada: o orçamento que a gerou fica livre para gerar venda ou OS de novo
   if (enumDe(para) === "CANCELADA" && atual.situacao !== "CANCELADA") await liberarOrcamentos(tx, { osId }, `OS nº ${atual.numero} cancelada`, opts.usuarioNome);
-  const aindaTem = await temContas(tx, "OS", osId); // conta agrupada no financeiro também conta (não lança de novo)
+  const aindaTem = await temContasConclusao(tx, osId); // conta agrupada no financeiro também conta (não lança de novo)
   if (para.financeiro && !aindaTem) await lancarFinanceiro(tx, osId);
 }
 
@@ -236,19 +263,29 @@ export async function salvarOrdem(d: DadosOs, u: Usuario, id?: string, opts: { p
   const descr = (l: { avulso?: boolean; nome: string }) => (l.avulso ? l.nome.trim() : null);
   const tot = totaisOs({ ...d, produtos, servicos });
   if (tot.total < 0) throw new OsError("O desconto é maior que o valor da OS");
+  // faturamento por etapas: o pagamento do formulário é só do que falta (a conclusão); as etapas já têm as contas delas
+  const etapaDe = (l: { etapa?: string }) => { const e = Math.trunc(n(l.etapa ?? "")); return e > 0 ? e : null; };
+  const faturadas = id ? await prisma.osEtapa.findMany({ where: { osId: id }, orderBy: { numero: "asc" } }) : [];
+  const faturado = Math.round(faturadas.reduce((s, e) => s + Number(e.total), 0) * 100) / 100;
+  const aFaturar = Math.round((tot.total - faturado) * 100) / 100;
+  if (aFaturar < -0.009) throw new OsError(`O total da OS (${tot.total.toFixed(2)}) ficou menor que o já faturado nas etapas (${faturado.toFixed(2)})`);
 
   let parcelas: { numero: number; vencimento: Date; valor: Prisma.Decimal; formaPagamentoId: string | null; observacao: string | null; bandeira: string | null; vezes: number | null }[];
-  if (d.condicao === "PARCELADO") {
+  if (faturadas.length && !(aFaturar > 0)) {
+    parcelas = []; // tudo já faturado nas etapas
+  } else if (d.condicao === "PARCELADO") {
     if (!d.parcelas.length) throw new OsError("Clique em Gerar parcelas");
     const soma = d.parcelas.reduce((s, p) => s + n(p.valor), 0);
-    if (Math.abs(soma - tot.total) > 0.009) throw new OsError(`A soma das parcelas (${soma.toFixed(2)}) não fecha com o total (${tot.total.toFixed(2)}). Gere as parcelas de novo.`);
+    if (Math.abs(soma - aFaturar) > 0.009) throw new OsError(faturadas.length
+      ? `A soma das parcelas (${soma.toFixed(2)}) não fecha com o que falta faturar na conclusão (${aFaturar.toFixed(2)}; as etapas já faturaram ${faturado.toFixed(2)}). Gere as parcelas de novo.`
+      : `A soma das parcelas (${soma.toFixed(2)}) não fecha com o total (${tot.total.toFixed(2)}). Gere as parcelas de novo.`);
     parcelas = d.parcelas.map((p, i) => {
       if (!t(p.vencimento)) throw new OsError(`Informe o vencimento da parcela ${i + 1}`);
       return { numero: i + 1, vencimento: parseDia(p.vencimento), valor: D(n(p.valor)), formaPagamentoId: t(p.formaPagamentoId) ?? t(d.formaPagamentoId), observacao: t(p.observacao), ...cartao(p.bandeira, p.vezes) };
     });
   } else {
     const venc = dia(d.vencimento) ?? (saidaEm ? parseDia(saidaEm.toLocaleDateString("en-CA", { timeZone: "America/Sao_Paulo" })) : parseDia(d.entrada.slice(0, 10)));
-    parcelas = [{ numero: 1, vencimento: venc, valor: D(tot.total), formaPagamentoId: t(d.formaPagamentoId), observacao: null, ...cartao(d.bandeira, d.vezes) }];
+    parcelas = [{ numero: 1, vencimento: venc, valor: D(aFaturar), formaPagamentoId: t(d.formaPagamentoId), observacao: null, ...cartao(d.bandeira, d.vezes) }];
   }
   const prioridades = ["BAIXA", "MEDIA", "ALTA", "URGENTE", "MUITO_URGENTE"];
   const agendaInicio = dataLocalSP(d.agendaInicio ?? "");
@@ -265,7 +302,7 @@ export async function salvarOrdem(d: DadosOs, u: Usuario, id?: string, opts: { p
     totalProdutos: D(tot.produtos), totalServicos: D(tot.servicos), desconto: D(tot.desconto), descontoPercentual: d.descontoPct ? new Prisma.Decimal(n(d.desconto)) : null,
     total: D(tot.total), exibirTotal: d.exibirTotal, condicao: d.condicao, formaPagamentoId: t(d.formaPagamentoId), intervaloDias: Math.trunc(n(d.intervaloDias)) || 30,
     observacoes: t(d.observacoes), observacaoInterna: t(d.observacaoInterna), camposExtras: (d.camposExtras ?? {}) as Prisma.InputJsonValue,
-    empresaServicosId: null as string | null,
+    empresaServicosId: null as string | null, obra: t(d.obra ?? ""),
   };
   // o local de origem (item no carro da equipe) também muda a reserva
   const chave = (produtoId: string, descricao: string | null) => `${produtoId}~${descricao ?? ""}`;
@@ -281,7 +318,7 @@ export async function salvarOrdem(d: DadosOs, u: Usuario, id?: string, opts: { p
       await tx.osItemProduto.deleteMany({ where: { osId } });
       for (const [i, l] of produtos.entries()) {
         const antigo = casar(l.id, l.produtoId);
-        const novo = await tx.osItemProduto.create({ data: { osId, ordem: i, produtoId: l.produtoId, descricao: descr(l), detalhes: t(l.detalhes), quantidade: new Prisma.Decimal(n(l.quantidade)), tipoValorId: t(l.tipoValorId), valorUnit: D(n(l.valorUnit)), custoUnit: custos.get(l.produtoId) ?? 0, desconto: D(descontoLinha(n(l.quantidade) * n(l.valorUnit), l.desconto, l.descontoPct)), subtotal: D(subtotalProduto(l)), ...antigo?.marcas, localOrigemId: t(l.localOrigemId) } });
+        const novo = await tx.osItemProduto.create({ data: { osId, ordem: i, etapa: etapaDe(l), produtoId: l.produtoId, descricao: descr(l), detalhes: t(l.detalhes), quantidade: new Prisma.Decimal(n(l.quantidade)), tipoValorId: t(l.tipoValorId), valorUnit: D(n(l.valorUnit)), custoUnit: custos.get(l.produtoId) ?? 0, desconto: D(descontoLinha(n(l.quantidade) * n(l.valorUnit), l.desconto, l.descontoPct)), subtotal: D(subtotalProduto(l)), ...antigo?.marcas, localOrigemId: t(l.localOrigemId) } });
         if (antigo) await moverFotos(tx, osId, antigo.id, novo.id);
       }
     };
@@ -290,7 +327,7 @@ export async function salvarOrdem(d: DadosOs, u: Usuario, id?: string, opts: { p
       await tx.osItemServico.deleteMany({ where: { osId } });
       for (const [i, l] of servicos.entries()) {
         const antigo = casar(l.id, l.servicoId);
-        const novo = await tx.osItemServico.create({ data: { osId, ordem: i, servicoId: l.servicoId, detalhes: t(l.detalhes), quantidade: new Prisma.Decimal(n(l.quantidade)), valorUnit: D(n(l.valorUnit)), desconto: D(descontoLinha(n(l.quantidade) * n(l.valorUnit), l.desconto, l.descontoPct)), subtotal: D(subtotalServico(l)), ...antigo?.marcas } });
+        const novo = await tx.osItemServico.create({ data: { osId, ordem: i, etapa: etapaDe(l), servicoId: l.servicoId, detalhes: t(l.detalhes), quantidade: new Prisma.Decimal(n(l.quantidade)), valorUnit: D(n(l.valorUnit)), desconto: D(descontoLinha(n(l.quantidade) * n(l.valorUnit), l.desconto, l.descontoPct)), subtotal: D(subtotalServico(l)), ...antigo?.marcas } });
         if (antigo) await moverFotos(tx, osId, antigo.id, novo.id);
       }
     };
@@ -314,9 +351,20 @@ export async function salvarOrdem(d: DadosOs, u: Usuario, id?: string, opts: { p
       if ((dados.empresaServicosId ?? null) !== (atual.empresaServicosId ?? null)
         && (await tx.notaFiscal.count({ where: { origemTipo: "OS", origemId: id, modelo: "NFSE", status: { in: ["AUTORIZADA", "ENVIADA"] } } })))
         throw new OsError("A NFS-e dos serviços desta OS já foi emitida: cancele a NFS-e antes de trocar a empresa que fatura os serviços");
-      const mudouFin = assinaturaFin(atual.empresaServicosId, valorServicos(atual), Number(atual.total), antigas)
-        !== assinaturaFin(dados.empresaServicosId, valorServicos({ totalProdutos: tot.produtos, totalServicos: tot.servicos, desconto: tot.desconto }), tot.total, parcelas);
       const servicosAntes = await tx.osItemServico.findMany({ where: { osId: id } });
+      // itens de etapa já faturada não mudam (as contas e a nota da etapa saíram com eles)
+      if (faturadas.length) {
+        const nums = new Set(faturadas.map((e) => e.numero));
+        const ass = (l: { tipo: string; item: string; etapa: number | null; quantidade: number; subtotal: number }[]) =>
+          l.filter((x) => x.etapa != null && nums.has(x.etapa)).map((x) => `${x.etapa}:${x.tipo}:${x.item}:${x.quantidade}:${x.subtotal.toFixed(2)}`).sort().join("|");
+        const antes = ass([...existentes.map((e) => ({ tipo: "P", item: chave(e.produtoId, e.descricao), etapa: e.etapa, quantidade: Number(e.quantidade), subtotal: Number(e.subtotal) })),
+          ...servicosAntes.map((e) => ({ tipo: "S", item: e.servicoId, etapa: e.etapa, quantidade: Number(e.quantidade), subtotal: Number(e.subtotal) }))]);
+        const depois = ass([...produtos.map((l) => ({ tipo: "P", item: chave(l.produtoId, descr(l)), etapa: etapaDe(l), quantidade: n(l.quantidade), subtotal: subtotalProduto(l) })),
+          ...servicos.map((l) => ({ tipo: "S", item: l.servicoId, etapa: etapaDe(l), quantidade: n(l.quantidade), subtotal: subtotalServico(l) }))]);
+        if (antes !== depois) throw new OsError(`Os itens da${faturadas.length > 1 ? "s" : ""} etapa${faturadas.length > 1 ? "s" : ""} ${faturadas.map((e) => e.numero).join(", ")} já foram faturados: para mudar esses itens, desfaça o faturamento da etapa (aba Etapas da OS)`);
+      }
+      const mudouFin = assinaturaFin(atual.empresaServicosId, valorServicos(atual), Number(atual.total) - faturado, antigas)
+        !== assinaturaFin(dados.empresaServicosId, valorServicos({ totalProdutos: tot.produtos, totalServicos: tot.servicos, desconto: tot.desconto }), aFaturar, parcelas);
       const equipAntes = await tx.osEquipamento.findMany({ where: { osId: id }, orderBy: { ordem: "asc" } });
       const nomesItens = new Map([
         ...(await tx.produto.findMany({ where: { id: { in: [...existentes.map((e) => e.produtoId), ...produtos.map((p) => p.produtoId)] } }, select: { id: true, nome: true } })).map((p) => [`P${p.id}`, p.nome] as const),
@@ -354,7 +402,7 @@ export async function salvarOrdem(d: DadosOs, u: Usuario, id?: string, opts: { p
         const porProduto = new Map(existentes.map((e) => [chave(e.produtoId, e.descricao), e]));
         for (const [i, l] of produtos.entries()) {
           const e = porProduto.get(chave(l.produtoId, descr(l)));
-          if (e) await tx.osItemProduto.update({ where: { id: e.id }, data: { ordem: i, detalhes: t(l.detalhes), tipoValorId: t(l.tipoValorId), valorUnit: D(n(l.valorUnit)), desconto: D(descontoLinha(n(l.quantidade) * n(l.valorUnit), l.desconto, l.descontoPct)), subtotal: D(subtotalProduto(l)) } });
+          if (e) await tx.osItemProduto.update({ where: { id: e.id }, data: { ordem: i, etapa: etapaDe(l), detalhes: t(l.detalhes), tipoValorId: t(l.tipoValorId), valorUnit: D(n(l.valorUnit)), desconto: D(descontoLinha(n(l.quantidade) * n(l.valorUnit), l.desconto, l.descontoPct)), subtotal: D(subtotalProduto(l)) } });
         }
         await aplicar(tx, id, estadoAtual(atual), para, { ...opts, usuarioId: u.id, usuarioNome: u.nome, refazerFinanceiro: mudouFin });
       }
@@ -448,7 +496,7 @@ export type ParamsOs = Record<string, string | undefined>;
 /** `pessoas`: clientes já achados para as palavras de sp.q (pessoasDaBusca), para a busca não abrir o cliente de cada OS. */
 export function whereOrdens(sp: ParamsOs, pessoas?: PessoasDaBusca): Prisma.OrdemServicoWhereInput {
   const w: Prisma.OrdemServicoWhereInput[] = [];
-  const buscando = !!(sp.s === "abertas" || sp.q || sp.codigo || sp.de || sp.ate || sp.sde || sp.sate || sp.cli || sp.eq || sp.marca || sp.modelo || sp.serie || sp.visita);
+  const buscando = !!(sp.s === "abertas" || sp.q || sp.codigo || sp.de || sp.ate || sp.sde || sp.sate || sp.cli || sp.eq || sp.marca || sp.modelo || sp.serie || sp.visita || sp.obra);
   const per = buscando && !sp.periodo ? null : periodoDia(sp.periodo, sp.pde, sp.pate);
   const H = 3 * 3600_000;
   if (per) w.push({ entrada: { gte: new Date(per.de.getTime() + H), lt: new Date(per.ate.getTime() + 86400_000 + H) } });
@@ -474,6 +522,8 @@ export function whereOrdens(sp: ParamsOs, pessoas?: PessoasDaBusca): Prisma.Orde
   if (sp.vend) w.push({ vendedorId: sp.vend });
   if (sp.tec) w.push({ tecnicoIds: { has: sp.tec } });
   if (sp.cc) w.push({ centroCusto: sp.cc });
+  // obra: as OS da mesma obra, de qualquer mês (link "Obra" da OS)
+  if (sp.obra) w.push({ obra: sp.obra });
   if (sp.s === "abertas") w.push({ situacao: { in: ["ABERTA", "EM_ANDAMENTO", "AGUARDANDO_PECA", "AGUARDANDO_APROVACAO"] } });
   else if (sp.s) w.push({ situacaoId: sp.s });
   else w.push({ OR: [{ situacaoId: null }, { situacaoCfg: { exibir: true } }] });

@@ -43,6 +43,9 @@ import EnviarWhatsappOs from "@/components/whatsapp/EnviarWhatsappOs";
 import ListaMensagens from "@/components/whatsapp/ListaMensagens";
 import { atrasada, dataPrevisao, prazoOs, textoPrazo } from "@/lib/os/prazo";
 import { rotuloNota } from "@/lib/fiscal/numeroNota";
+import EtapasOs from "@/components/os/EtapasOs";
+import { resumoEtapas } from "@/lib/os/etapas";
+import { parteConclusao } from "@/lib/os/faturamento";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Visualizar OS" };
@@ -71,6 +74,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
       produtos: { orderBy: [{ ordem: "asc" }, { createdAt: "asc" }], include: { produto: { select: { id: true, codigo: true, nome: true, unidade: true } }, localOrigem: { select: { deposito: { select: { nome: true } } } } } },
       servicos: { orderBy: [{ ordem: "asc" }, { createdAt: "asc" }], include: { servico: { select: { id: true, codigo: true, nome: true } } } },
       historico: { orderBy: { createdAt: "desc" } },
+      etapas: { orderBy: { numero: "asc" } },
     },
   });
   if (!o) notFound();
@@ -104,8 +108,13 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
   // a empresa dos serviços aparece pela razão social (o nome que vai na NFS-e)
   const empresaServicos = servicosFora ? nomesEmpresas.get(servicosFora) ?? "outra empresa" : null;
   // antes de lançar o financeiro: como cada parcela vai ser dividida entre peças e serviços (um boleto para cada)
-  const partesServicos = servicosFora ? servicosPorParcela(o.parcelas, divisaoOs(o).servicos, Number(o.total)) : [];
-  const notasOs = await prisma.notaFiscal.findMany({ where: { origemTipo: "OS", origemId: id }, orderBy: { createdAt: "asc" }, select: { id: true, modelo: true, serie: true, numero: true, numeroNfse: true, status: true, valorTotal: true, empresaId: true } });
+  // com etapa faturada, as parcelas da OS (e a divisão peças/serviços) são só da conclusão
+  const parteFinal = o.etapas.length ? parteConclusao(o, o.produtos, o.servicos, o.etapas) : o;
+  const partesServicos = servicosFora ? servicosPorParcela(o.parcelas, divisaoOs(parteFinal).servicos, Number(parteFinal.total)) : [];
+  const notasOs = await prisma.notaFiscal.findMany({ where: { origemTipo: "OS", origemId: id }, orderBy: { createdAt: "asc" }, select: { id: true, modelo: true, serie: true, numero: true, numeroNfse: true, status: true, valorTotal: true, empresaId: true, osEtapa: true } });
+  // faturamento por etapas: itens marcados com etapa (ou etapa já faturada) mostram a aba Etapas
+  const temEtapas = o.etapas.length > 0 || o.produtos.some((i) => i.etapa != null) || o.servicos.some((i) => i.etapa != null);
+  const etapasOs = temEtapas ? await resumoEtapas(id) : null;
   const errosBoleto = lancamentos.filter((l) => !l.pagoEm && l.boletos[0]?.situacao === "ERRO").length;
   const link = `${h.get("x-forwarded-proto") ?? "http"}://${h.get("host")}/cobranca/os/${o.token}`;
   const nomeEmpresa = empresa?.nomeFantasia || empresa?.razaoSocial || "MXTECH";
@@ -128,7 +137,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
   const ABAS = [
     { chave: "cliente", rotulo: "Cliente", icone: "pessoa", tem: true }, { chave: "produtos", rotulo: "Produtos/Peças", icone: "produtos", tem: o.produtos.length > 0 },
     { chave: "servicos", rotulo: "Serviços", icone: "servicos", tem: o.servicos.length > 0 }, { chave: "visita", rotulo: "Visita técnica", icone: "os", tem: o.tipoAtendimento === "VISITA" }, { chave: "equipamentos", rotulo: "Equipamentos", icone: "os", tem: o.equipamentos.length > 0 },
-    { chave: "pagamento", rotulo: "Pagamento", icone: "dinheiro", tem: true },
+    { chave: "pagamento", rotulo: "Pagamento", icone: "dinheiro", tem: true }, { chave: "etapas", rotulo: "Etapas", icone: "dinheiro", tem: temEtapas },
     { chave: "entrega", rotulo: "Entrega", icone: "frete", tem: o.mostrarEntrega || Number(o.frete) > 0 },
     { chave: "comissao", rotulo: "Comissão", icone: "percentual", tem: true }, { chave: "notas", rotulo: "Notas fiscais", icone: "notas", tem: true },
     { chave: "campos", rotulo: "Campos extras", icone: "ajustes", tem: campos.length > 0 }, { chave: "envios", rotulo: "Envios", icone: "envios", tem: true },
@@ -212,6 +221,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
               <div><b>Vendedor:</b> {o.vendedor?.nome ?? "—"}</div>
               <div><b>Técnico:</b> {nomesTecnicos || "—"}</div>
               {o.equipe && <div><b>Equipe:</b> {o.equipe.nome}</div>}
+              {o.obra && <div><b>Obra:</b> <Link href={`/os?obra=${encodeURIComponent(o.obra)}`} className="text-marca hover:underline" title="Ver todas as OS desta obra">{o.obra}</Link></div>}
               {o.previsao && <div><b>Previsão:</b> {dataPrevisao(o.previsao)}</div>}
               <div><b>Saída:</b> {quando(o.saida)}</div>
               {(() => { const p = prazoOs(o); return <div className={atrasada(p) ? "font-semibold text-amber-700" : "text-slate-600"}><b>Prazo:</b> {textoPrazo(p)}</div>; })()}
@@ -384,6 +394,19 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
             </div>
           )}
 
+          {aba === "etapas" && etapasOs && await (async () => {
+            const emps = await prisma.empresa.findMany({ orderBy: { createdAt: "asc" }, select: { id: true, nomeFantasia: true, razaoSocial: true, ativa: true } });
+            const daOs = emps.find((e) => e.id === o.empresaId) ?? emps[0];
+            const lista = daOs ? [daOs, ...emps.filter((e) => e.ativa && e.id !== daOs.id)] : [];
+            const formas = await prisma.formaPagamento.findMany({ where: { ativa: true }, select: { id: true, nome: true }, orderBy: { nome: "asc" } });
+            const nomeEmp = (eid: string | null) => { const e = emps.find((x) => x.id === eid); return e ? e.razaoSocial : null; };
+            return <EtapasOs osId={id} base={base} total={etapasOs.total} faturado={etapasOs.faturado} conclusao={etapasOs.conclusao}
+              empresas={lista.map((e) => ({ id: e.id, nome: e.nomeFantasia || e.razaoSocial }))} empresaPadrao={servicosFora ?? ""} formas={formas}
+              podeFaturar={!!eu && (await pode(eu.papel, "os.faturarEtapa")) && !["CANCELADA", "DEVOLVIDA_SEM_REPARO"].includes(o.situacao)} podeNotas={!!eu && ["ADMIN", "GERENTE"].includes(eu.papel)}
+              etapas={etapasOs.etapas.map((e) => ({ ...e, faturadaEm: e.faturadaEm ? dataSP(e.faturadaEm) : null, empresaServicos: e.faturada ? nomeEmp(e.empresaServicosId) : null,
+                notas: notasOs.filter((x) => x.osEtapa === e.numero).map((x) => ({ id: x.id, modelo: x.modelo, status: x.status, rotulo: rotuloNota(x) })) }))} />;
+          })()}
+
           {aba === "pagamento" && (
             <div className="space-y-3">
               <div className="cartao grid gap-3 p-4 text-[13px] sm:grid-cols-6">
@@ -392,11 +415,12 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
               {empresaServicos && (
                 <div className="flex items-start gap-2 rounded border border-sky-200 bg-sky-50 px-3 py-2 text-[13px] text-sky-900">
                   <Icone nome="lojas" size={15} className="mt-0.5 shrink-0" />
-                  <span>Os serviços (<b>{brl(divisaoOs(o).servicos)}</b>) são faturados pela <b>{empresaServicos}</b>: NFS-e e conta a receber/boleto dela. As peças, frete e outros (<b>{brl(divisaoOs(o).pecas)}</b>) seguem pela {nomeEmpresa}.</span>
+                  <span>Os serviços{o.etapas.length ? " da conclusão" : ""} (<b>{brl(divisaoOs(parteFinal).servicos)}</b>) são faturados pela <b>{empresaServicos}</b>: NFS-e e conta a receber/boleto dela. As peças, frete e outros (<b>{brl(divisaoOs(parteFinal).pecas)}</b>) seguem pela {nomeEmpresa}.</span>
                 </div>
               )}
               <div className="px-1 text-[13px]"><b>Condição:</b> {o.condicao === "PARCELADO" ? `Parcelado em ${o.parcelas.length}x` : "À vista"}{o.formaPagamento ? ` · ${o.formaPagamento.nome}` : ""}</div>
-              {lancamentos.length ? (
+              {o.etapas.length > 0 && <div className="px-1 text-[12px] text-slate-600">Faturamento por etapas: {brl(etapasOs?.faturado ?? 0)} já faturado nas etapas {o.etapas.map((e) => e.numero).join(", ")} (<Link href={`${base}?aba=etapas`} className="text-marca hover:underline">ver etapas</Link>). As parcelas da OS são só da conclusão: {brl(parteFinal.total)}.</div>}
+              {lancamentos.length > 0 && (
                 <div className="grid gap-2 sm:grid-cols-2">
                   {lancamentos.map((l) => {
                     const recebida = !!l.pagoEm;
@@ -405,7 +429,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
                       <div key={l.id} className="cartao p-3 text-[13px]">
                         {servicosFora && <div className="mb-1 flex items-center gap-2 text-[11px] font-semibold uppercase text-slate-500"><span>{nomesEmpresas.get(l.empresaId ?? "") ?? nomeEmpresa} · {l.empresaId === servicosFora ? "serviços" : "peças"}</span>
                           {verFinanceiro && <Link href={`/financeiro/lancamentos/${l.id}`} className="ml-auto font-normal normal-case text-marca hover:underline">Abrir conta</Link>}</div>}
-                        <div className="flex items-center gap-2"><b>{l.formaPagamento?.nome ?? "A combinar"}</b>
+                        <div className="flex items-center gap-2">{l.osEtapa != null && <span className="pilula border-marca/40 bg-teal-50 text-marca">Etapa {l.osEtapa}</span>}<b>{l.formaPagamento?.nome ?? "A combinar"}</b>
                           <span className={`pilula ml-auto ${recebida ? "border-emerald-300 bg-emerald-50 text-emerald-700" : atrasada ? "border-red-300 bg-red-50 text-red-700" : "border-orange-300 bg-orange-50 text-orange-700"}`}>{recebida ? "Recebida" : atrasada ? "Atrasada" : "A receber"}</span></div>
                         <div className="mt-1 flex text-slate-600"><span>{l.totalParcelas > 1 ? `Parcela ${l.parcela}/${l.totalParcelas}` : "Parcela única"} · vence {dia(l.vencimento)} · {l.categoria.nome}</span><b className="ml-auto text-slate-800">{brl(l.valor)}</b></div>
                         <BoletoParcela parcela={l} cliente={o.cliente} base={baseCliente} interAtivo={interAtivo} />
@@ -413,7 +437,8 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
                     );
                   })}
                 </div>
-              ) : o.parcelas.length ? (
+              )}
+              {lancamentos.some((l) => l.osEtapa == null) ? null : o.parcelas.length ? (
                 <div className="cartao overflow-x-auto">
                   <p className="px-4 pt-3 text-[12px] text-slate-500">Esta situação não lança o financeiro: as parcelas viram contas a receber quando a OS for para uma situação que lança{servicosFora ? ", uma para as peças e outra para os serviços, cada uma com o seu boleto" : ""}.</p>
                   {servicosFora ? (
@@ -431,7 +456,7 @@ export default async function VerOs({ params, searchParams }: { params: Promise<
                       <tbody>{o.parcelas.map((p) => <tr key={p.id}><td>{p.numero}</td><td>{dia(p.vencimento)}</td><td className="text-right">{num2(p.valor)}</td><td>{p.formaPagamento?.nome ?? o.formaPagamento?.nome ?? "A combinar"}</td><td>{p.observacao}</td></tr>)}</tbody></table>
                   )}
                 </div>
-              ) : <Vazio icone="dinheiro" titulo="Nenhuma forma de pagamento foi definida" />}
+              ) : lancamentos.length ? null : <Vazio icone="dinheiro" titulo="Nenhuma forma de pagamento foi definida" />}
             </div>
           )}
 

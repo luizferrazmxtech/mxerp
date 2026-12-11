@@ -106,14 +106,17 @@ export async function temContas(tx: Tx, origemTipo: OrigemDocumento, origemId: s
   return (await tx.lancamento.count({ where: { origemTipo, origemId } })) + (await tx.lancamentoAgrupado.count({ where: { origemTipo, origemId } })) > 0;
 }
 
-/** Remove os lançamentos em aberto de um documento (cancelamento). Recusa se já houver recebido. */
-export async function cancelarRecebimentos(tx: Tx, origemTipo: OrigemDocumento, origemId: string, forcar = false) {
+/**
+ * Remove os lançamentos em aberto de um documento (cancelamento). Recusa se já houver recebido.
+ * `filtro` limita às contas de uma parte da OS (ex.: { osEtapa: null } = só as da conclusão, mantendo as etapas faturadas).
+ */
+export async function cancelarRecebimentos(tx: Tx, origemTipo: OrigemDocumento, origemId: string, forcar = false, filtro: { osEtapa?: number | null } = {}) {
   // a conta foi agrupada com outras num título: só dá para mexer depois de desagrupar (senão o título fica errado)
-  const agrupada = await tx.lancamentoAgrupado.findFirst({ where: { origemTipo, origemId }, select: { lancamento: { select: { descricao: true } } } });
+  const agrupada = await tx.lancamentoAgrupado.findFirst({ where: { origemTipo, origemId, ...filtro }, select: { lancamento: { select: { descricao: true } } } });
   if (agrupada) throw new Error(`A conta a receber deste documento foi agrupada no título "${agrupada.lancamento.descricao}" do financeiro: desagrupe o título antes (Financeiro › abra o título › Desagrupar)`);
-  const pagos = await tx.lancamento.count({ where: { origemTipo, origemId, pagoEm: { not: null } } });
+  const pagos = await tx.lancamento.count({ where: { origemTipo, origemId, ...filtro, pagoEm: { not: null } } });
   if (pagos && !forcar) throw new Error("Há parcelas já recebidas. Estorne o recebimento antes de cancelar (menu ⋮ › Ver financeiro › ⋮ da conta › Estornar baixa).");
-  await tx.lancamento.deleteMany({ where: { origemTipo, origemId } });
+  await tx.lancamento.deleteMany({ where: { origemTipo, origemId, ...filtro } });
 }
 
 /** Mesmo dia N meses depois; se o mês não tem o dia (31/01 → fevereiro), cai no último dia do mês. */

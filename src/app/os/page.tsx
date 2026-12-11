@@ -121,6 +121,11 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
   const emSituacao = sp.situacao ? await prisma.ordemServico.findUnique({ where: { id: sp.situacao }, select: { id: true, numero: true, situacaoId: true } }) : null;
   const opcoesSit = situacoes.map((s) => ({ id: s.id, nome: s.nome, aviso: avisoSituacaoOs(s) }));
   const tecnicos = usuarios.filter((x) => x.tecnico || x.papel === "TECNICO");
+  const obras = sp.busca === "1" ? (await prisma.ordemServico.findMany({ where: { obra: { not: null } }, distinct: ["obra"], select: { obra: true }, orderBy: { obra: "asc" }, take: 300 })).map((x) => x.obra!) : [];
+  // filtro por obra: as OS da obra (todas as datas) e as contas a receber em aberto delas, para faturar a obra junta
+  const daObra = sp.obra ? await prisma.ordemServico.findMany({ where: { obra: sp.obra, situacao: { notIn: ["CANCELADA", "DEVOLVIDA_SEM_REPARO"] } }, select: { id: true, total: true, clienteId: true }, take: 300 }) : [];
+  const abertasObra = daObra.length ? await prisma.lancamento.aggregate({ where: { tipo: "RECEBER", pagoEm: null, OR: daObra.map((o) => ({ origemId: o.id })) }, _sum: { valor: true }, _count: true }) : null;
+  const contasObra = (acao?: string) => urlCom("/financeiro", {}, { tipo: "RECEBER", periodo: "todos", f: "abertos", acao, doc: daObra.map((o) => o.id).join(",") });
 
   // contas a receber da OS no financeiro (as dos serviços faturados por outra empresa ficam na empresa deles)
   const financeiroDaOs = (id: string) => `/financeiro?tipo=RECEBER&periodo=todos&doc=${id}`;
@@ -167,7 +172,8 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
               {tem("numero") && <td>{o.numero}{o.juntadaEmId && <span className="block text-[10px] text-slate-500" title="OS juntada com outras numa OS nova">juntada</span>}</td>}
               {tem("nfse") && <td>{celulaNotas(o, "NFSE")}</td>}
               {tem("nfe") && <td>{celulaNotas(o, "NFE")}</td>}
-              {tem("cliente") && <td><Link href={`/os/${o.id}`} className="uppercase sublinhado">{o.cliente.nome}</Link>{o.cliente.fantasia && o.cliente.fantasia !== o.cliente.nome && <i className="block text-[11px] uppercase text-slate-500">({o.cliente.fantasia})</i>}</td>}
+              {tem("cliente") && <td><Link href={`/os/${o.id}`} className="uppercase sublinhado">{o.cliente.nome}</Link>{o.cliente.fantasia && o.cliente.fantasia !== o.cliente.nome && <i className="block text-[11px] uppercase text-slate-500">({o.cliente.fantasia})</i>}
+                {o.obra && <Link href={urlCom(base, {}, { obra: o.obra })} className="mt-0.5 inline-block whitespace-nowrap rounded border border-amber-300 bg-amber-50 px-1.5 py-px text-[10px] font-semibold text-amber-800 hover:underline" title="Ver as OS desta obra">Obra: {o.obra}</Link>}</td>}
               {tem("entrada") && <td>{dataSP(o.entrada)}<div className="text-[11px] text-slate-400">{horaSP(o.entrada)}</div></td>}
               {tem("saida") && <td>{o.saida ? <>{dataSP(o.saida)}<div className="text-[11px] text-slate-400">{horaSP(o.saida)}</div></> : <span className="text-slate-400">—</span>}</td>}
               {tem("vencimento") && <td><CelulaVencimentos s={financeiro.get(o.id)} /></td>}
@@ -282,6 +288,7 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
             <div><span className="rotulo">Serviço</span><BuscaPessoa nome="serv" papel="servico" inicial={servico} /></div>
             <label><span className="rotulo">Vendedor</span><select name="vend" defaultValue={sp.vend ?? ""} className="campo"><option value="">Todos</option>{usuarios.map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}</select></label>
             <label><span className="rotulo">Técnico</span><select name="tec" defaultValue={sp.tec ?? ""} className="campo"><option value="">Todos</option>{(tecnicos.length ? tecnicos : usuarios).map((x) => <option key={x.id} value={x.id}>{x.nome}</option>)}</select></label>
+            <label><span className="rotulo">Obra</span><input name="obra" list="obras-busca" defaultValue={sp.obra} className="campo" /><datalist id="obras-busca">{obras.map((x) => <option key={x} value={x} />)}</datalist></label>
             <label><span className="rotulo">Centro de custo</span><select name="cc" defaultValue={sp.cc ?? ""} className="campo"><option value="">Todos</option>{centros.map((c) => <option key={c}>{c}</option>)}</select></label>
           </div>
           <div className="mt-3 flex gap-2"><button className="btn"><Icone nome="buscar" size={14} /> Buscar</button><Link href={`${base}?busca=1`} className="btn-sec"><Icone nome="fechar" size={14} /> Limpar</Link></div>
@@ -295,6 +302,19 @@ export default async function ListaOs({ searchParams }: { searchParams: Promise<
         { rotulo: "Canceladas", valor: brl(canceladas.v), legenda: `${qtdOs(canceladas.n)} canceladas ou devolvidas`, icone: "fechar", cor: "vermelho", pct: pctOs(canceladas.v) },
         { rotulo: "Peça em falta", valor: String(faltaTotal.length), legenda: "OS esperando peça (todas as datas)", icone: "alerta", cor: "amarelo", href: urlCom(base, {}, { periodo: "todos", falta: sp.falta ? undefined : "1" }), ativo: !!sp.falta },
       ] as Cartao[]).filter((c) => verResumo || c.rotulo === "Peça em falta")} />
+
+      {sp.obra && (
+        <div className="no-print mb-3 flex flex-wrap items-center gap-x-4 gap-y-2 rounded-lg border border-amber-200 bg-amber-50 px-4 py-2.5 text-[13px] text-amber-900">
+          <span><Icone nome="filtro" size={14} className="inline" /> Obra <b>{sp.obra}</b>: {daObra.length} OS{verResumo ? <> · {brl(daObra.reduce((s, o) => s + Number(o.total), 0))}</> : null}
+            {abertasObra && abertasObra._count > 0 && <> · {abertasObra._count} conta(s) a receber em aberto{verResumo ? <> ({brl(Number(abertasObra._sum.valor ?? 0))})</> : null}</>}</span>
+          {verFinanceiro && abertasObra && abertasObra._count > 0 && <>
+            <Link href={contasObra()} className="font-semibold underline">Ver contas da obra</Link>
+            {abertasObra._count > 1 && <Link href={contasObra("agrupar")} className="font-semibold underline" title="Marque as contas e junte num título só (um boleto para a obra)">Faturar a obra junta (agrupar contas)</Link>}
+          </>}
+          {new Set(daObra.map((o) => o.clienteId)).size > 1 && <span className="text-[12px]">As OS são de clientes diferentes: só dá para agrupar contas do mesmo cliente.</span>}
+          <Link href={urlCom(base, sp, { obra: undefined, p: undefined })} className="ml-auto font-semibold underline">Ver todas as OS</Link>
+        </div>
+      )}
 
       {emSituacao && <FormSituacao id={emSituacao.id} numero={emSituacao.numero} atual={emSituacao.situacaoId ?? ""} situacoes={opcoesSit} voltar={sem} acao={alterarSituacaoOsAcao} rotulo="da OS" />}
 

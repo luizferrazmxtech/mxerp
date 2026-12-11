@@ -146,15 +146,15 @@ enum LiberacaoComissao {
  * Sessão de login: o cookie guarda um token aleatório; aqui fica só o hash dele.
  */
 model Sessao {
-  id        String   @id @default(cuid())
-  tokenHash String   @unique
-  usuarioId String
-  usuario   Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
-  expira    DateTime
-  ip        String?
-  createdAt DateTime @default(now())
+  id           String   @id @default(cuid())
+  tokenHash    String   @unique
+  usuarioId    String
+  usuario      Usuario  @relation(fields: [usuarioId], references: [id], onDelete: Cascade)
+  expira       DateTime
+  ip           String?
+  createdAt    DateTime @default(now())
   /// liberada para o sistema (sem 2FA: na senha; com 2FA: depois do código). Falsa: só abre /login/2fa
-  segundoFator Boolean @default(false)
+  segundoFator Boolean  @default(false)
   /// última atividade da pessoa: 1 hora parada e a sessão cai
   ultimoUso    DateTime @default(now())
 
@@ -897,6 +897,11 @@ model OrdemServico {
   juntadaEm   OrdemServico?  @relation("OsJuncao", fields: [juntadaEmId], references: [id], onDelete: SetNull)
   juntadas    OrdemServico[] @relation("OsJuncao")
 
+  /// obra/projeto do cliente (texto livre): agrupa várias OS para acompanhar e faturar juntas (lista ?obra=)
+  obra   String?
+  /// etapas já faturadas (faturamento por etapas: itens com `etapa` saem antes da conclusão)
+  etapas OsEtapa[]
+
   @@unique([empresaId, numero])
   @@index([situacao])
   @@index([clienteId])
@@ -908,6 +913,7 @@ model OrdemServico {
   @@index([entrada])
   @@index([saida])
   @@index([juntadaEmId])
+  @@index([obra])
 }
 
 /// Equipe de técnicos (Cadastros › Equipes). A OS da equipe aparece para todos os membros na tela do técnico.
@@ -926,6 +932,8 @@ model Equipe {
 
 model OsItemProduto {
   id             String       @id @default(cuid())
+  /// faturamento por etapas: número da etapa (1, 2...) em que o item é faturado; nulo = na conclusão da OS
+  etapa          Int?
   osId           String
   os             OrdemServico @relation(fields: [osId], references: [id], onDelete: Cascade)
   produtoId      String
@@ -955,6 +963,8 @@ model OsItemProduto {
 
 model OsItemServico {
   id             String       @id @default(cuid())
+  /// faturamento por etapas: número da etapa (1, 2...) em que o item é faturado; nulo = na conclusão da OS
+  etapa          Int?
   osId           String
   os             OrdemServico @relation(fields: [osId], references: [id], onDelete: Cascade)
   servicoId      String
@@ -998,6 +1008,27 @@ model SituacaoOsConfig {
   ordens           OrdemServico[]
 
   @@unique([empresaId, nome])
+}
+
+/// Etapa da OS já faturada (faturamento por etapas, pedido do Luiz em 11/12/2026): os itens com essa etapa viraram
+/// contas a receber (Lancamento.osEtapa) antes da conclusão, com a empresa escolhida para os serviços.
+model OsEtapa {
+  id                String       @id @default(cuid())
+  osId              String
+  os                OrdemServico @relation(fields: [osId], references: [id], onDelete: Cascade)
+  numero            Int
+  nome              String?
+  /// empresa que fatura os serviços desta etapa (nulo = a própria empresa da OS)
+  empresaServicosId String?
+  totalProdutos     Decimal      @db.Decimal(14, 2)
+  totalServicos     Decimal      @db.Decimal(14, 2)
+  /// parte do desconto geral da OS que ficou nesta etapa
+  desconto          Decimal      @default(0) @db.Decimal(14, 2)
+  total             Decimal      @db.Decimal(14, 2)
+  faturadaEm        DateTime     @default(now())
+  usuarioNome       String?
+
+  @@unique([osId, numero])
 }
 
 model OsParcela {
@@ -1922,6 +1953,8 @@ model Lancamento {
   parcela          Int                  @default(1)
   totalParcelas    Int                  @default(1)
   origemTipo       OrigemDocumento?
+  /// conta de uma etapa da OS (faturamento por etapas); nulo = conta da conclusão da OS
+  osEtapa          Int?
   origemId         String?
   idLegado         String?              @unique
   // baixa feita pela conciliação do extrato
@@ -1983,6 +2016,7 @@ model LancamentoAgrupado {
   lancamento       Lancamento       @relation(fields: [lancamentoId], references: [id], onDelete: Cascade)
   origemTipo       OrigemDocumento?
   origemId         String?
+  osEtapa          Int?
   descricao        String
   valor            Decimal          @db.Decimal(14, 2)
   vencimento       DateTime         @db.Date
@@ -2046,6 +2080,8 @@ model NotaFiscal {
   ambiente         AmbienteFiscal
   origemTipo       OrigemDocumento?
   origemId         String?
+  /// nota de uma etapa da OS (faturamento por etapas); nulo = nota da conclusão
+  osEtapa          Int?
   valorTotal       Decimal          @db.Decimal(14, 2)
   xml              String? // XML assinado / autorizado (procNFe)
   protocolo        String?

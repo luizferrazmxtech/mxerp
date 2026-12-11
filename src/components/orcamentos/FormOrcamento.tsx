@@ -21,7 +21,9 @@ import { CAMPOS_OS, DURACOES_AGENDA, PRIORIDADES, TIPOS_ATENDIMENTO, equipamento
 import { BANDEIRAS, calcularTaxa, maxVezes, pct, temTabela, tipoCartao } from "@/lib/financeiro/taxasCartao";
 import { CAMPOS_DADOS, CAMPOS_VENDA, COLUNAS_ITENS, gerarParcelas, lerNumero, subtotalProduto, subtotalServico, totais, type DadosOrcamento, type LinhaProduto, type LinhaServico } from "@/lib/orcamentos/tipos";
 
-export type InicialOrcamento = DadosOrcamento & Partial<Omit<DadosOs, keyof DadosOrcamento>> & { id?: string; proximoNumero: number; anexos: { id: string; nome: string }[] };
+export type InicialOrcamento = DadosOrcamento & Partial<Omit<DadosOs, keyof DadosOrcamento>> & { id?: string; proximoNumero: number; anexos: { id: string; nome: string }[];
+  /** só OS (faturamento por etapas): etapas já faturadas; os itens delas ficam travados e o pagamento é do resto */
+  etapasFaturadas?: { numero: number; total: number }[] };
 type Opcoes = {
   vendedores: { id: string; nome: string }[]; situacoes: { id: string; nome: string }[]; formas: FormaOp[];
   tiposValor: { id: string; nome: string; padrao: boolean }[]; campos: { id: string; nome: string }[]; centros: string[]; canais: string[];
@@ -34,6 +36,8 @@ type Opcoes = {
   freteMelhorEnvio?: boolean;
   /** só OS, com mais de uma empresa: quem fatura os serviços (a primeira é a empresa da OS) */
   empresas?: { id: string; nome: string }[];
+  /** só OS: obras já usadas (sugestões do campo Obra) */
+  obras?: string[];
 };
 
 /** forma de pagamento com o que precisa para calcular a taxa do cartão */
@@ -105,6 +109,27 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
   const ve = (c: string) => vis.dados.includes(c);
   const vi = (c: string) => vis.itens.includes(c);
   const padrao = op.tiposValor.find((t) => t.padrao)?.id ?? op.tiposValor[0]?.id ?? "";
+  // faturamento por etapas (só OS): cada item escolhe a etapa; item de etapa já faturada fica travado
+  const faturadas = inicial.etapasFaturadas ?? [];
+  const [porEtapas, setPorEtapas] = useState(faturadas.length > 0 || [...inicial.produtos, ...inicial.servicos].some((l) => l.etapa));
+  const etapasOs = os && porEtapas;
+  const travada = (l: { etapa?: string }) => !!l.etapa && faturadas.some((e) => String(e.numero) === l.etapa);
+  const faturado = Math.round(faturadas.reduce((s, e) => s + e.total, 0) * 100) / 100;
+  const aFaturar = Math.round((tot.total - faturado) * 100) / 100;
+  const maiorEtapa = Math.max(3, ...[...d.produtos, ...d.servicos].map((l) => Number(l.etapa) || 0), ...faturadas.map((e) => e.numero)) + 1;
+  const selEtapa = (l: { etapa?: string }, on: (v: string) => void) => (
+    <select className={`campo ${l.etapa ? "border-marca bg-teal-50" : ""}`} value={l.etapa ?? ""} onChange={(e) => on(e.target.value)} title="Etapa em que o item é faturado">
+      <option value="">Conclusão</option>
+      {Array.from({ length: maiorEtapa }, (_, k) => k + 1).filter((k) => !faturadas.some((e) => e.numero === k)).map((k) => <option key={k} value={k}>Etapa {k}</option>)}
+    </select>
+  );
+  const linhaTravada = (k: string | number, nome: string, l: { etapa?: string; detalhes: string; quantidade: string; valorUnit: string; desconto: string }, subtotal: number, cols: number) => (
+    <tr key={k} className="bg-slate-50 text-slate-600">
+      <td colSpan={cols}><span className="text-[13px]">{nome}</span>{l.detalhes && <span className="text-[11px] text-slate-500"> · {l.detalhes}</span>}
+        <span className="block text-[11px]">{l.quantidade} x {l.valorUnit}{l.desconto ? ` · desconto ${l.desconto}` : ""} · <b className="text-marca">Etapa {l.etapa} já faturada</b>: para mudar, desfaça o faturamento da etapa (aba Etapas da OS)</span></td>
+      <td className="text-right font-semibold">{n2(subtotal)}</td><td><span className="pilula border-marca/40 bg-teal-50 text-marca">Etapa {l.etapa}</span></td><td></td>
+    </tr>
+  );
 
   useEffect(() => {
     if (!d.mostrarEntrega || !d.clienteId) return;
@@ -127,10 +152,10 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
         <table className="tabela">
           <thead><tr>
             <th className="min-w-72">Produto *</th>{vi("detalhes") && <th className="min-w-40">Detalhes</th>}<th className="w-24 text-right">Quant. *</th>
-            <th className="w-32">Tipo *</th><th className="w-28 text-right">Valor *</th>{vi("desconto") && <th className="w-32">Desconto</th>}<th className="w-28 text-right">Subtotal</th><th className="w-12"></th>
+            <th className="w-32">Tipo *</th><th className="w-28 text-right">Valor *</th>{vi("desconto") && <th className="w-32">Desconto</th>}<th className="w-28 text-right">Subtotal</th>{etapasOs && <th className="min-w-36">Etapa</th>}<th className="w-12"></th>
           </tr></thead>
           <tbody>
-            {d.produtos.map((l, i) => (
+            {d.produtos.map((l, i) => etapasOs && travada(l) ? linhaTravada(i, l.nome, l, subtotalProduto(l), 4 + (vi("detalhes") ? 1 : 0) + (vi("desconto") ? 1 : 0)) : (
               <tr key={i}>
                 <td>
                   {l.avulso ? (
@@ -169,10 +194,11 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
                 <td><input className="campo text-right" value={l.valorUnit} onChange={(e) => setProd(i, { valorUnit: e.target.value })} /></td>
                 {vi("desconto") && <td><Desconto valor={l.desconto} pct={l.descontoPct} onValor={(v) => setProd(i, { desconto: v })} onPct={(v) => setProd(i, { descontoPct: v })} /></td>}
                 <td className="text-right font-semibold">{n2(subtotalProduto(l))}</td>
+                {etapasOs && <td>{selEtapa(l, (v) => setProd(i, { etapa: v }))}</td>}
                 <td><button type="button" className="btn-icone text-red-600" title="Remover" onClick={() => set("produtos", d.produtos.filter((_, j) => j !== i))}><Icone nome="excluir" size={13} /></button></td>
               </tr>
             ))}
-            {!d.produtos.length && <tr><td colSpan={8} className="py-6 text-center text-slate-500">Nenhum produto {neste}</td></tr>}
+            {!d.produtos.length && <tr><td colSpan={9} className="py-6 text-center text-slate-500">Nenhum produto {neste}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -188,10 +214,10 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
         <table className="tabela">
           <thead><tr>
             <th className="min-w-72">Serviço *</th>{vi("detalhes") && <th className="min-w-40">Detalhes</th>}<th className="w-24 text-right">Quant. *</th>
-            <th className="w-28 text-right">Valor *</th>{vi("desconto") && <th className="w-32">Desconto</th>}<th className="w-28 text-right">Subtotal</th><th className="w-12"></th>
+            <th className="w-28 text-right">Valor *</th>{vi("desconto") && <th className="w-32">Desconto</th>}<th className="w-28 text-right">Subtotal</th>{etapasOs && <th className="min-w-36">Etapa</th>}<th className="w-12"></th>
           </tr></thead>
           <tbody>
-            {d.servicos.map((l, i) => (
+            {d.servicos.map((l, i) => etapasOs && travada(l) ? linhaTravada(i, l.nome, l, subtotalServico(l), 3 + (vi("detalhes") ? 1 : 0) + (vi("desconto") ? 1 : 0)) : (
               <tr key={i}>
                 <td>
                   {l.servicoId ? <div className="text-[13px]"><span className="font-mono text-[11px] text-slate-500">{l.codigo}</span> {l.nome}</div> : (
@@ -205,10 +231,11 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
                 <td><input className="campo text-right" value={l.valorUnit} onChange={(e) => setServ(i, { valorUnit: e.target.value })} /></td>
                 {vi("desconto") && <td><Desconto valor={l.desconto} pct={l.descontoPct} onValor={(v) => setServ(i, { desconto: v })} onPct={(v) => setServ(i, { descontoPct: v })} /></td>}
                 <td className="text-right font-semibold">{n2(subtotalServico(l))}</td>
+                {etapasOs && <td>{selEtapa(l, (v) => setServ(i, { etapa: v }))}</td>}
                 <td><button type="button" className="btn-icone text-red-600" title="Remover" onClick={() => set("servicos", d.servicos.filter((_, j) => j !== i))}><Icone nome="excluir" size={13} /></button></td>
               </tr>
             ))}
-            {!d.servicos.length && <tr><td colSpan={7} className="py-6 text-center text-slate-500">Nenhum serviço {neste}</td></tr>}
+            {!d.servicos.length && <tr><td colSpan={8} className="py-6 text-center text-slate-500">Nenhum serviço {neste}</td></tr>}
           </tbody>
         </table>
       </div>
@@ -250,6 +277,7 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
           {!venda && ve("cuidados") && <Campo rotulo="Aos cuidados de"><input className="campo" value={d.aosCuidados} onChange={(e) => set("aosCuidados", e.target.value)} /></Campo>}
           {ve("canal") && <Campo rotulo="Canal de venda" obrigatorio><select className="campo" value={d.canal} onChange={(e) => set("canal", e.target.value)}>{op.canais.map((c) => <option key={c}>{c}</option>)}</select></Campo>}
           {ve("centro") && <Campo rotulo="Centro de custo"><input className="campo" list="centros" value={d.centroCusto} onChange={(e) => set("centroCusto", e.target.value)} /><datalist id="centros">{op.centros.map((c) => <option key={c} value={c} />)}</datalist></Campo>}
+          {os && <Campo rotulo="Obra"><input className="campo" list="obras" placeholder="Opcional: agrupa as OS da mesma obra" value={d.obra ?? ""} onChange={(e) => set("obra", e.target.value)} /><datalist id="obras">{(op.obras ?? []).map((c) => <option key={c} value={c} />)}</datalist></Campo>}
           {os && ve("prioridade") && <Campo rotulo="Prioridade"><select className="campo" value={d.prioridade ?? ""} onChange={(e) => set("prioridade", e.target.value)}><option value="">Selecione</option>{PRIORIDADES.map(([v, r]) => <option key={v} value={v}>{r}</option>)}</select></Campo>}
           {!os && (venda || d.id) && <Campo rotulo="Situação" obrigatorio={venda}><select className="campo" value={d.situacaoId} onChange={(e) => set("situacaoId", e.target.value)}>{op.situacoes.map((s) => <option key={s.id} value={s.id}>{s.nome}</option>)}</select></Campo>}
           {!venda && ve("introducao") && <Campo rotulo="Introdução da proposta" className="sm:col-span-2 lg:col-span-4"><textarea rows={3} className="campo" placeholder="Texto que abre a proposta enviada ao cliente. Deixe em branco para não usar." value={d.introducao} onChange={(e) => set("introducao", e.target.value)} /></Campo>}
@@ -369,6 +397,19 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
       </Bloco>
 
       <Bloco icone="dinheiro" titulo={<>Defina o <b>pagamento</b> {doc}</>}>
+        {os && (
+          <div className="mb-3 max-w-3xl">
+            <LinhaToggle titulo="Faturar por etapas" texto="Parte dos itens é faturada antes da conclusão (ex.: mão de obra fixa em parcelas) e o resto na conclusão. Marque a etapa de cada item na coluna Etapa dos produtos e serviços e fature cada etapa na aba Etapas da OS."
+              ligado={porEtapas} onChange={(v) => {
+                if (!v && faturadas.length) return;
+                setPorEtapas(v);
+                if (!v) setD((x) => ({ ...x, produtos: x.produtos.map((l) => ({ ...l, etapa: "" })), servicos: x.servicos.map((l) => ({ ...l, etapa: "" })) }));
+              }} />
+            {etapasOs && (faturado > 0
+              ? <p className="mt-2 rounded border border-sky-200 bg-sky-50 px-3 py-2 text-[12px] text-sky-900">Já faturado nas etapas {faturadas.map((e) => e.numero).join(", ")}: <b>{brl(faturado)}</b>. O pagamento abaixo é só do que falta, faturado na conclusão: <b>{brl(aFaturar)}</b>.</p>
+              : <p className="mt-2 text-[12px] text-slate-500">Enquanto nenhuma etapa for faturada, o pagamento abaixo vale para o total; ao faturar uma etapa, ele é reajustado para o que falta.</p>)}
+          </div>
+        )}
         {!venda && <label className="mb-3 flex items-center gap-2 text-[13px]"><input type="checkbox" checked={d.gerarCondicoes} onChange={(e) => set("gerarCondicoes", e.target.checked)} /> <b>Gerar condições de pagamento</b> <span className="text-slate-500">Desmarque para salvar sem parcelas.</span></label>}
         {os && (op.empresas?.length ?? 0) > 1 && d.servicos.some((l) => l.servicoId) && (() => {
           const empOs = op.empresas![0];
@@ -411,7 +452,7 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
                   <Campo rotulo="Intervalo (dias)"><input className="campo text-right" value={d.intervaloDias} onChange={(e) => set("intervaloDias", e.target.value)} /></Campo>
                   <Campo rotulo="Nº de parcelas" obrigatorio><input className="campo text-right" value={d.numParcelas} onChange={(e) => set("numParcelas", e.target.value)} /></Campo>
                   <Campo rotulo="Data da 1ª parcela" obrigatorio><input type="date" className="campo" value={d.primeiraParcela} onChange={(e) => set("primeiraParcela", e.target.value)} /></Campo>
-                  <button type="button" className="btn-sec" onClick={() => set("parcelas", gerarParcelas(tot.total, lerNumero(d.numParcelas) ?? 1, d.primeiraParcela || hoje(), lerNumero(d.intervaloDias) ?? 30, d.formaPagamentoId))}><Icone nome="atualizar" size={14} /> Gerar parcelas</button>
+                  <button type="button" className="btn-sec" onClick={() => set("parcelas", gerarParcelas(os ? aFaturar : tot.total, lerNumero(d.numParcelas) ?? 1, d.primeiraParcela || hoje(), lerNumero(d.intervaloDias) ?? 30, d.formaPagamentoId))}><Icone nome="atualizar" size={14} /> Gerar parcelas</button>
                 </>
               )}
             </div>
@@ -429,7 +470,7 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
                       <td><input className="campo" value={p.observacao} onChange={(e) => up({ observacao: e.target.value })} /></td></tr>
                   );
                 })}</tbody>
-                <tfoot><tr><td colSpan={2} className="text-right text-[12px]">Soma das parcelas</td><td className={`text-right font-semibold ${Math.abs(d.parcelas.reduce((s, p) => s + (lerNumero(p.valor) ?? 0), 0) - tot.total) > 0.009 ? "text-red-600" : ""}`}>{n2(d.parcelas.reduce((s, p) => s + (lerNumero(p.valor) ?? 0), 0))}</td><td colSpan={venda && op.formas.some((f) => ehCartao(f) || (f.taxa ?? 0) > 0) ? 3 : 2}></td></tr></tfoot>
+                <tfoot><tr><td colSpan={2} className="text-right text-[12px]">Soma das parcelas</td><td className={`text-right font-semibold ${Math.abs(d.parcelas.reduce((s, p) => s + (lerNumero(p.valor) ?? 0), 0) - (os ? aFaturar : tot.total)) > 0.009 ? "text-red-600" : ""}`}>{n2(d.parcelas.reduce((s, p) => s + (lerNumero(p.valor) ?? 0), 0))}</td><td colSpan={venda && op.formas.some((f) => ehCartao(f) || (f.taxa ?? 0) > 0) ? 3 : 2}></td></tr></tfoot>
               </table>
             )}
           </>

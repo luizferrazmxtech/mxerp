@@ -25,6 +25,7 @@ export const ACOES = {
   "os.situacao": { grupo: "Ordens de serviço", rotulo: "Mudar a situação de OS", padrao: TODOS },
   "os.excluir": { grupo: "Ordens de serviço", rotulo: "Excluir OS", padrao: GER },
   "os.juntar": { grupo: "Ordens de serviço", rotulo: "Juntar OS do mesmo cliente numa só", padrao: ["ADMIN", "GERENTE", "OPERADOR"] as PapelUsuario[] },
+  "os.faturarEtapa": { grupo: "Ordens de serviço", rotulo: "Faturar e desfazer etapas da OS (faturamento por etapas)", padrao: ["ADMIN", "GERENTE", "OPERADOR"] as PapelUsuario[] },
   "os.tecnicoItens": { grupo: "Ordens de serviço", rotulo: "Lançar itens e marcar instalados pela tela do técnico", padrao: TODOS },
   "os.editarTempo": { grupo: "Ordens de serviço", rotulo: "Corrigir o tempo de mão de obra da OS (início, fim, incluir e excluir trechos)", padrao: ["ADMIN"] as PapelUsuario[] },
   "os.imprimirAdministrativa": { grupo: "Ordens de serviço", rotulo: "Imprimir a OS administrativa (histórico, trechos de mão de obra, observação interna e anotações)", padrao: ["ADMIN"] as PapelUsuario[] },

@@ -59,7 +59,7 @@ export default async function Contas({ searchParams }: { searchParams: Promise<P
   const doFiltro = whereContas(tipo, params, await pessoasDaBusca(params.q));
   const filtro = daLoja ? { AND: [doFiltro, daLoja] } : doFiltro;
   const deOutras = lojaDoc
-    ? await prisma.lancamento.groupBy({ by: ["empresaId"], where: { tipo, origemId: sp.doc, empresaId: { notIn: [lojaDoc] } }, _sum: { valor: true }, _count: true })
+    ? await prisma.lancamento.groupBy({ by: ["empresaId"], where: { tipo, OR: sp.doc!.split(",").filter(Boolean).map((origemId) => ({ origemId })), empresaId: { notIn: [lojaDoc] } }, _sum: { valor: true }, _count: true })
     : [];
   const outrasEmpresas = deOutras.filter((g) => g.empresaId);
   const nomesOutras = outrasEmpresas.length
@@ -302,7 +302,7 @@ export default async function Contas({ searchParams }: { searchParams: Promise<P
 
       {sp.doc && (
         <div className="no-print mb-3 flex items-center gap-2 rounded-lg border border-[#dee2e6] bg-white px-4 py-2.5 text-[13px] text-[#495057]">
-          <Icone nome="filtro" size={15} /> Mostrando só as contas do documento escolhido (venda, OS ou compra).
+          <Icone nome="filtro" size={15} /> {sp.doc.includes(",") ? `Mostrando só as contas das ${sp.doc.split(",").filter(Boolean).length} OS da obra escolhida.` : "Mostrando só as contas do documento escolhido (venda, OS ou compra)."}
           <Link href={urlCom(base, params, { doc: undefined, p: undefined })} className="ml-auto font-semibold text-[#0c1b25] underline">Ver todas</Link>
         </div>
       )}

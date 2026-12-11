@@ -127,6 +127,8 @@ async function emitir(args: {
   pagamentos: PagamentoNota[];
   desconto?: number;
   infCpl?: string;
+  /** NF-e de uma etapa da OS (faturamento por etapas); nulo = a nota da conclusão */
+  osEtapa?: number | null;
   deps: Dependencias;
 }) {
   const e = await empresa(args.empresaId);
@@ -136,12 +138,12 @@ async function emitir(args: {
     throw new FiscalError(`A empresa ${e.nomeFantasia || e.razaoSocial} não tem inscrição estadual: NF-e e NFC-e só saem por CNPJ com IE (configure em Configurações › Empresas)`);
   if (nfce && (!e.cscId || !e.cscToken)) throw new FiscalError("Configure o CSC da NFC-e (ID e código) em Configurações › Empresas");
   const jaAutorizada = await prisma.notaFiscal.findFirst({
-    where: { origemTipo: args.origemTipo, origemId: args.origemId, status: "AUTORIZADA", modelo: nfce ? "NFCE" : "NFE" },
+    where: { origemTipo: args.origemTipo, origemId: args.origemId, status: "AUTORIZADA", modelo: nfce ? "NFCE" : "NFE", ...(args.origemTipo === "OS" ? { osEtapa: args.osEtapa ?? null } : {}) },
   });
   if (jaAutorizada) throw new FiscalError(`Já existe nota autorizada para este documento (nº ${jaAutorizada.numero})`);
   // nota enviada sem resposta da SEFAZ: pode ter sido autorizada. Emitir outra com outro número duplicaria a venda.
   const pendente = await prisma.notaFiscal.findFirst({
-    where: { origemTipo: args.origemTipo, origemId: args.origemId, status: "ENVIADA", modelo: nfce ? "NFCE" : "NFE" },
+    where: { origemTipo: args.origemTipo, origemId: args.origemId, status: "ENVIADA", modelo: nfce ? "NFCE" : "NFE", ...(args.origemTipo === "OS" ? { osEtapa: args.osEtapa ?? null } : {}) },
   });
   if (pendente) throw new FiscalError(`A nota nº ${pendente.numero} foi enviada e a SEFAZ não respondeu: abra a nota e clique em "Consultar na SEFAZ" antes de emitir outra`);
 
@@ -185,7 +187,7 @@ async function emitir(args: {
   // reserva o número numa transação própria. Número de nota rejeitada (não registrada na SEFAZ) é reaproveitado
   // antes de pegar um novo, para a série não ficar com buraco que teria de ser inutilizado.
   const nota = await prisma.$transaction(async (tx) => {
-    const dados = { empresaId: e.id, cnae: e.cnae, modelo: modeloEnum, serie, ambiente: amb === 1 ? "PRODUCAO" as const : "HOMOLOGACAO" as const, origemTipo: args.origemTipo, origemId: args.origemId, valorTotal: 0 };
+    const dados = { empresaId: e.id, cnae: e.cnae, modelo: modeloEnum, serie, ambiente: amb === 1 ? "PRODUCAO" as const : "HOMOLOGACAO" as const, origemTipo: args.origemTipo, origemId: args.origemId, osEtapa: args.osEtapa ?? null, valorTotal: 0 };
     const reaproveitada = await reaproveitarRejeitada(tx, dados);
     if (reaproveitada) return reaproveitada;
     const numero = await proximoNumero(tx, chave);
@@ -236,7 +238,7 @@ async function emitir(args: {
  */
 export const NUMERO_USADO_NA_SEFAZ = /^\s*(110|204|205|206|301|302|303|539|563)\b/;
 
-type DadosNovaNota = { empresaId: string; cnae: string | null; modelo: ModeloNota; serie: number; ambiente: "PRODUCAO" | "HOMOLOGACAO"; origemTipo: OrigemDocumento; origemId: string; valorTotal: number };
+type DadosNovaNota = { empresaId: string; cnae: string | null; modelo: ModeloNota; serie: number; ambiente: "PRODUCAO" | "HOMOLOGACAO"; origemTipo: OrigemDocumento; origemId: string; osEtapa: number | null; valorTotal: number };
 
 /**
  * Nota rejeitada não é registrada na SEFAZ: o número continua livre. Antes de pegar um número novo, a emissão usa o
@@ -321,26 +323,50 @@ export async function emitirNotaVenda(vendaId: string, modelo: 55 | 65, deps: De
   });
 }
 
-/** NF-e das peças de uma OS faturada/concluída (os serviços vão na NFS-e). */
-export async function emitirNotaOs(osId: string, deps: Dependencias = {}) {
+/**
+ * Itens de uma parte da OS no faturamento por etapas: os da etapa `etapa` (já faturada) ou, sem etapa, os da
+ * conclusão (sem etapa ou de etapa ainda não faturada), com a parte do desconto e a empresa dos serviços dela.
+ */
+async function parteDaOs<P extends { subtotal: Prisma.Decimal; etapa: number | null }, S extends { subtotal: Prisma.Decimal; etapa: number | null }>(
+  os: { id: string; numero: number; desconto: Prisma.Decimal; empresaId: string | null; empresaServicosId: string | null; produtos: P[]; servicos: S[] }, etapa?: number | null) {
+  const faturadas = await prisma.osEtapa.findMany({ where: { osId: os.id } });
+  if (etapa != null) {
+    const e = faturadas.find((x) => x.numero === etapa);
+    if (!e) throw new FiscalError(`Fature a etapa ${etapa} antes de emitir a nota dela`);
+    return {
+      produtos: os.produtos.filter((i) => i.etapa === etapa), servicos: os.servicos.filter((i) => i.etapa === etapa), desconto: Number(e.desconto),
+      empresaServicos: e.empresaServicosId ?? os.empresaId, referencia: `OS ${os.numero} - etapa ${etapa}${e.nome ? ` (${e.nome})` : ""}`, competencia: e.faturadaEm,
+    };
+  }
+  const nums = new Set(faturadas.map((x) => x.numero));
+  const resta = (i: { etapa: number | null }) => i.etapa == null || !nums.has(i.etapa);
+  return {
+    produtos: os.produtos.filter(resta), servicos: os.servicos.filter(resta), desconto: Math.max(0, Number(os.desconto) - faturadas.reduce((s, x) => s + Number(x.desconto), 0)),
+    empresaServicos: empresaDosServicos(os) ?? os.empresaId, referencia: faturadas.length ? `OS ${os.numero} - conclusão` : `OS ${os.numero}`, competencia: null as Date | null,
+  };
+}
+
+/** NF-e das peças de uma OS faturada/concluída (os serviços vão na NFS-e). Com `etapa`, só as peças da etapa faturada. */
+export async function emitirNotaOs(osId: string, deps: Dependencias = {}, etapa?: number | null) {
   const os = await prisma.ordemServico.findUniqueOrThrow({
     where: { id: osId },
-    include: { cliente: true, produtos: { include: { produto: true } }, servicos: { select: { subtotal: true } } },
+    include: { cliente: true, produtos: { include: { produto: true } }, servicos: { select: { subtotal: true, etapa: true } } },
   });
-  if (!["CONCLUIDA", "FATURADA"].includes(os.situacao)) throw new FiscalError("Conclua ou fature a OS antes de emitir a nota");
+  if (etapa == null && !["CONCLUIDA", "FATURADA"].includes(os.situacao)) throw new FiscalError("Conclua ou fature a OS antes de emitir a nota");
+  const parte = await parteDaOs(os, etapa);
   const avulso = await bloqueioAvulsoOs(prisma, osId, "emitir a nota");
-  if (avulso) throw new FiscalError(avulso);
-  if (!os.produtos.length) throw new FiscalError("OS sem peças: emita só a NFS-e dos serviços");
+  if (avulso && parte.produtos.some((p) => p.descricao)) throw new FiscalError(avulso);
+  if (!parte.produtos.length) throw new FiscalError(etapa != null ? `A etapa ${etapa} não tem peças: emita só a NFS-e dos serviços` : "OS sem peças: emita só a NFS-e dos serviços");
   // serviços por outra empresa: a forma de pagamento da nota é a da conta das peças (a da empresa da OS)
-  const servicosFora = empresaDosServicos(os);
-  const lanc = await prisma.lancamento.findFirst({ where: { origemTipo: "OS", origemId: osId, ...(servicosFora ? { NOT: { empresaId: servicosFora } } : {}) }, include: { formaPagamento: true } });
-  const brutoProd = os.produtos.reduce((s, i) => s + Number(i.subtotal), 0);
-  const desc = dividirDesconto(brutoProd, os.servicos.reduce((s, i) => s + Number(i.subtotal), 0), Number(os.desconto)).produtos;
+  const servicosFora = parte.empresaServicos !== os.empresaId ? parte.empresaServicos : null;
+  const lanc = await prisma.lancamento.findFirst({ where: { origemTipo: "OS", origemId: osId, osEtapa: etapa ?? null, ...(servicosFora ? { NOT: { empresaId: servicosFora } } : {}) }, include: { formaPagamento: true } });
+  const brutoProd = parte.produtos.reduce((s, i) => s + Number(i.subtotal), 0);
+  const desc = dividirDesconto(brutoProd, parte.servicos.reduce((s, i) => s + Number(i.subtotal), 0), parte.desconto).produtos;
   const vNF = brutoProd - desc;
   return emitir({
-    modelo: 55, origemTipo: "OS", origemId: os.id, empresaId: os.empresaId, cliente: os.cliente, itens: os.produtos,
+    modelo: 55, origemTipo: "OS", origemId: os.id, empresaId: os.empresaId, cliente: os.cliente, itens: parte.produtos, osEtapa: etapa ?? null,
     pagamentos: [{ tPag: lanc?.formaPagamento?.tPag ?? "99", valor: Math.round(vNF * 100) / 100, descricao: lanc?.formaPagamento?.nome ?? "A combinar" }],
-    desconto: desc, infCpl: `OS ${os.numero}`, deps,
+    desconto: desc, infCpl: parte.referencia, deps,
   });
 }
 
@@ -371,19 +397,21 @@ const OP_SIMPLES: Record<RegimeTributario, 1 | 2 | 3> = {
 
 export type DependenciasNfse = { cert?: Certificado; transporte?: TransporteRest; agora?: Date };
 
-/** NFS-e (padrão nacional) dos serviços de uma OS concluída/faturada. */
-export async function emitirNfseOs(osId: string, deps: DependenciasNfse = {}) {
+/** NFS-e (padrão nacional) dos serviços de uma OS concluída/faturada. Com `etapa`, só os serviços da etapa faturada. */
+export async function emitirNfseOs(osId: string, deps: DependenciasNfse = {}, etapa?: number | null) {
   const os = await prisma.ordemServico.findUniqueOrThrow({
     where: { id: osId },
-    include: { cliente: true, servicos: { include: { servico: true } }, produtos: { select: { subtotal: true } }, equipamentos: { orderBy: { ordem: "asc" } } },
+    include: { cliente: true, servicos: { include: { servico: true } }, produtos: { select: { subtotal: true, etapa: true } }, equipamentos: { orderBy: { ordem: "asc" } } },
   });
-  if (!["CONCLUIDA", "FATURADA"].includes(os.situacao)) throw new FiscalError("Conclua ou fature a OS antes de emitir a NFS-e");
+  if (etapa == null && !["CONCLUIDA", "FATURADA"].includes(os.situacao)) throw new FiscalError("Conclua ou fature a OS antes de emitir a NFS-e");
+  const parte = await parteDaOs(os, etapa);
+  if (!parte.servicos.length && os.servicos.length) throw new FiscalError(etapa != null ? `A etapa ${etapa} não tem serviços` : "Os serviços desta OS já foram faturados nas etapas: emita a NFS-e pela aba Etapas");
   return emitirNfse({
     // os serviços podem ser faturados por outra empresa do grupo (ex.: VFX): a NFS-e sai pelo CNPJ/certificado dela
-    origemTipo: "OS", origemId: osId, empresaId: empresaDosServicos(os) ?? os.empresaId, rotulo: "OS", referencia: `OS ${os.numero}`, cliente: os.cliente, servicos: os.servicos,
+    origemTipo: "OS", origemId: osId, osEtapa: etapa ?? null, empresaId: parte.empresaServicos, rotulo: "OS", referencia: parte.referencia, cliente: os.cliente, servicos: parte.servicos,
     extras: os.equipamentos.map((q) => `Equipamento: ${[q.equipamento, q.marca, q.modelo, q.serie].filter(Boolean).join(" ")}`),
-    competencia: os.saida ?? undefined, local: os.tipoAtendimento === "VISITA" ? "cliente" : "estabelecimento",
-    desconto: dividirDesconto(os.produtos.reduce((s, i) => s + Number(i.subtotal), 0), os.servicos.reduce((s, i) => s + Number(i.subtotal), 0), Number(os.desconto)).servicos,
+    competencia: (etapa != null ? parte.competencia : os.saida) ?? undefined, local: os.tipoAtendimento === "VISITA" ? "cliente" : "estabelecimento",
+    desconto: dividirDesconto(parte.produtos.reduce((s, i) => s + Number(i.subtotal), 0), parte.servicos.reduce((s, i) => s + Number(i.subtotal), 0), parte.desconto).servicos,
   }, deps);
 }
 
@@ -399,12 +427,12 @@ export async function emitirNfseVenda(vendaId: string, deps: DependenciasNfse = 
 type Tomador = { documento: string | null; nome: string; email: string | null; telefone: string | null; codigoMunicipio: string | null; cep: string | null; logradouro: string | null; numero: string | null; complemento: string | null; bairro: string | null };
 type ServicoNota = { quantidade: Prisma.Decimal; subtotal: Prisma.Decimal; servico: { nome: string; cnae?: string | null; codigoTributacaoNacional: string | null; codigoNbs: string | null; cIndOp?: string | null; cClassTrib?: string | null; aliquotaIss: Prisma.Decimal | null } };
 
-async function emitirNfse(a: { origemTipo: "OS" | "VENDA"; origemId: string; empresaId?: string | null; rotulo: string; referencia: string; cliente: Tomador; servicos: ServicoNota[]; extras: string[]; competencia?: Date; desconto?: number; local?: "estabelecimento" | "cliente" }, deps: DependenciasNfse) {
+async function emitirNfse(a: { origemTipo: "OS" | "VENDA"; origemId: string; osEtapa?: number | null; empresaId?: string | null; rotulo: string; referencia: string; cliente: Tomador; servicos: ServicoNota[]; extras: string[]; competencia?: Date; desconto?: number; local?: "estabelecimento" | "cliente" }, deps: DependenciasNfse) {
   const e = await empresa(a.empresaId);
   // inscrição municipal é opcional: municípios sem cadastro complementar no CNC NFS-e recusam a IM (E0120)
   if (!a.servicos.length) throw new FiscalError(`A ${a.rotulo === "OS" ? "OS" : "venda"} não tem serviços`);
-  const ja = await prisma.notaFiscal.findFirst({ where: { origemTipo: a.origemTipo, origemId: a.origemId, modelo: "NFSE", status: "AUTORIZADA" } });
-  if (ja) throw new FiscalError(`Já existe NFS-e autorizada para esta ${a.rotulo} (DPS ${ja.numero})`);
+  const ja = await prisma.notaFiscal.findFirst({ where: { origemTipo: a.origemTipo, origemId: a.origemId, modelo: "NFSE", status: "AUTORIZADA", ...(a.origemTipo === "OS" ? { osEtapa: a.osEtapa ?? null } : {}) } });
+  if (ja) throw new FiscalError(`Já existe NFS-e autorizada para esta ${a.osEtapa != null ? `etapa da ${a.rotulo}` : a.rotulo} (DPS ${ja.numero})`);
   const codigos = [...new Set(a.servicos.map((s) => s.servico.codigoTributacaoNacional))];
   if (codigos.some((c) => !c)) throw new FiscalError(`Informe o código de tributação nacional dos serviços: ${a.servicos.filter((s) => !s.servico.codigoTributacaoNacional).map((s) => s.servico.nome).join(", ")}`);
   if (codigos.length > 1) throw new FiscalError(`A NFS-e aceita um código de serviço por nota: separe os serviços com códigos diferentes`);
@@ -426,13 +454,13 @@ async function emitirNfse(a: { origemTipo: "OS" | "VENDA"; origemId: string; emp
   const chave = chaveDps(e.cnpj, e.serieDps, amb);
   let enviou = false;
   const nota = await prisma.$transaction(async (tx) => {
-    const dados = { empresaId: e.id, cnae: a.servicos[0]?.servico.cnae?.replace(/\D/g, "") || e.cnae, modelo: "NFSE" as const, serie: e.serieDps, ambiente: amb === 1 ? "PRODUCAO" as const : "HOMOLOGACAO" as const, origemTipo: a.origemTipo, origemId: a.origemId, valorTotal: valor,
+    const dados = { empresaId: e.id, cnae: a.servicos[0]?.servico.cnae?.replace(/\D/g, "") || e.cnae, modelo: "NFSE" as const, serie: e.serieDps, ambiente: amb === 1 ? "PRODUCAO" as const : "HOMOLOGACAO" as const, origemTipo: a.origemTipo, origemId: a.origemId, osEtapa: a.osEtapa ?? null, valorTotal: valor,
       // tomador gravado na nota: a lista mostra o cliente mesmo quando a OS é de outra empresa do grupo
       destinatarioNome: a.cliente.nome.slice(0, 200) };
     // DPS recusada pela Sefin (não foi registrada) e nada emitido depois dela: a nova tentativa usa o mesmo número
     const atual = (await tx.sequencia.findUnique({ where: { chave } }))?.valor;
     const recusada = atual ? await tx.notaFiscal.findFirst({
-      where: { origemTipo: a.origemTipo, origemId: a.origemId, modelo: "NFSE", status: "REJEITADA", chave: null, empresaId: e.id, serie: e.serieDps, ambiente: dados.ambiente, numero: atual },
+      where: { origemTipo: a.origemTipo, origemId: a.origemId, osEtapa: a.osEtapa ?? null, modelo: "NFSE", status: "REJEITADA", chave: null, empresaId: e.id, serie: e.serieDps, ambiente: dados.ambiente, numero: atual },
     }) : null;
     if (recusada && !DPS_REGISTRADA.test(recusada.motivo ?? ""))
       return tx.notaFiscal.update({ where: { id: recusada.id }, data: { ...dados, status: "RASCUNHO", xml: null, motivo: null } });

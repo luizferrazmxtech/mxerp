@@ -64,7 +64,8 @@ export function whereContas(tipo: "PAGAR" | "RECEBER", sp: ParamsContas, pessoas
   if (sp.forma) and.push({ formaPagamentoId: sp.forma });
   if (sp.cli) and.push({ pessoaId: sp.cli });
   // "Ver no financeiro" da venda, OS ou compra: as contas daquele documento
-  if (sp.doc) and.push({ origemId: sp.doc });
+  // várias separadas por vírgula: as contas das OS de uma obra (lista de OS ?obra= › Faturar a obra)
+  if (sp.doc) and.push(sp.doc.includes(",") ? { origemId: { in: sp.doc.split(",").filter(Boolean) } } : { origemId: sp.doc });
   const q = sp.q?.trim();
   // cada palavra em qualquer ordem: descrição ("Venda de nº 8698"), cliente/fornecedor ou o valor
   and.push(...cadaPalavra(q, (p): Prisma.LancamentoWhereInput[] => {

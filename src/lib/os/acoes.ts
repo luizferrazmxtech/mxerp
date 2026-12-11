@@ -15,6 +15,7 @@ import type { DadosOs } from "./tipos";
 import { definirOrigemItens } from "./itensCarro";
 import { corrigirTrabalho, duracao } from "./trabalho";
 import { avisoAutomaticoOs } from "@/lib/whatsapp/os";
+import { desfazerEtapa, faturarEtapa } from "./etapas";
 
 const situacaoAtual = async (id: string | undefined) => (id ? (await prisma.ordemServico.findUnique({ where: { id }, select: { situacaoId: true } }))?.situacaoId ?? null : null);
 
@@ -295,5 +296,44 @@ export async function corrigirTempoOsAcao(_: Resultado, form: FormData): Promise
     const r = await corrigirTrabalho(u, id, trechos, String(form.get("observacao") ?? ""));
     revalidatePath(`/os/${id}`);
     return { ok: true, mensagem: `Tempo corrigido. Mão de obra: ${duracao(r.fechadoMs)}.` };
+  } catch (e) { return erro(e); }
+}
+
+/** Aba Etapas › Faturar etapa: lança as contas a receber (e os boletos) dos itens da etapa. */
+export async function faturarEtapaAcao(_: Resultado, form: FormData): Promise<Resultado> {
+  const u = await exigirAcao("os.faturarEtapa");
+  const id = String(form.get("id"));
+  try {
+    const numero = Math.trunc(Number(form.get("etapa")));
+    const r = await faturarEtapa(id, {
+      numero, nome: String(form.get("nome") ?? ""), empresaServicosId: String(form.get("empresaServicosId") ?? "") || null, formaPagamentoId: String(form.get("formaPagamentoId") ?? "") || null,
+      parcelas: Math.trunc(Number(form.get("parcelas")) || 1), primeiroVencimento: String(form.get("vencimento") ?? ""), intervaloDias: Math.trunc(Number(form.get("intervalo")) || 30),
+    }, u);
+    const bol = avisoBoletos(await boletosDoDocumento({ origemTipo: "OS", origemId: id }));
+    revalidatePath(`/os/${id}`);
+    revalidatePath("/financeiro");
+    return { ok: true, mensagem: `Etapa ${numero} faturada: ${r.total.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} em ${r.parcelas}x.${bol ? ` ${bol}` : ""}` };
+  } catch (e) { return erro(e); }
+}
+
+/** Aba Etapas › Desfazer: apaga as contas da etapa (em aberto) e destrava os itens dela. */
+export async function desfazerEtapaAcao(id: string, numero: number) {
+  const u = await exigirAcao("os.faturarEtapa");
+  try {
+    await desfazerEtapa(id, numero, u);
+    revalidatePath(`/os/${id}`);
+    revalidatePath("/financeiro");
+    return { ok: true, mensagem: `Faturamento da etapa ${numero} desfeito.` };
+  } catch (e) { return erro(e); }
+}
+
+/** Aba Etapas › Emitir NFS-e / NF-e da etapa (só os itens dela, pela empresa escolhida ao faturar). */
+export async function emitirNotaEtapaAcao(id: string, numero: number, tipo: "NFE" | "NFSE") {
+  const u = await exigirUsuario(GER);
+  try {
+    const n = tipo === "NFE" ? await emitirNotaOs(id, {}, numero) : await emitirNfseOs(id, {}, numero);
+    await prisma.osHistorico.create({ data: { osId: id, usuarioId: u.id, usuarioNome: u.nome, descricao: `${tipo === "NFE" ? "NF-e" : "NFS-e"} da etapa ${numero} nº ${n.numero}: ${n.status === "AUTORIZADA" ? "autorizada" : `${n.status.toLowerCase()}${n.motivo ? ` (${n.motivo})` : ""}`}` } });
+    revalidatePath(`/os/${id}`);
+    return { ok: n.status === "AUTORIZADA", mensagem: n.status === "AUTORIZADA" ? `Nota nº ${n.numero} da etapa ${numero} autorizada.` : `Nota nº ${n.numero}: ${n.motivo ?? n.status}` };
   } catch (e) { return erro(e); }
 }
