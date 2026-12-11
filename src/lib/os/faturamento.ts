@@ -50,3 +50,43 @@ export const sqlServicosFora = (o = "o") => Prisma.raw(
   `(CASE WHEN ${o}."empresaServicosId" IS NOT NULL AND ${o}."empresaServicosId" IS DISTINCT FROM ${o}."empresaId" THEN ` +
   `ROUND((GREATEST(${o}."totalServicos", 0) - COALESCE(${o}."desconto", 0) * GREATEST(${o}."totalServicos", 0) / NULLIF(GREATEST(${o}."totalProdutos", 0) + GREATEST(${o}."totalServicos", 0), 0))::numeric, 2) ELSE 0 END)`,
 );
+
+/**
+ * Faturamento por etapas (pedido do Luiz, 11/12/2026): na OS de obra, parte dos itens (ex.: a mão de obra fixa) é
+ * faturada antes da conclusão, em etapas; o resto (automação, rede...) sai na conclusão. Cada item leva o número da
+ * etapa (nulo = conclusão). A etapa leva a sua parte do desconto geral na proporção do valor dos itens; frete e
+ * outros ficam na conclusão. A conclusão fatura o total da OS menos o que as etapas já faturaram.
+ */
+type ItemEtapa = { subtotal: Prisma.Decimal | number; etapa: number | null };
+export type ParteOs = { totalProdutos: number; totalServicos: number; desconto: number; total: number };
+
+const soma = (l: ItemEtapa[]) => r2(l.reduce((s, i) => s + Number(i.subtotal), 0));
+
+/** Valores de uma etapa (ainda não faturada) pelos itens marcados com ela. */
+export function valoresEtapa(o: { desconto: Prisma.Decimal | number }, produtos: ItemEtapa[], servicos: ItemEtapa[], etapa: number): ParteOs {
+  const bp = soma(produtos.filter((i) => i.etapa === etapa)), bs = soma(servicos.filter((i) => i.etapa === etapa));
+  const base = soma(produtos) + soma(servicos);
+  const desconto = base > 0 ? Math.min(r2(bp + bs), r2((Number(o.desconto) * (bp + bs)) / base)) : 0;
+  return { totalProdutos: bp, totalServicos: bs, desconto, total: r2(bp + bs - desconto) };
+}
+
+/** O que fica para a conclusão: itens sem etapa ou de etapa ainda não faturada, frete, outros e o resto do desconto. */
+export function parteConclusao(o: { desconto: Prisma.Decimal | number; total: Prisma.Decimal | number }, produtos: ItemEtapa[], servicos: ItemEtapa[],
+  faturadas: { numero: number; desconto: Prisma.Decimal | number; total: Prisma.Decimal | number }[]): ParteOs {
+  const nums = new Set(faturadas.map((e) => e.numero));
+  const resta = (i: ItemEtapa) => i.etapa == null || !nums.has(i.etapa);
+  return {
+    totalProdutos: soma(produtos.filter(resta)), totalServicos: soma(servicos.filter(resta)),
+    desconto: Math.max(0, r2(Number(o.desconto) - faturadas.reduce((s, e) => s + Number(e.desconto), 0))),
+    total: r2(Number(o.total) - faturadas.reduce((s, e) => s + Number(e.total), 0)),
+  };
+}
+
+/** Reparte `total` nas parcelas mantendo a proporção entre elas (a última fecha os centavos). */
+export function reajustarValores<T extends { valor: Prisma.Decimal | number }>(parcelas: T[], total: number): (T & { valor: number })[] {
+  const atual = parcelas.reduce((s, p) => s + Number(p.valor), 0);
+  if (!parcelas.length) return [];
+  const novos = parcelas.map((p) => (atual > 0 ? r2((Number(p.valor) * total) / atual) : r2(total / parcelas.length)));
+  novos[novos.length - 1] = r2(total - novos.slice(0, -1).reduce((s, x) => s + x, 0));
+  return parcelas.map((p, i) => ({ ...p, valor: novos[i] }));
+}

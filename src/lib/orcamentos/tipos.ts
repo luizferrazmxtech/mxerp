@@ -6,11 +6,15 @@ export { lerNumero };
 export type LinhaProduto = { id?: string; produtoId: string; nome: string; codigo: string; unidade: string; detalhes: string; quantidade: string; tipoValorId: string; valorUnit: string; desconto: string; descontoPct: boolean; valores?: { tipoValorId: string; valor: number }[]; disponivel?: number | null; nosCarros?: number | null;
   /** só OS: a peça sai deste local (o carro do técnico) em vez do estoque da loja; vazio = loja */
   localOrigemId?: string;
+  /** só OS (faturamento por etapas): número da etapa em que o item é faturado; vazio = na conclusão */
+  etapa?: string;
   /** item avulso: digitado na hora, sem cadastro e sem estoque (o nome é a descrição digitada) */
   avulso?: boolean;
   /** só na tela: descrição do item avulso que esta linha está substituindo (troca pelo produto cadastrado) */
   eraAvulso?: string };
-export type LinhaServico = { id?: string; servicoId: string; nome: string; codigo: string; detalhes: string; quantidade: string; valorUnit: string; desconto: string; descontoPct: boolean };
+export type LinhaServico = { id?: string; servicoId: string; nome: string; codigo: string; detalhes: string; quantidade: string; valorUnit: string; desconto: string; descontoPct: boolean;
+  /** só OS (faturamento por etapas): número da etapa em que o item é faturado; vazio = na conclusão */
+  etapa?: string };
 export type Parcela = { vencimento: string; valor: string; formaPagamentoId: string; observacao: string;
   /** cartão (venda/OS): bandeira e nº de vezes, para calcular a taxa da forma */
   bandeira?: string; vezes?: string };

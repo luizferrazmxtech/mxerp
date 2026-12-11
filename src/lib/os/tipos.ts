@@ -26,6 +26,8 @@ export type DadosOs = DadosOrcamento & {
   outros: string;
   /** empresa que fatura os serviços (NFS-e e conta a receber dela); vazio = a própria empresa da OS */
   empresaServicosId?: string;
+  /** obra/projeto do cliente: agrupa várias OS para acompanhar e faturar juntas */
+  obra?: string;
 };
 
 /** Durações do agendamento da OS (minutos). */

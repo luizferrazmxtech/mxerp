@@ -300,7 +300,7 @@ export async function alterarSituacaoTx(
   const [os] = await tx.$queryRaw<{ id: string; situacao: SituacaoOs }[]>`
     SELECT id, situacao FROM "OrdemServico" WHERE id = ${osId} FOR NO KEY UPDATE`;
   if (!os) throw new EstoqueError("OS não encontrada");
-  if (os.situacao === "FATURADA" && nova !== "FATURADA") await cancelarRecebimentos(tx, "OS", osId, opts.forcar);
+  if (os.situacao === "FATURADA" && nova !== "FATURADA") await cancelarRecebimentos(tx, "OS", osId, opts.forcar, nova === "CANCELADA" ? {} : { osEtapa: null });
   const de = estadoEstoque(os.situacao);
   const para = estadoEstoque(nova);
   await transicionarEstoque(tx, "OS", osId, de, para, async () =>

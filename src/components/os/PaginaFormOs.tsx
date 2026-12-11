@@ -34,6 +34,8 @@ export default async function PaginaFormOs({ id, clienteId }: { id?: string; cli
     situacaoPadraoOs(),
     prisma.equipe.findMany({ where: { ativo: true }, select: { id: true, nome: true }, orderBy: { nome: "asc" } }),
   ]);
+  // obras já usadas nas OS desta empresa (sugestões do campo Obra)
+  const obras = (await prisma.ordemServico.findMany({ where: { obra: { not: null } }, distinct: ["obra"], select: { obra: true }, orderBy: { obra: "asc" }, take: 300 })).map((x) => x.obra!);
   // quem fatura os serviços: a empresa da OS primeiro, depois as outras ativas (ex.: VFX, só serviços)
   const [todasEmpresas, loja] = await Promise.all([prisma.empresa.findMany({ orderBy: { createdAt: "asc" }, select: { id: true, nomeFantasia: true, razaoSocial: true, ativa: true } }), lojaAtual()]);
   const carros = (await carrosDasEquipes()).map((c) => ({ equipeId: c.equipeId, localId: c.localId, nome: c.nome }));
@@ -60,6 +62,7 @@ export default async function PaginaFormOs({ id, clienteId }: { id?: string; cli
         cliente: { select: { nome: true } }, transportadora: { select: { nome: true } }, parcelas: { orderBy: { numero: "asc" } }, equipamentos: { orderBy: { ordem: "asc" } },
         produtos: { orderBy: [{ ordem: "asc" }, { createdAt: "asc" }], include: { produto: { select: { nome: true, codigo: true, unidade: true, valores: { where: { ativo: true }, select: { tipoValorId: true, valor: true } } } } } },
         servicos: { orderBy: [{ ordem: "asc" }, { createdAt: "asc" }], include: { servico: { select: { nome: true, codigo: true } } } },
+        etapas: { orderBy: { numero: "asc" }, select: { numero: true, total: true } },
       },
     });
     if (!o) notFound();
@@ -72,9 +75,9 @@ export default async function PaginaFormOs({ id, clienteId }: { id?: string; cli
       vendedorId: o.vendedorId ?? "", prazoEntrega: "", aosCuidados: "", canal: o.canal, centroCusto: o.centroCusto ?? "", introducao: "", situacaoId: o.situacaoId ?? padrao.id,
       produtos: o.produtos.map((l) => ({ id: l.id, produtoId: l.produtoId, avulso: !!l.descricao, nome: l.descricao ?? l.produto.nome, codigo: l.produto.codigo, unidade: l.produto.unidade, detalhes: l.detalhes ?? "",
         quantidade: qt(l.quantidade), tipoValorId: l.tipoValorId ?? tiposValor[0]?.id ?? "", valorUnit: n2(l.valorUnit), desconto: Number(l.desconto) ? n2(l.desconto) : "", descontoPct: false,
-        valores: l.produto.valores.map((x) => ({ tipoValorId: x.tipoValorId, valor: Number(x.valor) })), localOrigemId: l.localOrigemId ?? "" })),
+        valores: l.produto.valores.map((x) => ({ tipoValorId: x.tipoValorId, valor: Number(x.valor) })), localOrigemId: l.localOrigemId ?? "", etapa: l.etapa ? String(l.etapa) : "" })),
       servicos: o.servicos.map((l) => ({ id: l.id, servicoId: l.servicoId, nome: l.servico.nome, codigo: l.servico.codigo, detalhes: l.detalhes ?? "",
-        quantidade: qt(l.quantidade), valorUnit: n2(l.valorUnit), desconto: Number(l.desconto) ? n2(l.desconto) : "", descontoPct: false })),
+        quantidade: qt(l.quantidade), valorUnit: n2(l.valorUnit), desconto: Number(l.desconto) ? n2(l.desconto) : "", descontoPct: false, etapa: l.etapa ? String(l.etapa) : "" })),
       transportadoraId: o.transportadoraId ?? "", transportadoraNome: o.transportadora?.nome ?? "", frete: n2(o.frete), mostrarEntrega: o.mostrarEntrega, enderecoEntregaId: o.enderecoEntregaId ?? "",
       desconto: pct ? qt(o.descontoPercentual) : Number(o.desconto) ? n2(o.desconto) : "", descontoPct: pct, exibirTotal: o.exibirTotal,
       gerarCondicoes: true, condicao: o.condicao === "PARCELADO" ? "PARCELADO" : "AVISTA", formaPagamentoId: o.formaPagamentoId ?? "",
@@ -84,7 +87,8 @@ export default async function PaginaFormOs({ id, clienteId }: { id?: string; cli
       bandeira: o.parcelas[0]?.bandeira ?? "", vezes: o.parcelas[0]?.vezes ? String(o.parcelas[0].vezes) : "",
       observacoes: o.observacoes ?? "", observacaoInterna: o.observacaoInterna ?? "", camposExtras: (o.camposExtras ?? {}) as Record<string, string>,
       proximoNumero: proximo, anexos,
-      empresaServicosId: o.empresaServicosId ?? "",
+      empresaServicosId: o.empresaServicosId ?? "", obra: o.obra ?? "",
+      etapasFaturadas: o.etapas.map((e) => ({ numero: e.numero, total: Number(e.total) })),
       tipoAtendimento: o.tipoAtendimento, descricaoVisita: o.descricaoVisita ?? "",
       entrada: isoLocalSP(o.entrada), saida: isoLocalSP(o.saida), agendaInicio: isoLocalSP(o.agendaInicio), agendaDuracao: o.agendaDuracaoMin ? String(o.agendaDuracaoMin) : "", prioridade: o.prioridade ?? "", tecnicoIds: o.tecnicoIds.length ? o.tecnicoIds : [o.tecnicoId ?? ""], equipeId: o.equipeId ?? "", outros: n2(o.outros),
       equipamentos: o.equipamentos.map((e) => ({ equipamento: e.equipamento, marca: s(e.marca), modelo: s(e.modelo), serie: s(e.serie), condicoes: s(e.condicoes), defeitos: s(e.defeitos), acessorios: s(e.acessorios), solucao: s(e.solucao), laudo: s(e.laudo), garantia: s(e.garantia) })),
@@ -99,7 +103,7 @@ export default async function PaginaFormOs({ id, clienteId }: { id?: string; cli
     <Pagina titulo={`${acao} OS`} trilha={[{ rotulo: "Ordens de serviços", href: "/os" }, { rotulo: acao }]}>
       <FormOrcamento inicial={inicial} modo="os"
         op={{ vendedores: usuarios, tecnicos: tecnicos.length ? tecnicos : usuarios, equipes, carros, situacoes: situacoes.map((s) => ({ id: s.id, nome: `${s.nome} (${avisoSituacaoOs(s)})` })), formas, tiposValor, campos,
-          centros: centros, canais: canalLista(canais.map((c) => c.nome), inicial.canal), empresas }}
+          centros: centros, canais: canalLista(canais.map((c) => c.nome), inicial.canal), empresas, obras }}
         vis={{
           dados: colunasVisiveis(u?.preferencias, "os-campos", CAMPOS_OS, CAMPOS_OS.map((c) => c.chave)),
           itens: colunasVisiveis(u?.preferencias, "os-itens", COLUNAS_ITENS, COLUNAS_ITENS.map((c) => c.chave)),

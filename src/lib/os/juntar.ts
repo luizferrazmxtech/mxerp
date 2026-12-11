@@ -48,6 +48,7 @@ export async function bloqueiosJuncaoOs(tx: Tx | typeof prisma, ids: string[], u
     if (lancs.some((l) => l.transacaoId) || (lancs.length && (await tx.transacaoPagSeguro.count({ where: { lancamentoId: { in: lancs.map((l) => l.id) } } })))) b.push(`${p} tem recebimento conciliado com o extrato`);
     if (lancs.some((l) => l.boletos.some((x) => BOLETOS_ATIVOS.includes(x.situacao)))) b.push(`${p} tem boleto registrado no Inter: cancele o boleto antes`);
     if (await tx.lancamentoAgrupado.count({ where: { origemTipo: "OS", origemId: o.id } })) b.push(`${p} tem conta agrupada no financeiro: desagrupe antes`);
+    if (await tx.osEtapa.count({ where: { osId: o.id } })) b.push(`${p} já tem etapa faturada: desfaça o faturamento da etapa antes`);
   }
   return { ordens, bloqueios: b };
 }
