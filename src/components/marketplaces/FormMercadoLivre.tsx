@@ -55,6 +55,13 @@ export default function FormMercadoLivre({ c, admin, empresas, contas, situacoes
             <label className="flex items-center gap-2 self-end pb-2 text-[13px]"><input type="checkbox" name="sincronizarEstoque" defaultChecked={c.sincronizarEstoque} /> Mandar o estoque do MXERP para os anúncios</label>
             <p className="-mt-1 text-[11px] text-slate-500 md:col-span-3">Imposto em branco usa a alíquota do Simples cadastrada em Fiscal › Impostos para a empresa do Mercado Livre. O estoque enviado é o disponível da empresa (físico menos reservado, sem os carros), de hora em hora e logo depois de cada sincronização; anúncios Full não recebem (o estoque está no Mercado Livre).</p>
           </fieldset>
+        </Bloco>
+        <Bloco icone="whatsapp" titulo={<>Avisos no <b>WhatsApp</b></>} subtitulo="Os avisos saem pelo WhatsApp do MXERP (Configurações › Integrações › WhatsApp) para os números abaixo.">
+          <fieldset disabled={!admin} className="grid gap-3 md:grid-cols-3">
+            <Campo rotulo="Números que recebem os avisos" className="md:col-span-3"><input name="avisoNumeros" defaultValue={c.avisoNumeros} placeholder="DDD + número, separados por vírgula. Ex.: 11999990000, 11988887777" className="campo" /></Campo>
+            <label className="flex items-center gap-2 text-[13px] md:col-span-3"><input type="checkbox" name="avisoAtendimento" defaultChecked={c.avisoAtendimento} /> Avisar na hora de pergunta de comprador, mensagem pós-venda e reclamação nova</label>
+            <label className="flex items-center gap-2 text-[13px] md:col-span-3"><input type="checkbox" name="avisoDiario" defaultChecked={c.avisoDiario} /> Resumo diário: anúncio que virou prejuízo, perdeu o catálogo ou zerou o estoque, e o que está esperando resposta</label>
+          </fieldset>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             {admin ? <button className="btn-verde" disabled={salvando}>{salvando ? "Salvando…" : "Salvar"}</button> : <p className="text-[13px] text-slate-500">Só o administrador altera esta configuração.</p>}
             <Msg r={r} />

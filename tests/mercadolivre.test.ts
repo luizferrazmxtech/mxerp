@@ -215,6 +215,8 @@ describe("pedidos do Mercado Livre", () => {
     expect(await ml.receberNotificacaoML("errado", { topic: "orders_v2", resource: "/orders/2000007" }, { transporte: f.transporte })).toEqual({ status: 404 });
     const token = (await prisma.integracaoMarketplace.findUniqueOrThrow({ where: { id: "MERCADO_LIVRE" } })).webhookToken!;
     expect(await ml.receberNotificacaoML(token, { topic: "orders_v2", resource: "/orders/2000007", user_id: 123456 }, { transporte: f.transporte })).toEqual({ status: 200, etapa: "AGUARDANDO_LIBERACAO" });
-    expect(await ml.receberNotificacaoML(token, { topic: "questions", resource: "/questions/1" }, { transporte: f.transporte })).toMatchObject({ ignorado: "questions" });
+    // perguntas, mensagens e reclamações atualizam o atendimento; o resto é ignorado
+    expect(await ml.receberNotificacaoML(token, { topic: "questions", resource: "/questions/1" }, { transporte: f.transporte })).toEqual({ status: 200, atendimento: true });
+    expect(await ml.receberNotificacaoML(token, { topic: "items", resource: "/items/MLB1" }, { transporte: f.transporte })).toMatchObject({ ignorado: "items" });
   });
 });

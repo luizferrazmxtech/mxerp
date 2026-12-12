@@ -187,6 +187,7 @@ export default async function VerVenda({ params, searchParams }: { params: Promi
               <div className="mt-2 flex flex-wrap gap-3 border-t pt-2 text-[12px]">
                 <a href={`https://www.mercadolivre.com.br/vendas/${pedidoML.externoId}/detalhe`} target="_blank" rel="noreferrer" className="text-marca hover:underline">Abrir no Mercado Livre</a>
                 <Link href={`/marketplaces?q=${pedidoML.externoId}`} className="text-marca hover:underline">Ver nos pedidos</Link>
+                <Link href={`/marketplaces/atendimento?aba=mensagens&pedido=${pedidoML.id}`} className="text-marca hover:underline">Mensagens com o comprador{pedidoML.mensagensNaoLidas ? ` (${pedidoML.mensagensNaoLidas} nova${pedidoML.mensagensNaoLidas > 1 ? "s" : ""})` : ""}</Link>
               </div>
             </div>
           )}

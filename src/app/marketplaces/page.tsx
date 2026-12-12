@@ -62,7 +62,7 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
 
   return (
     <Pagina titulo="Pedidos dos marketplaces" icone="lojas" trilha={[{ rotulo: "Vendas", href: "/vendas" }, { rotulo: "Marketplaces" }]}
-      acoes={<div className="flex gap-2"><Link href="/marketplaces/anuncios" className="btn-sec h-8 text-[12px]">Anúncios</Link><Link href="/marketplaces/publicar" className="btn-sec h-8 text-[12px]">Publicar</Link><Link href="/marketplaces/custos" className="btn-sec h-8 text-[12px]">Calculadora</Link><Link href="/marketplaces/mercado-livre" className="btn-sec h-8 text-[12px]">Mercado Livre</Link></div>}>
+      acoes={<div className="flex flex-wrap gap-2"><Link href="/marketplaces/anuncios" className="btn-sec h-8 text-[12px]">Anúncios</Link><Link href="/marketplaces/publicar" className="btn-sec h-8 text-[12px]">Publicar</Link><Link href="/marketplaces/custos" className="btn-sec h-8 text-[12px]">Calculadora</Link><Link href="/marketplaces/atendimento" className="btn-sec h-8 text-[12px]">Atendimento</Link><Link href="/marketplaces/promocoes" className="btn-sec h-8 text-[12px]">Promoções</Link><Link href="/marketplaces/reputacao" className="btn-sec h-8 text-[12px]">Reputação</Link><Link href="/marketplaces/mercado-livre" className="btn-sec h-8 text-[12px]">Mercado Livre</Link></div>}>
       {!c.conectado && (
         <p className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
           O Mercado Livre ainda não está conectado. Configure em <Link href="/marketplaces/mercado-livre" className="underline">Marketplaces › Mercado Livre</Link>.

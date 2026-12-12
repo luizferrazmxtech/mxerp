@@ -3,11 +3,11 @@ import type { Prisma } from "@prisma/client";
 import { exigirArea } from "@/lib/auth/atual";
 import { prisma } from "@/lib/db";
 import {
-  alterarPrecoAnuncioAcao, analisarUmAnuncioAcao, anunciosParaAnalisarAcao, enviarEstoqueAcao, importarAnunciosAcao, pausarAnuncioAcao, vincularAnuncioAcao,
+  alterarPrecoAnuncioAcao, analisarUmAnuncioAcao, aplicarSugestaoAcao, anunciosParaAnalisarAcao, enviarEstoqueAcao, importarAnunciosAcao, pausarAnuncioAcao, vincularAnuncioAcao,
 } from "@/lib/marketplaces/acoes";
 import { lojaDoML } from "@/lib/marketplaces/lojaML";
 import { impostoPct } from "@/lib/marketplaces/custosML";
-import { calcularCustos, corMargem, TIPOS_ANUNCIO } from "@/lib/marketplaces/custosCalc";
+import { adsPorUnidade, calcularCustos, corMargem, TIPOS_ANUNCIO } from "@/lib/marketplaces/custosCalc";
 import { CANAL_ML, NAO_ENCERRADO, CATALOGO, DESEMPENHOS, STATUS_ANUNCIO, desempenho, type Desempenho } from "@/lib/marketplaces/tipos";
 import { cadaPalavra, contem } from "@/lib/busca/palavras";
 import { brl, dataHora } from "@/lib/ui/format";
@@ -18,6 +18,7 @@ import BotaoForm from "@/components/marketplaces/BotaoForm";
 import BotaoUmPorVez from "@/components/ui/BotaoUmPorVez";
 import OutraEmpresaML from "@/components/marketplaces/OutraEmpresaML";
 import Suspenso from "@/components/ui/Suspenso";
+import FormSelecao from "@/components/ui/FormSelecao";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Anúncios do Mercado Livre" };
@@ -39,17 +40,17 @@ export default async function Anuncios({ searchParams }: { searchParams: Promise
   const trilha = [{ rotulo: "Vendas", href: "/vendas" }, { rotulo: "Marketplaces", href: "/marketplaces" }, { rotulo: "Anúncios" }];
   if (!liberado) return <Pagina titulo="Anúncios do Mercado Livre" icone="etiqueta" trilha={trilha}><OutraEmpresaML empresa={empresaML} /></Pagina>;
 
-  const sem = sp.f === "sem";
+  const sem = sp.f === "sem", precos = sp.f === "precos";
   const filtro = FILTROS.includes(sp.d as Desempenho) ? (sp.d as Desempenho) : null;
   const pp = Math.min(1000, Math.max(50, Number(sp.pp) || 100));
   const where: Prisma.AnuncioMarketplaceWhereInput = {
     canal: CANAL_ML,
-    ...(sem ? { produtoId: null } : {}), ...NAO_ENCERRADO,
+    ...(sem ? { produtoId: null } : {}), ...(precos ? { precoSugerido: { not: null } } : {}), ...NAO_ENCERRADO,
     ...(filtro ? { desempenho: filtro } : {}),
     AND: cadaPalavra(sp.q, (p) => [{ titulo: contem(p) }, { sku: contem(p) }, { anuncioId: contem(p) }, { produto: { nome: contem(p) } }, { produto: { codigo: contem(p) } }]),
   };
   const desde = new Date(Date.now() - 30 * 86400_000);
-  const [anuncios, total, grupos, semVinculo, imp] = await Promise.all([
+  const [anuncios, total, grupos, semVinculo, nSugestoes, imp] = await Promise.all([
     prisma.anuncioMarketplace.findMany({
       where, take: pp,
       orderBy: sem ? [{ titulo: "asc" }] : [{ vendas30: { sort: "desc", nulls: "last" } }, { visitas30: { sort: "desc", nulls: "last" } }, { titulo: "asc" }],
@@ -58,6 +59,7 @@ export default async function Anuncios({ searchParams }: { searchParams: Promise
     prisma.anuncioMarketplace.count({ where }),
     prisma.anuncioMarketplace.groupBy({ by: ["desempenho"], where: { canal: CANAL_ML, ...NAO_ENCERRADO }, _count: true }),
     prisma.anuncioMarketplace.count({ where: { canal: CANAL_ML, produtoId: null, ...NAO_ENCERRADO } }),
+    prisma.anuncioMarketplace.count({ where: { canal: CANAL_ML, precoSugerido: { not: null }, ...NAO_ENCERRADO } }),
     impostoPct(r),
   ]);
   const qtd = (d: Desempenho) => grupos.find((g) => g.desempenho === d)?._count ?? 0;
@@ -72,7 +74,7 @@ export default async function Anuncios({ searchParams }: { searchParams: Promise
   ];
   const margemMin = Number(r?.margemMinimaPct ?? 10);
   const aba = (f: string, rot: string) => (
-    <Link href={`/marketplaces/anuncios?${new URLSearchParams({ ...(f ? { f } : {}), ...(sp.q ? { q: sp.q } : {}) })}`} className={`aba ${(sem ? "sem" : "") === f ? "aba-ativa" : ""}`}>{rot}</Link>
+    <Link href={`/marketplaces/anuncios?${new URLSearchParams({ ...(f ? { f } : {}), ...(sp.q ? { q: sp.q } : {}) })}`} className={`aba ${(sem ? "sem" : precos ? "precos" : "") === f ? "aba-ativa" : ""}`}>{rot}</Link>
   );
 
   return (
@@ -86,9 +88,9 @@ export default async function Anuncios({ searchParams }: { searchParams: Promise
       {!r?.refreshTokenCifrado && <p className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">O Mercado Livre ainda não está conectado. Configure em <Link href="/marketplaces/mercado-livre" className="underline">Marketplaces › Mercado Livre</Link>.</p>}
       <Resumo cartoes={cartoes} />
       <div className="mb-3 flex flex-wrap items-center gap-3">
-        <nav className="flex gap-1">{aba("", "Desempenho")}{aba("sem", `Sem produto (${semVinculo})`)}</nav>
+        <nav className="flex gap-1">{aba("", "Desempenho")}{aba("precos", `Sugestões de preço (${nSugestoes})`)}{aba("sem", `Sem produto (${semVinculo})`)}</nav>
         <form className="flex items-center gap-2">
-          {sem && <input type="hidden" name="f" value="sem" />}{filtro && <input type="hidden" name="d" value={filtro} />}
+          {(sem || precos) && <input type="hidden" name="f" value={sem ? "sem" : "precos"} />}{filtro && <input type="hidden" name="d" value={filtro} />}
           <input name="q" defaultValue={sp.q} placeholder="Título, SKU, anúncio ou produto" className="campo h-8 w-64 text-[13px]" />
           <button className="btn-sec h-8 text-[12px]">Buscar</button>
         </form>
@@ -101,6 +103,39 @@ export default async function Anuncios({ searchParams }: { searchParams: Promise
         )}
       </div>
       {sem && <p className="mb-3 max-w-4xl text-[13px] text-slate-600">Anúncios sem produto do MXERP: as vendas deles não viram venda e o estoque não é enviado. Quando o SKU do anúncio é igual ao código (ou código de barras) de um produto, ele é ligado sozinho; para os outros, informe o código.</p>}
+      {precos ? (
+        <>
+          <p className="mb-3 max-w-4xl text-[13px] text-slate-600">Anúncios de catálogo que estão perdendo e podem ganhar baixando o preço <b>sem passar da margem mínima de {margemMin}%</b> (a conta já tem tarifa, frete, imposto, embalagem, Mercado Ads e custo). Nada muda sozinho: marque os que você aprova e confirme.</p>
+          <FormSelecao cada={aplicarSugestaoAcao} titulo="Aplicar as sugestões de preço" botao="Aplicar nos marcados" unidade="anúncios" resumo="{ok} preço(s) alterado(s) no Mercado Livre." voltar="/marketplaces/anuncios"
+            confirmar="Mudar o preço dos anúncios marcados no Mercado Livre para o valor sugerido? A mudança vale na hora.">
+            <div className="cartao overflow-x-auto">
+              <table className="tabela">
+                <thead><tr><th className="w-8"></th><th>Anúncio</th><th>Produto</th><th className="text-right">Preço hoje</th><th className="text-right">Preço do vencedor</th><th className="text-right">Sugerido</th><th className="text-right">Diferença</th><th className="text-right">Margem depois</th><th className="text-right" title="Últimos 30 dias">Vendas</th></tr></thead>
+                <tbody>
+                  {anuncios.map((a) => {
+                    const preco = Number(a.preco ?? 0), novo = Number(a.precoSugerido ?? 0);
+                    return (
+                      <tr key={a.id}>
+                        <td><input type="checkbox" name="ids" value={a.id} /></td>
+                        <td className="min-w-72"><div className="line-clamp-2">{a.titulo}</div><div className="text-[11px] text-slate-500">{a.permalink ? <a href={a.permalink} target="_blank" rel="noreferrer" className="font-mono text-marca hover:underline">{a.anuncioId}</a> : <span className="font-mono">{a.anuncioId}</span>} · Catálogo: {CATALOGO[a.catalogoStatus ?? ""] ?? "—"}</div></td>
+                        <td className="min-w-48">{a.produto ? <Link className="text-marca hover:underline" href={`/produtos/${a.produto.id}`}>{a.produto.codigo} · {a.produto.nome}</Link> : "—"}</td>
+                        <td className="text-right">{brl(preco)}</td>
+                        <td className="text-right">{a.precoVencedor != null ? brl(a.precoVencedor) : "—"}</td>
+                        <td className="text-right font-semibold">{brl(novo)}</td>
+                        <td className="text-right text-red-700">{brl(novo - preco)}<div className="text-[11px]">{preco ? `${(((novo - preco) / preco) * 100).toFixed(1)}%` : ""}</div></td>
+                        <td className={`text-right font-semibold ${a.margemSugerida != null ? corMargem(Number(a.margemSugerida), margemMin) : ""}`}>{a.margemSugerida != null ? `${Number(a.margemSugerida).toFixed(1)}%` : "—"}</td>
+                        <td className="text-right">{a.vendas30 ?? "—"}</td>
+                      </tr>
+                    );
+                  })}
+                  {!anuncios.length && <tr><td colSpan={9} className="py-8 text-center text-slate-500">Nenhuma sugestão agora. Elas aparecem depois da análise, para anúncio de catálogo que está perdendo e ainda cabe na margem mínima.</td></tr>}
+                </tbody>
+              </table>
+              <RodapeLista total={total} mostrando={anuncios.length} mais={`/marketplaces/anuncios?${new URLSearchParams({ f: "precos", ...(sp.q ? { q: sp.q } : {}), pp: String(pp * 2) })}`} />
+            </div>
+          </FormSelecao>
+        </>
+      ) : (
       <div className="cartao overflow-x-auto">
         <table className="tabela">
           <thead><tr>
@@ -112,8 +147,9 @@ export default async function Anuncios({ searchParams }: { searchParams: Promise
             {anuncios.map((a) => {
               const preco = Number(a.preco ?? 0);
               const custo = Number(a.produto?.custo ?? 0);
+              const ads = adsPorUnidade(Number(a.adsCusto30 ?? 0), a.vendas30);
               const c = a.produto && preco > 0 && a.tarifaVenda != null
-                ? calcularCustos({ preco, custo, tarifaPct: 0, tarifaFixa: Number(a.tarifaVenda), frete: Number(a.freteVendedor ?? 0), impostoPct: imp.pct, embalagem: Number(r?.embalagemCusto ?? 0), outrosPct: Number(r?.outrosCustosPct ?? 0) })
+                ? calcularCustos({ preco, custo, tarifaPct: 0, tarifaFixa: Number(a.tarifaVenda), frete: Number(a.freteVendedor ?? 0), impostoPct: imp.pct, embalagem: Number(r?.embalagemCusto ?? 0), outrosPct: Number(r?.outrosCustosPct ?? 0), ads })
                 : null;
               const conv = a.visitas30 ? ((a.vendas30 ?? 0) / a.visitas30) * 100 : null;
               const d = desempenho(a.desempenho);
@@ -150,10 +186,11 @@ export default async function Anuncios({ searchParams }: { searchParams: Promise
                     <td className="text-right">{a.visitas30 ?? "—"}<Mini pontos={a.metricas.map((m) => m.visitas)} /></td>
                     <td className="text-right">{a.vendas30 ?? "—"}{a.vendidosTotal != null && <div className="text-[11px] text-slate-500">{a.vendidosTotal} no total</div>}</td>
                     <td className="text-right">{conv != null ? `${conv.toFixed(1)}%` : "—"}</td>
-                    <td className={`text-right font-semibold ${c ? corMargem(c.margemPct, margemMin) : ""}`}>{c ? <>{c.margemPct.toFixed(1)}%<div className="text-[11px] font-normal">{brl(c.lucro)}/un.</div></> : <span className="font-normal text-slate-400">{a.produto ? "analisar" : "—"}</span>}</td>
+                    <td className={`text-right font-semibold ${c ? corMargem(c.margemPct, margemMin) : ""}`}>{c ? <>{c.margemPct.toFixed(1)}%<div className="text-[11px] font-normal">{brl(c.lucro)}/un.</div>{a.adsCusto30 != null && Number(a.adsCusto30) > 0 && <div className="text-[11px] font-normal text-slate-500" title={`Mercado Ads em 30 dias: ${brl(a.adsCusto30)} em ${a.adsCliques30 ?? 0} clique(s), ${a.adsUnidades30 ?? 0} venda(s) pelo anúncio pago${a.adsAcos != null ? `, ACOS ${Number(a.adsAcos).toFixed(1)}%` : ""}`}>Ads {brl(ads)}/un.</div>}</> : <span className="font-normal text-slate-400">{a.produto ? "analisar" : "—"}</span>}</td>
                     <td>
                       {d ? <span className={`pilula inline-flex items-center gap-1 ${d.pilula}`}><Icone nome={d.icone} size={12} />{d.rotulo}</span> : <span className="text-[12px] text-slate-400">não analisado</span>}
                       {a.motivo && <div className="mt-1 max-w-80 text-[11px] text-slate-600">{a.motivo}</div>}
+                      {a.sugestaoMotivo && <div className="mt-1 max-w-80 text-[11px] text-sky-800">{a.sugestaoMotivo}{a.precoSugerido != null && <> <Link href="/marketplaces/anuncios?f=precos" className="underline">Ver sugestões</Link></>}</div>}
                       {a.erro && <div className="mt-1 max-w-80 text-[11px] text-red-700">{a.erro}</div>}
                     </td>
                   </>}
@@ -181,6 +218,7 @@ export default async function Anuncios({ searchParams }: { searchParams: Promise
         </table>
         <RodapeLista total={total} mostrando={anuncios.length} mais={`/marketplaces/anuncios?${new URLSearchParams({ ...(sem ? { f: "sem" } : {}), ...(filtro ? { d: filtro } : {}), ...(sp.q ? { q: sp.q } : {}), pp: String(pp * 2) })}`} />
       </div>
+      )}
     </Pagina>
   );
 }

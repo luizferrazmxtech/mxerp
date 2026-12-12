@@ -24,6 +24,7 @@ export async function salvarConfigMLAcao(_: Resultado, form: FormData): Promise<
       cancelarAuto: form.get("cancelarAuto") === "on", sincronizarAuto: form.get("sincronizarAuto") === "on",
       impostoPct: str(form.get("impostoPct")), embalagemCusto: str(form.get("embalagemCusto")), outrosCustosPct: str(form.get("outrosCustosPct")),
       margemMinimaPct: str(form.get("margemMinimaPct")), tipoAnuncioPadrao: str(form.get("tipoAnuncioPadrao")), sincronizarEstoque: form.get("sincronizarEstoque") === "on",
+      avisoNumeros: str(form.get("avisoNumeros")), avisoAtendimento: form.get("avisoAtendimento") === "on", avisoDiario: form.get("avisoDiario") === "on",
     });
     atualizar();
     return { ok: true, mensagem: "Configuração do Mercado Livre salva" };
@@ -112,6 +113,12 @@ export async function anunciosParaAnalisarAcao(): Promise<string[]> {
   await exigirUsuario(["ADMIN", "GERENTE"]);
   const { importarAnunciosML } = await import("./anunciosML");
   await importarAnunciosML();
+  // o gasto do Mercado Ads entra na margem: traz antes de analisar (conta sem Ads não atrapalha)
+  try {
+    const { ClienteML } = await import("./mercadolivre");
+    const { sincronizarAdsML } = await import("./extrasML");
+    await sincronizarAdsML(await ClienteML.criar());
+  } catch { /* segue sem Ads */ }
   const lista = await prisma.anuncioMarketplace.findMany({ where: { canal: "MERCADO_LIVRE", status: { in: ["active", "paused"] } }, select: { id: true }, orderBy: { anuncioId: "asc" } });
   return lista.map((a) => a.id);
 }
@@ -223,4 +230,106 @@ export async function publicarLoteAcao(produtoId: string): Promise<Resultado> {
   const r = await publicarAutomaticoML(produtoId);
   if (r.ok) atualizarAnuncios();
   return r;
+}
+
+// ---------- sugestão de preço (catálogo com piso de margem): só com confirmação
+
+export async function aplicarSugestaoAcao(id: string): Promise<Resultado> {
+  await exigirUsuario(["ADMIN", "GERENTE"]);
+  try {
+    const { aplicarSugestaoPreco } = await import("./anunciosML");
+    const preco = await aplicarSugestaoPreco(id);
+    return { ok: true, mensagem: `Preço alterado para ${reais(preco)}` };
+  } catch (e) { return erro(e); }
+}
+
+// ---------- atendimento: perguntas, mensagens, reclamações
+
+const atualizarAtendimento = () => { revalidatePath("/marketplaces/atendimento"); revalidatePath("/marketplaces"); };
+
+export async function atualizarAtendimentoAcao(_: Resultado, _form: FormData): Promise<Resultado> {
+  await exigirUsuario(["ADMIN", "GERENTE"]);
+  try {
+    const { sincronizarAtendimentoML } = await import("./atendimentoML");
+    const r = await sincronizarAtendimentoML();
+    atualizarAtendimento();
+    if ("ignorado" in r) return { ok: false, mensagem: r.ignorado };
+    return { ok: !r.erros.length, mensagem: r.erros.length ? r.erros.join(" · ") : "Atendimento atualizado" };
+  } catch (e) { return erro(e); }
+}
+
+export async function responderPerguntaAcao(_: Resultado, form: FormData): Promise<Resultado> {
+  const u = await exigirUsuario(["ADMIN", "GERENTE"]);
+  try {
+    const { responderPerguntaML } = await import("./atendimentoML");
+    await responderPerguntaML(str(form.get("id")), str(form.get("texto")), u.nome);
+    atualizarAtendimento();
+    return { ok: true, mensagem: "Resposta publicada no Mercado Livre" };
+  } catch (e) { return erro(e); }
+}
+
+export async function enviarMensagemAcao(_: Resultado, form: FormData): Promise<Resultado> {
+  const u = await exigirUsuario(["ADMIN", "GERENTE"]);
+  try {
+    const { enviarMensagemML } = await import("./atendimentoML");
+    await enviarMensagemML(str(form.get("pedidoId")), str(form.get("texto")), u.nome);
+    atualizarAtendimento();
+    return { ok: true, mensagem: "Mensagem enviada ao comprador" };
+  } catch (e) { return erro(e); }
+}
+
+/** Confirmação da devolução proposta por uma reclamação: cancela a venda ou lança devolução + estorno. */
+export async function devolverReclamacaoAcao(_: Resultado, form: FormData): Promise<Resultado> {
+  const u = await exigirUsuario(["ADMIN", "GERENTE"]);
+  try {
+    const { devolverReclamacao } = await import("./atendimentoML");
+    const r = await devolverReclamacao(str(form.get("id")), { id: u.id, nome: u.nome });
+    atualizarAtendimento(); revalidatePath("/vendas");
+    return { ok: true, mensagem: r.modo === "CANCELAR" ? `Venda nº ${r.vendaNumero} cancelada: estoque devolvido e conta a receber apagada` : `Devolução nº ${r.devolucao} lançada na venda nº ${r.vendaNumero}, com o estorno no Mercado Pago` };
+  } catch (e) { return erro(e); }
+}
+
+export async function dispensarReclamacaoAcao(_: Resultado, form: FormData): Promise<Resultado> {
+  const u = await exigirUsuario(["ADMIN", "GERENTE"]);
+  try {
+    const { dispensarReclamacao } = await import("./atendimentoML");
+    await dispensarReclamacao(str(form.get("id")), u.nome, str(form.get("obs")));
+    atualizarAtendimento();
+    return { ok: true, mensagem: "Reclamação marcada como resolvida sem devolução no MXERP" };
+  } catch (e) { return erro(e); }
+}
+
+// ---------- promoções, Ads e reputação
+
+export async function atualizarExtrasAcao(_: Resultado, _form: FormData): Promise<Resultado> {
+  await exigirUsuario(["ADMIN", "GERENTE"]);
+  try {
+    const { sincronizarExtrasML } = await import("./extrasML");
+    const r = await sincronizarExtrasML();
+    revalidatePath("/marketplaces/promocoes"); revalidatePath("/marketplaces/reputacao"); atualizarAnuncios();
+    return { ok: !r.erros.length, mensagem: r.erros.length ? r.erros.join(" · ") : `Atualizado: ${r.promocoes?.itens ?? 0} oferta(s) de promoção${r.ads && !r.ads.semAds ? `, ${r.ads.anuncios} anúncio(s) com Mercado Ads` : ""}` };
+  } catch (e) { return erro(e); }
+}
+
+/** Entrar ou sair de uma promoção: a tela mostra a margem no preço promocional e pede confirmação antes. */
+export async function participarPromocaoAcao(_: Resultado, form: FormData): Promise<Resultado> {
+  await exigirUsuario(["ADMIN", "GERENTE"]);
+  try {
+    const { participarPromocaoML } = await import("./extrasML");
+    const entrar = str(form.get("entrar")) === "1";
+    const preco = str(form.get("preco")) ? numero(form.get("preco")) : null;
+    await participarPromocaoML(str(form.get("id")), entrar, preco);
+    revalidatePath("/marketplaces/promocoes");
+    return { ok: true, mensagem: entrar ? "Anúncio incluído na promoção" : "Anúncio retirado da promoção" };
+  } catch (e) { revalidatePath("/marketplaces/promocoes"); return erro(e); }
+}
+
+/** Margem no preço digitado para a promoção (a tela mostra antes de pedir a confirmação). */
+export async function simularPromocaoAcao(id: string, preco: number): Promise<{ ok: boolean; mensagem: string; margemPct?: number; lucro?: number; margemMinima?: number }> {
+  await exigirUsuario(["ADMIN", "GERENTE"]);
+  try {
+    const { simularPromocaoML } = await import("./extrasML");
+    const m = await simularPromocaoML(id, preco);
+    return m ? { ok: true, mensagem: "", ...m } : { ok: true, mensagem: "Anúncio sem produto ligado: não dá para calcular a margem." };
+  } catch (e) { return erro(e); }
 }

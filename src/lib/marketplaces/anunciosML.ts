@@ -4,7 +4,8 @@ import { naLoja } from "@/lib/empresa/loja";
 import { resumoProduto } from "@/lib/estoque/estoque";
 import { ClienteML, MercadoLivreError, integracaoML, produtoPorSku, type DepsML, type PedidoML } from "./mercadolivre";
 import { custoDoProduto, freteML, impostoPct, tarifaML } from "./custosML";
-import { calcularCustos } from "./custosCalc";
+import { adsPorUnidade, calcularCustos } from "./custosCalc";
+import type { Mudanca } from "./extrasML";
 import { CANAL_ML, NAO_ENCERRADO, classificarAnuncio } from "./tipos";
 
 /**
@@ -118,7 +119,7 @@ async function vendasPorDia(desde: Date) {
   return m;
 }
 
-export type ResumoAnalise = { anuncios: number; ganhando: number; perdendo: number; erros: string[] };
+export type ResumoAnalise = { anuncios: number; ganhando: number; perdendo: number; sugestoes: number; erros: string[]; mudancas: Mudanca[] };
 
 /**
  * Analisa os anúncios: visitas dia a dia (30 dias), vendas, catálogo, tarifa/frete no preço atual e margem.
@@ -142,7 +143,8 @@ export async function analisarAnunciosML(deps: DepsML & { ids?: string[] } = {})
     const unicos = [...new Set(anuncios.map((a) => a.anuncioId))];
     const itens = new Map((await itensML(ml, unicos)).map((i) => [i.id, i]));
     for (const it of itens.values()) await gravarItemML(it);
-    const res: ResumoAnalise = { anuncios: 0, ganhando: 0, perdendo: 0, erros: [] };
+    const res: ResumoAnalise = { anuncios: 0, ganhando: 0, perdendo: 0, sugestoes: 0, erros: [], mudancas: [] };
+    const brl = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
     const visitasCache = new Map<string, Visitas>();
     const catalogoCache = new Map<string, { status?: string; price_to_win?: number | null; winner?: { price?: number } | null } | null>();
     for (const a0 of anuncios) {
@@ -176,13 +178,30 @@ export async function analisarAnunciosML(deps: DepsML & { ids?: string[] } = {})
         // custos no preço atual
         const preco = Number(a.preco ?? item?.price ?? 0);
         let margemPct: number | null = null, tarifa: number | null = null, frete: number | null = null;
+        // sugestão de preço: só quando ganha o catálogo sem passar do piso de margem (quem aplica é a pessoa, na tela)
+        let precoSugerido: number | null = null, margemSugerida: number | null = null, sugestaoMotivo: string | null = null;
+        const tipo = a.tipoAnuncio ?? r.tipoAnuncioPadrao;
+        const ads = adsPorUnidade(Number(a.adsCusto30 ?? 0), vendas30);
         if (preco > 0) {
-          const t = await tarifaML(ml, preco, a.tipoAnuncio ?? r.tipoAnuncioPadrao, a.categoriaId);
-          frete = await freteML(ml, { preco, tipo: a.tipoAnuncio ?? r.tipoAnuncioPadrao, itemId: a.anuncioId, freteGratis: a.freteGratis });
+          const t = await tarifaML(ml, preco, tipo, a.categoriaId);
+          frete = await freteML(ml, { preco, tipo, itemId: a.anuncioId, freteGratis: a.freteGratis });
           tarifa = t.total;
           if (a.produtoId) {
-            const c = calcularCustos({ preco, custo: await custoDoProduto(a.produtoId), tarifaPct: t.pct, tarifaFixa: t.fixa, frete: frete ?? 0, impostoPct: imp.pct, embalagem: Number(r.embalagemCusto), outrosPct: Number(r.outrosCustosPct) });
-            margemPct = c.margemPct;
+            const custo = await custoDoProduto(a.produtoId);
+            const fixos = { custo, impostoPct: imp.pct, embalagem: Number(r.embalagemCusto), outrosPct: Number(r.outrosCustosPct), ads };
+            margemPct = calcularCustos({ preco, tarifaPct: t.pct, tarifaFixa: t.fixa, frete: frete ?? 0, ...fixos }).margemPct;
+            const alvo = Number(cat?.price_to_win ?? 0);
+            if (a.status === "active" && cat && cat.status !== "winning" && alvo > 0 && alvo < preco) {
+              const t2 = await tarifaML(ml, alvo, tipo, a.categoriaId);
+              const f2 = await freteML(ml, { preco: alvo, tipo, itemId: a.anuncioId, freteGratis: a.freteGratis });
+              const m2 = calcularCustos({ preco: alvo, tarifaPct: t2.pct, tarifaFixa: t2.fixa, frete: f2 ?? 0, ...fixos }).margemPct;
+              if (m2 >= Number(r.margemMinimaPct)) {
+                precoSugerido = alvo; margemSugerida = m2;
+                sugestaoMotivo = `Baixar de ${brl(preco)} para ${brl(alvo)} ganha o catálogo e a margem fica em ${m2.toFixed(1)}% (piso ${Number(r.margemMinimaPct)}%).`;
+              } else {
+                sugestaoMotivo = `Para ganhar o catálogo o preço teria que ser ${brl(alvo)}, com margem de ${m2.toFixed(1)}%: abaixo do piso de ${Number(r.margemMinimaPct)}%. Sem sugestão.`;
+              }
+            }
           }
         }
         const cl = classificarAnuncio({
@@ -198,8 +217,20 @@ export async function analisarAnunciosML(deps: DepsML & { ids?: string[] } = {})
             precoParaGanhar: cat?.price_to_win != null ? D(Number(cat.price_to_win)) : null, precoVencedor: cat?.winner?.price != null ? D(Number(cat.winner.price)) : null,
             tarifaVenda: tarifa != null ? D(tarifa) : null, freteVendedor: frete != null ? D(frete) : null,
             desempenho: cl.desempenho, motivo: cl.motivo, analisadoEm: agora, erro: null,
+            precoSugerido: precoSugerido != null ? D(precoSugerido) : null, margemSugerida: margemSugerida != null ? D(margemSugerida) : null, sugestaoMotivo,
           },
         });
+        if (precoSugerido != null) res.sugestoes++;
+        // o que mudou para pior desde a análise anterior (vai no alerta diário do WhatsApp)
+        if (a.analisadoEm) {
+          const base = { anuncioId: a.anuncioId, titulo: a.titulo };
+          if (cl.desempenho === "PREJUIZO" && a.desempenho !== "PREJUIZO") res.mudancas.push({ ...base, tipo: "PREJUIZO", detalhe: `margem ${margemPct?.toFixed(1)}% a ${brl(preco)}` });
+          if (cat?.status === "competing" && a.catalogoStatus && a.catalogoStatus !== "competing") res.mudancas.push({ ...base, tipo: "CATALOGO", detalhe: `vencedor a ${cat.winner?.price != null ? brl(Number(cat.winner.price)) : "?"}${precoSugerido != null ? `, sugestão ${brl(precoSugerido)}` : ""}` });
+        }
+        if (a.status === "active" || a.status === "paused") {
+          const antes = a0.estoqueCanal, agoraQtd = a.estoqueCanal;
+          if (agoraQtd === 0 && antes != null && antes > 0) res.mudancas.push({ anuncioId: a.anuncioId, titulo: a.titulo, tipo: "ESTOQUE", detalhe: "zerou no Mercado Livre" });
+        }
         // foto do dia (30 dias de visitas e vendas: a tendência e o gráfico saem daqui)
         for (let d = 0; d < 30; d++) {
           const dia = diaIso(new Date(agora.getTime() - d * 86400_000));
@@ -291,4 +322,14 @@ async function alterar(id: string, mudar: { preco?: number; status?: "active" | 
     await ml.enviarOk("PUT", `/items/${a.anuncioId}`, { status: mudar.status });
     await prisma.anuncioMarketplace.updateMany({ where: { canal: CANAL_ML, anuncioId: a.anuncioId }, data: { status: mudar.status } });
   }
+}
+
+/** Aplica a sugestão de preço da análise (ganhar o catálogo sem passar do piso). Só é chamada depois da confirmação na tela. */
+export async function aplicarSugestaoPreco(id: string, deps: DepsML = {}) {
+  const a = await prisma.anuncioMarketplace.findUniqueOrThrow({ where: { id } });
+  if (a.precoSugerido == null) throw new MercadoLivreError("Este anúncio não tem sugestão de preço: analise de novo");
+  const preco = Number(a.precoSugerido);
+  await alterarAnuncioML(id, { preco }, deps);
+  await prisma.anuncioMarketplace.update({ where: { id }, data: { precoSugerido: null, margemSugerida: null, sugestaoMotivo: `Preço alterado para ${preco.toLocaleString("pt-BR", { style: "currency", currency: "BRL" })} pela sugestão. A próxima análise confere o catálogo.` } });
+  return preco;
 }

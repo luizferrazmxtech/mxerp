@@ -33,7 +33,7 @@ export const API_MP = "https://api.mercadopago.com";
 export const AUTORIZACAO_ML = "https://auth.mercadolivre.com.br/authorization";
 
 export type RespostaHttp = { status: number; corpo: string };
-export type TransporteHttp = (metodo: "GET" | "POST" | "PUT", url: string, headers: Record<string, string>, corpo: string | FormData | null) => Promise<RespostaHttp>;
+export type TransporteHttp = (metodo: "GET" | "POST" | "PUT" | "DELETE", url: string, headers: Record<string, string>, corpo: string | FormData | null) => Promise<RespostaHttp>;
 /** Nos testes, um falso: os testes nunca falam com o Mercado Livre de verdade. */
 export type DepsML = { transporte?: TransporteHttp; agora?: Date };
 
@@ -89,6 +89,7 @@ export type ConfigMLTela = {
   ultimaSincEm: Date | null; ultimaSincMsg: string | null; tokenExpiraEm: Date | null;
   impostoPct: string; embalagemCusto: string; outrosCustosPct: string; margemMinimaPct: string; tipoAnuncioPadrao: string; sincronizarEstoque: boolean;
   ultimaAnaliseEm: Date | null; ultimaAnaliseMsg: string | null;
+  avisoNumeros: string; avisoAtendimento: boolean; avisoDiario: boolean;
 };
 
 export async function integracaoML() {
@@ -106,6 +107,7 @@ export async function configMLTela(): Promise<ConfigMLTela> {
     impostoPct: r?.impostoPct != null ? String(Number(r.impostoPct)) : "", embalagemCusto: String(Number(r?.embalagemCusto ?? 0)), outrosCustosPct: String(Number(r?.outrosCustosPct ?? 0)),
     margemMinimaPct: String(Number(r?.margemMinimaPct ?? 10)), tipoAnuncioPadrao: r?.tipoAnuncioPadrao ?? "gold_special", sincronizarEstoque: r?.sincronizarEstoque ?? false,
     ultimaAnaliseEm: r?.ultimaAnaliseEm ?? null, ultimaAnaliseMsg: r?.ultimaAnaliseMsg ?? null,
+    avisoNumeros: (r?.avisoNumeros ?? []).join(", "), avisoAtendimento: r?.avisoAtendimento ?? true, avisoDiario: r?.avisoDiario ?? true,
   };
 }
 
@@ -114,6 +116,8 @@ export type DadosConfigML = {
   formaPagamentoId: string; canalVenda: string; importarDesde: string; cancelarAuto: boolean; sincronizarAuto: boolean;
   /** custos e anúncios (opcionais: quem não manda mantém o que está salvo) */
   impostoPct?: string; embalagemCusto?: string; outrosCustosPct?: string; margemMinimaPct?: string; tipoAnuncioPadrao?: string; sincronizarEstoque?: boolean;
+  /** avisos no WhatsApp: números separados por vírgula ou linha */
+  avisoNumeros?: string; avisoAtendimento?: boolean; avisoDiario?: boolean;
 };
 
 const numCampo = (v: string | undefined, nome: string, opts: { vazioNulo?: boolean; max?: number } = {}) => {
@@ -135,6 +139,16 @@ export async function salvarConfigML(d: DadosConfigML) {
   if (!/^https:\/\/\S+$/.test(redirectUri)) throw new MercadoLivreError("A URL de redirecionamento precisa começar com https:// e ser idêntica à cadastrada no aplicativo do Mercado Livre");
   if (!d.importarDesde) throw new MercadoLivreError("Informe a partir de quando os pedidos viram venda (os anteriores você já lançou à mão)");
   const trocouApp = !!atual && atual.clientId !== clientId;
+  let numeros: string[] | undefined;
+  if (d.avisoNumeros !== undefined) {
+    const { numeroWhatsapp } = await import("@/lib/whatsapp/mxchat");
+    numeros = [];
+    for (const b of d.avisoNumeros.split(/[\n,;]+/).map((x) => x.trim()).filter(Boolean)) {
+      const n = numeroWhatsapp(b);
+      if (!n) throw new MercadoLivreError(`Número de WhatsApp inválido para os avisos: "${b}" (use DDD + número)`);
+      if (!numeros.includes(n)) numeros.push(n);
+    }
+  }
   const dados = {
     ativo: d.ativo, clientId, redirectUri, empresaId: d.empresaId || null, contaBancariaId: d.contaBancariaId || null, situacaoVendaId: d.situacaoVendaId || null,
     formaPagamentoId: d.formaPagamentoId || null, canalVenda: d.canalVenda.trim() || "Mercado Livre", importarDesde: new Date(`${d.importarDesde}T00:00:00-03:00`),
@@ -145,6 +159,9 @@ export async function salvarConfigML(d: DadosConfigML) {
     ...(d.margemMinimaPct !== undefined ? { margemMinimaPct: numCampo(d.margemMinimaPct, "Margem mínima", { max: 100 }) as Prisma.Decimal } : {}),
     ...(d.tipoAnuncioPadrao ? { tipoAnuncioPadrao: d.tipoAnuncioPadrao === "gold_pro" ? "gold_pro" : "gold_special" } : {}),
     ...(d.sincronizarEstoque !== undefined ? { sincronizarEstoque: d.sincronizarEstoque } : {}),
+    ...(numeros ? { avisoNumeros: numeros } : {}),
+    ...(d.avisoAtendimento !== undefined ? { avisoAtendimento: d.avisoAtendimento } : {}),
+    ...(d.avisoDiario !== undefined ? { avisoDiario: d.avisoDiario } : {}),
     ...(secret ? { clientSecretCifrado: cifrar(secret) } : {}),
     // outro aplicativo: a conexão antiga não vale mais
     ...(trocouApp ? { accessTokenCifrado: null, refreshTokenCifrado: null, tokenExpiraEm: null, contaId: null, contaNome: null } : {}),
@@ -181,7 +198,7 @@ export function extrairCodigo(colado: string): { code: string; state: string | n
 
 type Token = { access_token: string; refresh_token?: string; expires_in: number; user_id?: number | string };
 
-async function guardarToken(t: Token, extra: Partial<IntegracaoMarketplace> = {}) {
+async function guardarToken(t: Token, extra: Prisma.IntegracaoMarketplaceUpdateInput = {}) {
   return prisma.integracaoMarketplace.update({
     where: { id: CANAL_ML },
     data: {
@@ -242,26 +259,27 @@ export class ClienteML {
     return decifrar(this.r.accessTokenCifrado!);
   }
 
-  async chamar(caminho: string, base = API_ML): Promise<RespostaHttp> {
-    let resp = await this.transporte("GET", `${base}${caminho}`, { Authorization: `Bearer ${await this.token()}`, Accept: "application/json" }, null);
-    if (resp.status === 401) resp = await this.transporte("GET", `${base}${caminho}`, { Authorization: `Bearer ${await this.token(true)}`, Accept: "application/json" }, null);
+  /** `extra`: cabeçalhos a mais (o Mercado Ads pede "api-version"). */
+  async chamar(caminho: string, base = API_ML, extra: Record<string, string> = {}): Promise<RespostaHttp> {
+    let resp = await this.transporte("GET", `${base}${caminho}`, { Authorization: `Bearer ${await this.token()}`, Accept: "application/json", ...extra }, null);
+    if (resp.status === 401) resp = await this.transporte("GET", `${base}${caminho}`, { Authorization: `Bearer ${await this.token(true)}`, Accept: "application/json", ...extra }, null);
     return resp;
   }
 
   /** POST/PUT com JSON (ou multipart, para as fotos). Devolve a resposta crua: quem chama decide o que é erro. */
-  async enviar(metodo: "POST" | "PUT", caminho: string, corpo: unknown, base = API_ML): Promise<RespostaHttp> {
+  async enviar(metodo: "POST" | "PUT" | "DELETE", caminho: string, corpo: unknown, base = API_ML): Promise<RespostaHttp> {
     const multipart = typeof FormData !== "undefined" && corpo instanceof FormData;
     const h = async (forcar = false) => ({ Authorization: `Bearer ${await this.token(forcar)}`, Accept: "application/json", ...(multipart ? {} : { "Content-Type": "application/json" }) });
-    const b = multipart ? (corpo as FormData) : JSON.stringify(corpo);
+    const b = multipart ? (corpo as FormData) : corpo == null ? null : JSON.stringify(corpo);
     let resp = await this.transporte(metodo, `${base}${caminho}`, await h(), b);
     if (resp.status === 401) resp = await this.transporte(metodo, `${base}${caminho}`, await h(true), b);
     return resp;
   }
 
-  async enviarOk<T>(metodo: "POST" | "PUT", caminho: string, corpo: unknown): Promise<T> {
+  async enviarOk<T>(metodo: "POST" | "PUT" | "DELETE", caminho: string, corpo: unknown): Promise<T> {
     const resp = await this.enviar(metodo, caminho, corpo);
     if (resp.status < 200 || resp.status >= 300) throw new MercadoLivreError(`Mercado Livre recusou (${caminho.split("?")[0]}, HTTP ${resp.status}): ${detalhe(resp)}`);
-    return json<T>(resp);
+    return (resp.corpo.trim() ? json<T>(resp) : ({} as T));
   }
 
   async get<T>(caminho: string, base = API_ML): Promise<T> {
@@ -660,6 +678,12 @@ export async function receberNotificacaoML(token: string, corpo: { topic?: strin
   if (!r?.webhookToken || Buffer.from(token).length !== Buffer.from(r.webhookToken).length || !timingSafeEqual(Buffer.from(token), Buffer.from(r.webhookToken))) return { status: 404 as const };
   if (!r.ativo || !r.refreshTokenCifrado) return { status: 200 as const, ignorado: "integração desligada" };
   if (r.contaId && corpo.user_id != null && String(corpo.user_id) !== r.contaId) return { status: 200 as const, ignorado: "outra conta" };
+  // perguntas, mensagens e reclamações: atualiza o atendimento (e avisa no WhatsApp o que for novo)
+  if (["questions", "messages", "claims", "post_purchase"].some((t) => corpo.topic?.startsWith(t))) {
+    const { sincronizarAtendimentoML } = await import("./atendimentoML");
+    await sincronizarAtendimentoML(deps);
+    return { status: 200 as const, atendimento: true };
+  }
   const m = /^\/orders\/(\d+)$/.exec(corpo.resource ?? "");
   if (!corpo.topic?.startsWith("orders") || !m) return { status: 200 as const, ignorado: corpo.topic ?? "sem tópico" };
   const ml = await ClienteML.criar(deps);

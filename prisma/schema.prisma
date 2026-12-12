@@ -2859,6 +2859,15 @@ model IntegracaoMarketplace {
   sincronizarEstoque  Boolean   @default(false) // manda o estoque disponível do MXERP para os anúncios ligados
   ultimaAnaliseEm     DateTime?
   ultimaAnaliseMsg    String?
+  // avisos no WhatsApp (MXChat)
+  avisoNumeros        String[]  @default([]) // quem recebe (55DDDNUMERO)
+  avisoAtendimento    Boolean   @default(true) // pergunta, mensagem pós-venda e reclamação novas
+  avisoDiario         Boolean   @default(true) // resumo do dia: prejuízo, catálogo perdido, estoque zerado
+  ultimoAlertaDia     String? // AAAA-MM-DD do último resumo enviado
+  ultimoAtendimentoEm DateTime?
+  adsAdvertiserId     String? // anunciante do Mercado Ads (Product Ads)
+  reputacao           Json? // seller_reputation de /users/{id}
+  reputacaoEm         DateTime?
   atualizadoEm        DateTime  @updatedAt
 }
 
@@ -2885,6 +2894,9 @@ model PedidoMarketplace {
   vendaId            String?   @unique
   lancamentoTarifaId String?
   erro               String?
+  mensagensNaoLidas  Int       @default(0) // mensagens pós-venda do comprador ainda não lidas
+  mensagemEm         DateTime? // quando chegou a última não lida
+  mensagemAvisadaEm  DateTime? // aviso no WhatsApp já mandado para essas
   dados              Json      @default("{}")
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
@@ -2930,6 +2942,16 @@ model AnuncioMarketplace {
   vendas7          Int?
   visitasAnt7      Int? // 7 dias anteriores (tendência)
   vendasAnt7       Int?
+  // Mercado Ads (Product Ads), últimos 30 dias
+  adsCusto30       Decimal?         @db.Decimal(14, 2)
+  adsCliques30     Int?
+  adsUnidades30    Int? // unidades vendidas pelo anúncio pago
+  adsReceita30     Decimal?         @db.Decimal(14, 2)
+  adsAcos          Decimal?         @db.Decimal(7, 2) // custo ÷ receita do Ads, em %
+  // sugestão de preço para ganhar o catálogo sem passar do piso de margem (aplicada só com confirmação)
+  precoSugerido    Decimal?         @db.Decimal(14, 2)
+  margemSugerida   Decimal?         @db.Decimal(7, 2)
+  sugestaoMotivo   String?
   desempenho       String? // GANHANDO | PERDENDO | ESTAVEL | SEM_VENDAS | PREJUIZO | PAUSADO
   motivo           String? // explicação curta do desempenho
   publicadoPeloErp Boolean          @default(false)
@@ -2955,6 +2977,80 @@ model AnuncioMetrica {
   catalogoStatus String?
 
   @@unique([anuncioRefId, dia])
+}
+
+/// Pergunta de comprador num anúncio (antes da compra). Respondida pelo MXERP ou no próprio marketplace.
+model PerguntaMarketplace {
+  id            String    @id @default(cuid())
+  canal         String
+  externoId     String
+  anuncioId     String
+  texto         String
+  status        String // UNANSWERED | ANSWERED | CLOSED_UNANSWERED | UNDER_REVIEW | BANNED | DELETED
+  dataPergunta  DateTime
+  compradorId   String?
+  resposta      String?
+  respondidaEm  DateTime?
+  respondidaPor String? // usuário do MXERP (vazio = respondida no marketplace)
+  avisadoEm     DateTime? // aviso no WhatsApp
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([canal, externoId])
+  @@index([status])
+}
+
+/// Reclamação/devolução aberta pelo comprador. A devolução da venda e o estorno só acontecem com a confirmação de alguém.
+model ReclamacaoMarketplace {
+  id            String    @id @default(cuid())
+  canal         String
+  externoId     String
+  pedidoExterno String? // nº do pedido no marketplace
+  tipo          String // mediations, returns, fulfillment…
+  etapa         String // claim, dispute, recontact…
+  status        String // opened | closed
+  motivo        String? // reason_id (PDD = produto diferente/defeito, PNR = não recebido)
+  resolucao     String? // resolution.reason
+  beneficiado   String? // complainant (comprador) | respondent (vendedor)
+  abertaEm      DateTime
+  atualizadaEm  DateTime
+  acao          String    @default("PENDENTE") // PENDENTE | DEVOLVIDA | CANCELADA | DISPENSADA
+  acaoEm        DateTime?
+  acaoPor       String?
+  acaoObs       String?
+  avisadoEm     DateTime?
+  dados         Json      @default("{}")
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([canal, externoId])
+  @@index([status])
+}
+
+/// Promoção do marketplace em que um anúncio pode entrar (candidate) ou já está (started), com a margem no preço promocional.
+model PromocaoMarketplace {
+  id            String    @id @default(cuid())
+  canal         String
+  promocaoId    String
+  tipo          String // DEAL, MARKETPLACE_CAMPAIGN, SMART, DOD, LIGHTNING, PRICE_DISCOUNT, SELLER_CAMPAIGN…
+  nome          String?
+  inicio        DateTime?
+  fim           DateTime?
+  anuncioId     String
+  status        String // candidate | pending | started | finished
+  precoOriginal Decimal?  @db.Decimal(14, 2)
+  precoPromo    Decimal?  @db.Decimal(14, 2) // preço sugerido (ou o atual da promoção)
+  precoMin      Decimal?  @db.Decimal(14, 2)
+  precoMax      Decimal?  @db.Decimal(14, 2)
+  meliPct       Decimal?  @db.Decimal(7, 2) // parte do desconto bancada pelo marketplace
+  margemPct     Decimal?  @db.Decimal(7, 2) // margem no preço promocional
+  lucro         Decimal?  @db.Decimal(14, 2)
+  visto         Boolean   @default(true) // falso = não veio na última busca
+  erro          String?
+  updatedAt     DateTime  @updatedAt
+
+  @@unique([canal, promocaoId, anuncioId])
+  @@index([status])
 }
 
 /// Quem aparece no extrato (nome normalizado tirado da descrição) e o ramo de atividade dele, para a conciliação
