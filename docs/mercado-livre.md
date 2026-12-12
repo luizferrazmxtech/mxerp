@@ -36,3 +36,28 @@ Vendas › Marketplaces › Mercado Livre (só o administrador):
 - **Cancelamento** antes da liberação: a venda vai para a situação cancelada (devolve o estoque, tira a conta a receber).
   Depois da liberação, o pedido mostra um aviso para fazer a devolução à mão.
 - Conta a receber já baixada à mão não é mexida; o pedido avisa que a tarifa não foi lançada.
+
+## 4. Módulo de e-commerce (anúncios, custos, publicação)
+
+Tudo fica em Vendas › Marketplaces e vale só para a empresa ligada ao Mercado Livre (com outra empresa escolhida, as
+telas mostram apenas o aviso para trocar).
+
+- **Selo do Mercado Livre**: a venda gerada por um pedido mostra o selo amarelo "ML" ao lado do número nas listas, o
+  selo "Mercado Livre" no topo da venda (abre o pedido no Mercado Livre), um cartão com comprador, tarifas, líquido e
+  liberação, e as linhas do histórico vindas de lá (pedido recebido, entregue, dinheiro liberado, cancelado). Na busca
+  avançada de vendas há o filtro **Origem** (Mercado Livre / feitas no sistema).
+- **Custos** (Mercado Livre › Custos e anúncios): imposto (% da venda; em branco usa a alíquota do Simples de Fiscal ›
+  Impostos), embalagem por pedido, outros custos (%) e margem mínima. A tarifa (comissão + custo fixo) e o frete pago
+  pelo vendedor vêm da API para o preço, a categoria e o tipo de anúncio. A **Calculadora de preço** mostra Clássico e
+  Premium lado a lado e o preço para a margem desejada; a lista de pedidos ganhou a coluna **Lucro**.
+- **Publicar anúncios**: lista os produtos ativos sem anúncio. "Revisar" abre o formulário (categoria sugerida, campos
+  que a categoria exige, margem na hora); "Publicar marcados" publica vários de uma vez, um por vez com a barra de
+  progresso. Exige foto no cadastro e estoque disponível. Campos extras de produto chamados "Marca" e "Modelo" são
+  usados sozinhos. O anúncio nasce ligado ao produto.
+- **Estoque**: com "Mandar o estoque do MXERP para os anúncios" ligado, o disponível (físico − reservado, sem os carros)
+  vai para os anúncios ligados a cada hora, só quando muda. Anúncios Full não recebem.
+- **Análise** (Anúncios): uma vez por dia, ou no botão "Analisar agora", traz visitas dos últimos 30 dias, vendas,
+  conversão, situação no catálogo (ganhando/perdendo, preço do vencedor e preço para ganhar), tarifa e frete no preço
+  atual e a margem. Cada anúncio fica Ganhando, Perdendo, Estável, Sem vendas, Prejuízo ou Pausado, com o motivo em uma
+  frase. No ⋮ da linha: calcular custos, mudar preço, usar o preço para ganhar o catálogo, pausar/reativar.
+- O aplicativo do Mercado Livre precisa dos escopos de **leitura e escrita** (publicar, preço e estoque são escrita).

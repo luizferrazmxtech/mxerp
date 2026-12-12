@@ -2849,6 +2849,16 @@ model IntegracaoMarketplace {
   webhookToken        String?
   ultimaSincEm        DateTime?
   ultimaSincMsg       String?
+  // custos do anúncio (calculadora e lucro real dos pedidos)
+  impostoPct          Decimal?  @db.Decimal(7, 4) // % sobre a venda; vazio = alíquota do Simples da empresa (Fiscal › Impostos)
+  embalagemCusto      Decimal   @default(0) @db.Decimal(14, 2) // R$ por pedido (caixa, etiqueta…)
+  outrosCustosPct     Decimal   @default(0) @db.Decimal(7, 4) // % sobre a venda (ads, antecipação…)
+  margemMinimaPct     Decimal   @default(10) @db.Decimal(7, 4) // abaixo disto o anúncio aparece como "margem baixa"
+  tipoAnuncioPadrao   String    @default("gold_special") // gold_special = Clássico, gold_pro = Premium
+  // anúncios
+  sincronizarEstoque  Boolean   @default(false) // manda o estoque disponível do MXERP para os anúncios ligados
+  ultimaAnaliseEm     DateTime?
+  ultimaAnaliseMsg    String?
   atualizadoEm        DateTime  @updatedAt
 }
 
@@ -2887,18 +2897,64 @@ model PedidoMarketplace {
 
 /// Anúncio (e variação) do marketplace ligado a um produto do MXERP. Preenchido sozinho pelo SKU; o que não casar é ligado na tela.
 model AnuncioMarketplace {
-  id         String   @id @default(cuid())
-  canal      String
-  anuncioId  String
-  variacaoId String   @default("")
-  titulo     String
-  sku        String?
-  produtoId  String?
-  produto    Produto? @relation(fields: [produtoId], references: [id], onDelete: SetNull)
-  createdAt  DateTime @default(now())
-  updatedAt  DateTime @updatedAt
+  id               String           @id @default(cuid())
+  canal            String
+  anuncioId        String
+  variacaoId       String           @default("")
+  titulo           String
+  sku              String?
+  produtoId        String?
+  produto          Produto?         @relation(fields: [produtoId], references: [id], onDelete: SetNull)
+  // dados do anúncio no marketplace (atualizados na análise)
+  status           String? // active, paused, closed, under_review
+  preco            Decimal?         @db.Decimal(14, 2)
+  estoqueCanal     Int? // available_quantity no marketplace
+  estoqueEnviado   Int? // último estoque que o MXERP mandou
+  vendidosTotal    Int? // sold_quantity
+  tipoAnuncio      String? // gold_special (Clássico) | gold_pro (Premium)
+  categoriaId      String?
+  permalink        String?
+  imagem           String?
+  freteGratis      Boolean?
+  logistica        String? // fulfillment, xd_drop_off, cross_docking, self_service…
+  saude            Decimal?         @db.Decimal(5, 4) // 0 a 1 (qualidade do anúncio)
+  catalogo         Boolean          @default(false)
+  catalogoStatus   String? // winning | sharing_first_place | competing | listed
+  precoParaGanhar  Decimal?         @db.Decimal(14, 2)
+  precoVencedor    Decimal?         @db.Decimal(14, 2)
+  tarifaVenda      Decimal?         @db.Decimal(14, 2) // comissão por unidade no preço atual
+  freteVendedor    Decimal?         @db.Decimal(14, 2) // frete pago pelo vendedor por unidade
+  visitas30        Int?
+  vendas30         Int?
+  visitas7         Int?
+  vendas7          Int?
+  visitasAnt7      Int? // 7 dias anteriores (tendência)
+  vendasAnt7       Int?
+  desempenho       String? // GANHANDO | PERDENDO | ESTAVEL | SEM_VENDAS | PREJUIZO | PAUSADO
+  motivo           String? // explicação curta do desempenho
+  publicadoPeloErp Boolean          @default(false)
+  analisadoEm      DateTime?
+  erro             String?
+  createdAt        DateTime         @default(now())
+  updatedAt        DateTime         @updatedAt
+  metricas         AnuncioMetrica[]
 
   @@unique([canal, anuncioId, variacaoId])
+  @@index([produtoId])
+}
+
+/// Foto do dia de um anúncio (visitas, vendas, preço, catálogo): base da tendência "ganhando/perdendo".
+model AnuncioMetrica {
+  id             String             @id @default(cuid())
+  anuncioRefId   String
+  anuncio        AnuncioMarketplace @relation(fields: [anuncioRefId], references: [id], onDelete: Cascade)
+  dia            DateTime           @db.Date
+  visitas        Int                @default(0)
+  vendas         Int                @default(0)
+  preco          Decimal?           @db.Decimal(14, 2)
+  catalogoStatus String?
+
+  @@unique([anuncioRefId, dia])
 }
 
 /// Quem aparece no extrato (nome normalizado tirado da descrição) e o ramo de atividade dele, para a conciliação

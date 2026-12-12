@@ -26,6 +26,7 @@ import FormSituacao from "@/components/orcamentos/FormSituacao";
 import Resumo from "@/components/ui/Resumo";
 import { brl } from "@/lib/ui/format";
 import { rotuloNota } from "@/lib/fiscal/numeroNota";
+import SeloML from "@/components/marketplaces/SeloML";
 import { caixaAberto } from "@/lib/pdv/caixa";
 import { balcaoLiberado, MSG_SEM_BALCAO } from "@/lib/empresa/atual";
 import AvisoCaixa from "@/components/vendas/AvisoCaixa";
@@ -72,6 +73,8 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
   const total = soma._count;
   // NF-e/NFC-e e NFS-e da venda (venda de serviço, como as de contrato, só tem NFS-e)
   const notas = await prisma.notaFiscal.findMany({ where: { origemTipo: "VENDA", origemId: { in: lista.map((v) => v.id) }, status: { in: ["AUTORIZADA", "ASSINADA", "ENVIADA"] } }, select: { id: true, origemId: true, modelo: true, numero: true, numeroNfse: true }, orderBy: { createdAt: "asc" } });
+  // vendas que vieram de um marketplace (selo do Mercado Livre no nº)
+  const doML = new Map((await prisma.pedidoMarketplace.findMany({ where: { vendaId: { in: lista.map((v) => v.id) } }, select: { vendaId: true, externoId: true } })).map((p) => [p.vendaId, p.externoId]));
   const notaDe = new Map(notas.filter((n) => n.modelo !== "NFSE").map((n) => [n.origemId, n]));
   const nfseDe = new Map(notas.filter((n) => n.modelo === "NFSE").map((n) => [n.origemId, n]));
   // cartões de resumo do período, por situação (sem o filtro de situação)
@@ -122,7 +125,7 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
             return (
               <tr key={v.id}>
                 {selecao && <td><input type="checkbox" name="ids" value={v.id} /></td>}
-                {tem("numero") && <td>{v.numero}{v.juntadaEmId && <span className="block text-[10px] text-slate-500" title="Venda juntada com outras numa venda nova">juntada</span>}</td>}
+                {tem("numero") && <td><span className="inline-flex items-center gap-1">{v.numero}{doML.has(v.id) && <SeloML pedido={doML.get(v.id)} />}</span>{v.juntadaEmId && <span className="block text-[10px] text-slate-500" title="Venda juntada com outras numa venda nova">juntada</span>}</td>}
                 {tem("nfe") && <td>{nf || ns ? <>
                   {nf && <Link href={`/fiscal/${nf.id}`} className="block text-marca hover:underline">{rotuloNota(nf)}</Link>}
                   {ns && <Link href={`/fiscal/${ns.id}`} className="block text-marca hover:underline" >{rotuloNota(ns)}</Link>}
@@ -206,6 +209,7 @@ export default async function ListaVendas({ tipo, sp }: { tipo: TipoLista; sp: P
             <div><span className="rotulo">Cliente</span><BuscaPessoa nome="cli" papel="cliente" inicial={cliente} /></div>
             <div><span className="rotulo">Produto</span><BuscaPessoa nome="prod" papel="produto" inicial={produto} /></div>
             {!balcao && <div><span className="rotulo">Serviço</span><BuscaPessoa nome="serv" papel="servico" inicial={servico} /></div>}
+            {!balcao && <label><span className="rotulo">Origem</span><select name="origem" defaultValue={sp.origem ?? ""} className="campo"><option value="">Todas</option><option value="ml">Mercado Livre</option><option value="erp">Feitas no sistema</option></select></label>}
             {!balcao && <label><span className="rotulo">Centro de custo</span><select name="cc" defaultValue={sp.cc ?? ""} className="campo"><option value="">Todos</option>{centros.map((c) => <option key={c}>{c}</option>)}</select></label>}
           </div>
           <div className="mt-3 flex gap-2"><button className="btn"><Icone nome="buscar" size={14} /> Buscar</button><Link href={`${base}?busca=1`} className="btn-sec"><Icone nome="fechar" size={14} /> Limpar</Link></div>

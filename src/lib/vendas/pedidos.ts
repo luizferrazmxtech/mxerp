@@ -498,6 +498,11 @@ export async function whereVendas(tipo: "PEDIDO" | "SERVICO" | "BALCAO", sp: Par
   if (sp.prod) w.push({ itens: { some: { produtoId: sp.prod } } });
   if (sp.serv) w.push({ servicos: { some: { servicoId: sp.serv } } });
   if (sp.cc) w.push({ centroCusto: sp.cc });
+  if (sp.origem === "ml" || sp.origem === "erp") {
+    // vendas geradas por pedidos do Mercado Livre (o pedido guarda o id da venda)
+    const ids = (await prisma.pedidoMarketplace.findMany({ where: { vendaId: { not: null } }, select: { vendaId: true } })).map((p) => p.vendaId!);
+    w.push(sp.origem === "ml" ? { id: { in: ids } } : { id: { notIn: ids } });
+  }
   if (sp.s) w.push({ situacaoId: sp.s });
   // situação marcada para não aparecer na lista fica escondida; no balcão, a venda cancelada do PDV sempre aparece
   // (senão ela some da lista e do cartão "Canceladas" e só se vê dentro do caixa)

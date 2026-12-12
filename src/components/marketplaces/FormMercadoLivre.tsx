@@ -44,6 +44,17 @@ export default function FormMercadoLivre({ c, admin, empresas, contas, situacoes
             <label className="flex items-center gap-2 text-[13px] md:col-span-3"><input type="checkbox" name="cancelarAuto" defaultChecked={c.cancelarAuto} /> Pedido cancelado no Mercado Livre (antes da liberação) cancela a venda e devolve o estoque</label>
             <label className="flex items-center gap-2 text-[13px] md:col-span-3"><input type="checkbox" name="sincronizarAuto" defaultChecked={c.sincronizarAuto} /> Buscar pedidos e liberações sozinho, de hora em hora (das 8h às 20h)</label>
           </fieldset>
+        </Bloco>
+        <Bloco icone="percentual" titulo={<>Custos e <b>anúncios</b></>} subtitulo="Entram na calculadora de preço, na margem de cada anúncio e no lucro de cada pedido. A tarifa e o frete vêm do próprio Mercado Livre.">
+          <fieldset disabled={!admin} className="grid gap-3 md:grid-cols-3">
+            <Campo rotulo="Imposto sobre a venda (%)"><input name="impostoPct" defaultValue={c.impostoPct} inputMode="decimal" placeholder="vazio = alíquota do Simples" className="campo" /></Campo>
+            <Campo rotulo="Embalagem por pedido (R$)"><input name="embalagemCusto" defaultValue={c.embalagemCusto} inputMode="decimal" className="campo" /></Campo>
+            <Campo rotulo="Outros custos (% da venda)"><input name="outrosCustosPct" defaultValue={c.outrosCustosPct} inputMode="decimal" placeholder="anúncios pagos, antecipação…" className="campo" /></Campo>
+            <Campo rotulo="Margem mínima (%)"><input name="margemMinimaPct" defaultValue={c.margemMinimaPct} inputMode="decimal" className="campo" /></Campo>
+            <Campo rotulo="Tipo de anúncio padrão"><select name="tipoAnuncioPadrao" defaultValue={c.tipoAnuncioPadrao} className="campo"><option value="gold_special">Clássico</option><option value="gold_pro">Premium (parcelado sem juros)</option></select></Campo>
+            <label className="flex items-center gap-2 self-end pb-2 text-[13px]"><input type="checkbox" name="sincronizarEstoque" defaultChecked={c.sincronizarEstoque} /> Mandar o estoque do MXERP para os anúncios</label>
+            <p className="-mt-1 text-[11px] text-slate-500 md:col-span-3">Imposto em branco usa a alíquota do Simples cadastrada em Fiscal › Impostos para a empresa do Mercado Livre. O estoque enviado é o disponível da empresa (físico menos reservado, sem os carros), de hora em hora e logo depois de cada sincronização; anúncios Full não recebem (o estoque está no Mercado Livre).</p>
+          </fieldset>
           <div className="mt-3 flex flex-wrap items-center gap-3">
             {admin ? <button className="btn-verde" disabled={salvando}>{salvando ? "Salvando…" : "Salvar"}</button> : <p className="text-[13px] text-slate-500">Só o administrador altera esta configuração.</p>}
             <Msg r={r} />
