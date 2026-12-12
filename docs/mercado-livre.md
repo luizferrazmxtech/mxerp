@@ -36,3 +36,58 @@ Vendas › Marketplaces › Mercado Livre (só o administrador):
 - **Cancelamento** antes da liberação: a venda vai para a situação cancelada (devolve o estoque, tira a conta a receber).
   Depois da liberação, o pedido mostra um aviso para fazer a devolução à mão.
 - Conta a receber já baixada à mão não é mexida; o pedido avisa que a tarifa não foi lançada.
+
+## 4. Módulo de e-commerce (anúncios, custos, publicação)
+
+Tudo fica em Vendas › Marketplaces e vale só para a empresa ligada ao Mercado Livre (com outra empresa escolhida, as
+telas mostram apenas o aviso para trocar).
+
+- **Selo do Mercado Livre**: a venda gerada por um pedido mostra o selo amarelo "ML" ao lado do número nas listas, o
+  selo "Mercado Livre" no topo da venda (abre o pedido no Mercado Livre), um cartão com comprador, tarifas, líquido e
+  liberação, e as linhas do histórico vindas de lá (pedido recebido, entregue, dinheiro liberado, cancelado). Na busca
+  avançada de vendas há o filtro **Origem** (Mercado Livre / feitas no sistema).
+- **Custos** (Mercado Livre › Custos e anúncios): imposto (% da venda; em branco usa a alíquota do Simples de Fiscal ›
+  Impostos), embalagem por pedido, outros custos (%) e margem mínima. A tarifa (comissão + custo fixo) e o frete pago
+  pelo vendedor vêm da API para o preço, a categoria e o tipo de anúncio. A **Calculadora de preço** mostra Clássico e
+  Premium lado a lado e o preço para a margem desejada; a lista de pedidos ganhou a coluna **Lucro**.
+- **Publicar anúncios**: lista os produtos ativos sem anúncio. "Revisar" abre o formulário (categoria sugerida, campos
+  que a categoria exige, margem na hora); "Publicar marcados" publica vários de uma vez, um por vez com a barra de
+  progresso. Exige foto no cadastro e estoque disponível. Campos extras de produto chamados "Marca" e "Modelo" são
+  usados sozinhos. O anúncio nasce ligado ao produto.
+- **Estoque**: com "Mandar o estoque do MXERP para os anúncios" ligado, o disponível (físico − reservado, sem os carros)
+  vai para os anúncios ligados a cada hora, só quando muda. Anúncios Full não recebem.
+- **Análise** (Anúncios): uma vez por dia, ou no botão "Analisar agora", traz visitas dos últimos 30 dias, vendas,
+  conversão, situação no catálogo (ganhando/perdendo, preço do vencedor e preço para ganhar), tarifa e frete no preço
+  atual e a margem. Cada anúncio fica Ganhando, Perdendo, Estável, Sem vendas, Prejuízo ou Pausado, com o motivo em uma
+  frase. No ⋮ da linha: calcular custos, mudar preço, usar o preço para ganhar o catálogo, pausar/reativar.
+- O aplicativo do Mercado Livre precisa dos escopos de **leitura e escrita** (publicar, preço e estoque são escrita).
+
+## 5. Atendimento, preço, Ads, promoções, reputação e avisos
+
+- **Avisos no WhatsApp** (Mercado Livre › Avisos no WhatsApp): informe os números que recebem os avisos. São dois, cada
+  um com a sua caixa: o aviso **na hora** (pergunta de comprador, mensagem pós-venda e reclamação nova; cada item avisa
+  uma vez só) e o **resumo diário** (anúncio que virou prejuízo, perdeu o catálogo ou zerou o estoque na análise do dia,
+  mais o que está esperando resposta; dia sem novidade não manda nada). Sai pelo WhatsApp do MXERP (MXChat).
+- **Atendimento** (Vendas › Marketplaces › Atendimento do ML), atualizado de hora em hora, nas notificações do Mercado
+  Livre e no botão "Atualizar agora":
+  - **Perguntas**: responde daqui; a resposta é publicada no anúncio.
+  - **Mensagens pós-venda**: a conversa de cada pedido, com resposta de até 350 caracteres (limite do Mercado Livre).
+    Abrir a conversa marca como lida. A venda também tem o link "Mensagens com o comprador".
+  - **Reclamações e devoluções**: o MXERP só mostra e avisa. Quando o Mercado Livre encerra com **reembolso ao
+    comprador**, aparece "Ver e confirmar a devolução", que mostra o que vai acontecer antes de qualquer lançamento.
+    Dinheiro ainda não liberado: cancela a venda, devolve o estoque e apaga a conta a receber. Dinheiro já liberado:
+    lança a devolução (estoque volta) e o estorno já pago na conta do Mercado Pago, com as tarifas devolvidas como
+    desconto. **Nada disso acontece sem alguém confirmar**; "Não devolver no MXERP" encerra sem mexer na venda.
+- **Sugestão de preço** (Anúncios › Sugestões de preço): para anúncio de catálogo que está perdendo, a análise calcula
+  a margem no "preço para ganhar". Se ficar igual ou acima da margem mínima, vira sugestão; se ficar abaixo, a linha
+  explica e não sugere. **O preço só muda** depois de marcar os anúncios e confirmar.
+- **Mercado Ads**: o gasto de 30 dias de cada anúncio (Product Ads) entra na margem como custo por unidade vendida
+  (gasto ÷ unidades vendidas em 30 dias). A coluna Margem mostra "Ads R$ x/un." e, ao passar o mouse, cliques e ACOS.
+- **Promoções** (Vendas › Marketplaces › Promoções): cada convite do Mercado Livre com a margem **no preço
+  promocional** (já com a parte do desconto que o Mercado Livre paga). "Entrar" mostra a margem e pede confirmação; se
+  o preço for digitado, a margem é simulada de novo antes. "Sair da promoção" também pede confirmação.
+- **Reputação** (Vendas › Marketplaces › Reputação): termômetro, medalha MercadoLíder, reclamações, atrasos de
+  despacho e cancelamentos, mais o que está parado esperando resposta. Atualiza uma vez por dia e no botão.
+- No aplicativo do Mercado Livre, marque também os tópicos de notificação **questions**, **messages** e **claims** (e a
+  permissão de publicidade, para o Mercado Ads). Sem eles tudo continua funcionando pela atualização de hora em hora.
+- A NF-e das vendas do Mercado Livre continua sendo emitida à mão, na própria venda.

@@ -21,11 +21,11 @@ function mlFalso() {
   const pagamentos = new Map<string, PagamentoMP>();
   const chamadas: string[] = [];
   let tokens = 0;
-  const transporte = async (metodo: string, url: string, headers: Record<string, string>, corpo: string | null) => {
+  const transporte = async (metodo: string, url: string, headers: Record<string, string>, corpo: string | FormData | null) => {
     const u = new globalThis.URL(url);
     chamadas.push(`${metodo} ${u.host}${u.pathname}`);
     if (u.pathname === "/oauth/token") {
-      const f = new URLSearchParams(corpo ?? "");
+      const f = new URLSearchParams(typeof corpo === "string" ? corpo : "");
       if (f.get("grant_type") === "authorization_code" && f.get("code") !== "TG-bom") return { status: 400, corpo: JSON.stringify({ error: "invalid_grant", message: "code expired" }) };
       tokens++;
       return { status: 200, corpo: JSON.stringify({ access_token: `APP_USR-${tokens}`, refresh_token: `TG-refresh-${tokens}`, expires_in: 21600, user_id: 123456 }) };
@@ -148,6 +148,13 @@ describe("pedidos do Mercado Livre", () => {
     expect(tarifa.categoria.nome).toBe("Tarifas de marketplace");
     expect(iso(tarifa.pagoEm!)).toBe("2026-12-05");
     expect(await prisma.pedidoMarketplace.findFirstOrThrow()).toMatchObject({ etapa: "LIBERADO" });
+    // histórico da venda conta a história do pedido, assinado pelo "Mercado Livre"
+    const hist = await prisma.vendaHistorico.findMany({ where: { vendaId: v.id, usuarioNome: "Mercado Livre" }, orderBy: { createdAt: "asc" } });
+    expect(hist.map((h) => h.descricao).join(" | ")).toMatch(/originada no Mercado Livre: pedido nº 2000001.*liberou o dinheiro do pedido 2000001/);
+    // filtro "Origem: Mercado Livre" da lista de vendas
+    const { whereVendas } = await import("@/lib/vendas/pedidos");
+    expect(await prisma.venda.count({ where: await whereVendas("PEDIDO", { origem: "ml", periodo: "todos" }) })).toBe(1);
+    expect(await prisma.venda.count({ where: await whereVendas("PEDIDO", { origem: "erp", periodo: "todos" }) })).toBe(0);
 
     // de novo: não baixa nem lança tarifa duas vezes
     expect(await ml.sincronizarMercadoLivre({ transporte: f.transporte, agora: new Date("2026-12-06T15:00:00Z") })).toMatchObject({ baixas: 0 });
@@ -208,6 +215,8 @@ describe("pedidos do Mercado Livre", () => {
     expect(await ml.receberNotificacaoML("errado", { topic: "orders_v2", resource: "/orders/2000007" }, { transporte: f.transporte })).toEqual({ status: 404 });
     const token = (await prisma.integracaoMarketplace.findUniqueOrThrow({ where: { id: "MERCADO_LIVRE" } })).webhookToken!;
     expect(await ml.receberNotificacaoML(token, { topic: "orders_v2", resource: "/orders/2000007", user_id: 123456 }, { transporte: f.transporte })).toEqual({ status: 200, etapa: "AGUARDANDO_LIBERACAO" });
-    expect(await ml.receberNotificacaoML(token, { topic: "questions", resource: "/questions/1" }, { transporte: f.transporte })).toMatchObject({ ignorado: "questions" });
+    // perguntas, mensagens e reclamações atualizam o atendimento; o resto é ignorado
+    expect(await ml.receberNotificacaoML(token, { topic: "questions", resource: "/questions/1" }, { transporte: f.transporte })).toEqual({ status: 200, atendimento: true });
+    expect(await ml.receberNotificacaoML(token, { topic: "items", resource: "/items/MLB1" }, { transporte: f.transporte })).toMatchObject({ ignorado: "items" });
   });
 });

@@ -10,6 +10,9 @@ import { brl, data, dataHora } from "@/lib/ui/format";
 import { Pagina, Pilula, RodapeLista } from "@/components/ui/Pagina";
 import Resumo, { type Cartao } from "@/components/ui/Resumo";
 import BotaoForm from "@/components/marketplaces/BotaoForm";
+import SeloML from "@/components/marketplaces/SeloML";
+import { impostoPct } from "@/lib/marketplaces/custosML";
+import { integracaoML } from "@/lib/marketplaces/mercadolivre";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Pedidos dos marketplaces" };
@@ -36,6 +39,15 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
   ]);
   const vendas = await prisma.venda.findMany({ where: { id: { in: pedidos.map((p) => p.vendaId).filter((x): x is string => !!x) } }, select: { id: true, numero: true } });
   const numVenda = new Map(vendas.map((v) => [v.id, v.numero]));
+  // lucro do pedido: valor dos itens − tarifas (comissão + frete descontados pelo ML) − custo dos itens − imposto − embalagem
+  const [integ, custos] = await Promise.all([
+    integracaoML(),
+    prisma.vendaItem.findMany({ where: { vendaId: { in: vendas.map((v) => v.id) } }, select: { vendaId: true, quantidade: true, custoUnit: true, produto: { select: { custo: true } } } }),
+  ]);
+  const imp = await impostoPct(integ);
+  const custoVenda = new Map<string, number>();
+  // custo gravado na venda; sem ele (0), o custo atual do produto
+  for (const i of custos) custoVenda.set(i.vendaId, (custoVenda.get(i.vendaId) ?? 0) + Number(i.quantidade) * (Number(i.custoUnit) || Number(i.produto?.custo ?? 0)));
   const g = (e: string) => grupos.find((x) => x.etapa === e);
   const qtd = (...es: string[]) => es.reduce((s, e) => s + (g(e)?._count ?? 0), 0);
   const href = (e: EtapaPedido) => `/marketplaces?${new URLSearchParams({ ...(filtro === e ? {} : { etapa: e }), ...(sp.q ? { q: sp.q } : {}) })}`;
@@ -50,7 +62,7 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
 
   return (
     <Pagina titulo="Pedidos dos marketplaces" icone="lojas" trilha={[{ rotulo: "Vendas", href: "/vendas" }, { rotulo: "Marketplaces" }]}
-      acoes={<div className="flex gap-2"><Link href="/marketplaces/anuncios" className="btn-sec h-8 text-[12px]">Anúncios</Link><Link href="/marketplaces/mercado-livre" className="btn-sec h-8 text-[12px]">Mercado Livre</Link></div>}>
+      acoes={<div className="flex flex-wrap gap-2"><Link href="/marketplaces/anuncios" className="btn-sec h-8 text-[12px]">Anúncios</Link><Link href="/marketplaces/publicar" className="btn-sec h-8 text-[12px]">Publicar</Link><Link href="/marketplaces/custos" className="btn-sec h-8 text-[12px]">Calculadora</Link><Link href="/marketplaces/atendimento" className="btn-sec h-8 text-[12px]">Atendimento</Link><Link href="/marketplaces/promocoes" className="btn-sec h-8 text-[12px]">Promoções</Link><Link href="/marketplaces/reputacao" className="btn-sec h-8 text-[12px]">Reputação</Link><Link href="/marketplaces/mercado-livre" className="btn-sec h-8 text-[12px]">Mercado Livre</Link></div>}>
       {!c.conectado && (
         <p className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
           O Mercado Livre ainda não está conectado. Configure em <Link href="/marketplaces/mercado-livre" className="underline">Marketplaces › Mercado Livre</Link>.
@@ -67,7 +79,7 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
       </div>
       <div className="cartao overflow-x-auto">
         <table className="tabela">
-          <thead><tr><th>Pedido</th><th>Data</th><th>Comprador</th><th>Itens</th><th className="text-right">Valor</th><th className="text-right">Tarifas</th><th className="text-right">Líquido</th><th>Liberação</th><th>Venda</th><th>Situação</th></tr></thead>
+          <thead><tr><th>Pedido</th><th>Data</th><th>Comprador</th><th>Itens</th><th className="text-right">Valor</th><th className="text-right">Tarifas</th><th className="text-right">Líquido</th><th className="text-right" title="Valor dos itens − tarifas − custo dos produtos − imposto − embalagem">Lucro</th><th>Liberação</th><th>Venda</th><th>Situação</th></tr></thead>
           <tbody>
             {pedidos.map((p) => {
               const itens = ((p.dados as { order_items?: { item: { title: string }; quantity: number }[] }).order_items ?? []);
@@ -75,13 +87,18 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
               const tarifa = p.tarifa != null ? Number(p.tarifa) : p.liquido != null ? Math.max(0, Number(p.total) - Number(p.liquido)) : null;
               return (
                 <tr key={p.id}>
-                  <td><span className="font-mono text-[13px]">{p.externoId}</span><div className="text-[11px] text-slate-500">Mercado Livre{p.pacoteId ? ` · carrinho ${p.pacoteId}` : ""}</div></td>
+                  <td><span className="inline-flex items-center gap-1"><SeloML pedido={p.externoId} link /><span className="font-mono text-[13px]">{p.externoId}</span></span><div className="text-[11px] text-slate-500">Mercado Livre{p.pacoteId ? ` · carrinho ${p.pacoteId}` : ""}</div></td>
                   <td>{data(p.dataPedido)}</td>
                   <td>{p.compradorNome ?? "—"}{p.compradorApelido && <div className="text-[11px] text-slate-500">{p.compradorApelido}</div>}</td>
                   <td className="max-w-72 text-[13px]">{itens.map((i, k) => <div key={k} className="truncate">{i.quantity}× {i.item.title}</div>)}</td>
                   <td className="text-right">{brl(Number(p.total))}</td>
                   <td className="text-right text-red-700">{tarifa != null ? brl(tarifa) : "—"}</td>
                   <td className="text-right font-semibold">{p.liquido != null ? brl(Number(p.liquido)) : "—"}</td>
+                  <td className="text-right">{(() => {
+                    if (!p.vendaId || tarifa == null || !custoVenda.has(p.vendaId)) return "—";
+                    const lucro = Number(p.total) - tarifa - (custoVenda.get(p.vendaId) ?? 0) - (Number(p.total) * imp.pct) / 100 - Number(integ?.embalagemCusto ?? 0);
+                    return <span className={lucro < 0 ? "font-semibold text-red-700" : "text-emerald-700"}>{brl(lucro)}<span className="block text-[11px] font-normal text-slate-500">{Number(p.total) ? `${((lucro / Number(p.total)) * 100).toFixed(1)}%` : ""}</span></span>;
+                  })()}</td>
                   <td>{p.liberadoEm ? <span className="text-emerald-700">{data(p.liberadoEm)}</span> : p.liberacaoPrevista ? <>prevista {data(p.liberacaoPrevista)}</> : "—"}</td>
                   <td>{p.vendaId ? <Link className="text-marca hover:underline" href={`/vendas/${p.vendaId}`}>nº {numVenda.get(p.vendaId) ?? "…"}</Link> : "—"}</td>
                   <td className="min-w-52">
@@ -93,7 +110,7 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
                 </tr>
               );
             })}
-            {!pedidos.length && <tr><td colSpan={10} className="py-8 text-center text-slate-500">Nenhum pedido{filtro ? " nesta situação" : ""}.</td></tr>}
+            {!pedidos.length && <tr><td colSpan={11} className="py-8 text-center text-slate-500">Nenhum pedido{filtro ? " nesta situação" : ""}.</td></tr>}
           </tbody>
         </table>
         <RodapeLista total={total} mostrando={pedidos.length} mais={`/marketplaces?${new URLSearchParams({ ...(filtro ? { etapa: filtro } : {}), ...(sp.q ? { q: sp.q } : {}), pp: String(pp * 2) })}`} />

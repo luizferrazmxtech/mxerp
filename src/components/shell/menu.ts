@@ -61,6 +61,11 @@ export const MENU: ItemMenu[] = [
         rotulo: "Marketplaces", href: "/marketplaces", icone: "lojas", filhos: [
           { rotulo: "Pedidos", href: "/marketplaces", icone: "gerenciar" },
           { rotulo: "Anúncios", href: "/marketplaces/anuncios", icone: "etiqueta" },
+          { rotulo: "Publicar anúncios", href: "/marketplaces/publicar", icone: "mais" },
+          { rotulo: "Calculadora de preço", href: "/marketplaces/custos", icone: "caixa" },
+          { rotulo: "Atendimento do ML", href: "/marketplaces/atendimento", icone: "atendimento" },
+          { rotulo: "Promoções", href: "/marketplaces/promocoes", icone: "percentual" },
+          { rotulo: "Reputação", href: "/marketplaces/reputacao", icone: "estrela" },
           { rotulo: "Mercado Livre", href: "/marketplaces/mercado-livre", icone: "configuracoes" },
         ],
       },
