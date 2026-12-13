@@ -39,6 +39,7 @@ const REGRAS: { prefixo: string; papeis: PapelUsuario[] }[] = [
   // marketplaces geram vendas e baixam o financeiro (a conexão com a conta é só do administrador, na ação)
   { prefixo: "/marketplaces", papeis: ["ADMIN", "GERENTE"] },
   { prefixo: "/api/mercadolivre", papeis: ["ADMIN", "GERENTE"] },
+  { prefixo: "/api/shopee", papeis: ["ADMIN", "GERENTE"] },
   // contratos mexem com cobrança e financeiro
   { prefixo: "/contratos", papeis: ["ADMIN", "GERENTE"] },
   { prefixo: "/financeiro", papeis: ["ADMIN", "GERENTE"] },

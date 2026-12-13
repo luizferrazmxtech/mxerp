@@ -2868,6 +2868,11 @@ model IntegracaoMarketplace {
   adsAdvertiserId     String? // anunciante do Mercado Ads (Product Ads)
   reputacao           Json? // seller_reputation de /users/{id}
   reputacaoEm         DateTime?
+  // Shopee (id SHOPEE): clientId = Partner ID, clientSecretCifrado = Partner Key, contaId = shop_id
+  apiHost             String? // https://openplatform.shopee.com.br (Brasil); outro endereço só para teste
+  diasLiberacao       Int       @default(10) // previsão da liberação (Shopee: dias depois do pedido, até o escrow sair)
+  faixasTarifa        Json? // comissão % + taxa fixa por faixa de preço (Shopee); vazio = tabela padrão do código
+  tarifaExtraItem     Decimal   @default(0) @db.Decimal(14, 2) // R$ por item a mais (ex.: conta CPF com muitos pedidos)
   atualizadoEm        DateTime  @updatedAt
 }
 
@@ -2923,6 +2928,7 @@ model AnuncioMarketplace {
   estoqueCanal     Int? // available_quantity no marketplace
   estoqueEnviado   Int? // último estoque que o MXERP mandou
   vendidosTotal    Int? // sold_quantity
+  visitasTotal     Int? // visitas acumuladas (Shopee: views do get_item_extra_info; o dia sai da diferença)
   tipoAnuncio      String? // gold_special (Clássico) | gold_pro (Premium)
   categoriaId      String?
   permalink        String?
@@ -2992,6 +2998,8 @@ model PerguntaMarketplace {
   resposta      String?
   respondidaEm  DateTime?
   respondidaPor String? // usuário do MXERP (vazio = respondida no marketplace)
+  nota          Int? // avaliação da Shopee (1 a 5 estrelas); vazio = pergunta do Mercado Livre
+  pedidoExterno String? // pedido da avaliação (Shopee)
   avisadoEm     DateTime? // aviso no WhatsApp
   createdAt     DateTime  @default(now())
   updatedAt     DateTime  @updatedAt

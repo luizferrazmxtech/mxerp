@@ -37,6 +37,8 @@ export type EntradaClassificacao = {
   status: string; catalogoStatus: string | null; precoVencedor: number | null; precoParaGanhar: number | null;
   visitas30: number; visitas7: number; visitasAnt7: number; vendas30: number; vendas7: number; vendasAnt7: number;
   margemPct: number | null; margemMinima: number;
+  /** nome que aparece no motivo (padrão "Mercado Livre") */
+  marketplace?: string;
 };
 
 const reais = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -48,7 +50,7 @@ const variacao = (agora: number, antes: number) => (antes > 0 ? Math.round(((ago
  */
 export function classificarAnuncio(e: EntradaClassificacao): { desempenho: Desempenho; motivo: string } {
   const margemBaixa = e.margemPct != null && e.margemPct >= 0 && e.margemPct < e.margemMinima ? ` Margem ${e.margemPct.toFixed(1)}%, abaixo da mínima de ${e.margemMinima}%.` : "";
-  if (e.status !== "active") return { desempenho: "PAUSADO", motivo: e.status === "paused" ? "Pausado no Mercado Livre (sem estoque ou pausado à mão)." : "Anúncio não está ativo." };
+  if (e.status !== "active") return { desempenho: "PAUSADO", motivo: e.status === "paused" ? `Pausado no ${e.marketplace ?? "Mercado Livre"} (sem estoque ou pausado à mão).` : "Anúncio não está ativo." };
   if (e.margemPct != null && e.margemPct < 0) return { desempenho: "PREJUIZO", motivo: `Cada venda dá prejuízo: margem ${e.margemPct.toFixed(1)}% depois de tarifa, frete, imposto e custo.` };
   if (e.catalogoStatus === "competing") {
     const venc = e.precoVencedor != null ? ` O vencedor vende a ${reais(e.precoVencedor)}` : "";
