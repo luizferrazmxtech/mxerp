@@ -64,7 +64,7 @@ export async function freteML(ml: ClienteML, a: { preco: number; tipo: string; i
 
 /** % de imposto sobre a venda: o da configuração ou a alíquota do Simples da empresa (mês atual, senão o anterior). */
 export async function impostoPct(r: IntegracaoMarketplace | null): Promise<{ pct: number; origem: string }> {
-  if (r?.impostoPct != null) return { pct: Number(r.impostoPct), origem: "configuração do Mercado Livre" };
+  if (r?.impostoPct != null) return { pct: Number(r.impostoPct), origem: r.id === "SHOPEE" ? "configuração da Shopee" : "configuração do Mercado Livre" };
   const empresa = r?.empresaId ? await prisma.empresa.findUnique({ where: { id: r.empresaId }, select: { id: true, cnae: true } }) : await prisma.empresa.findFirst({ orderBy: { createdAt: "asc" }, select: { id: true, cnae: true } });
   if (!empresa) return { pct: 0, origem: "sem empresa" };
   for (const comp of [mesAtual(), mesAnterior(mesAtual())]) {

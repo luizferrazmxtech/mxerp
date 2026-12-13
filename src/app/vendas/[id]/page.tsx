@@ -35,6 +35,7 @@ import BaixarTodosBoletos from "@/components/BaixarTodosBoletos";
 import EnviosDaVenda from "@/components/frete/EnviosDaVenda";
 import { freteAtivo } from "@/lib/frete/melhorEnvio";
 import SeloML from "@/components/marketplaces/SeloML";
+import SeloShopee from "@/components/marketplaces/SeloShopee";
 import { etapa as etapaML } from "@/lib/marketplaces/tipos";
 
 export const dynamic = "force-dynamic";
@@ -92,7 +93,9 @@ export default async function VerVenda({ params, searchParams }: { params: Promi
   const balcao = v.tipo === "BALCAO";
   const tl = v.tipo === "SERVICO" ? "SERVICO" : balcao ? "BALCAO" : "PEDIDO";
   const notas = await prisma.notaFiscal.count({ where: { origemTipo: "VENDA", origemId: id } });
-  const pedidoML = await prisma.pedidoMarketplace.findUnique({ where: { vendaId: id } });
+  const pedidoMkt = await prisma.pedidoMarketplace.findUnique({ where: { vendaId: id } });
+  const pedidoSP = pedidoMkt?.canal === "SHOPEE" ? pedidoMkt : null;
+  const pedidoML = pedidoMkt && !pedidoSP ? pedidoMkt : null;
   const doContrato = await prisma.contratoCobranca.findUnique({ where: { vendaId: id }, select: { referencia: true, contrato: { select: { id: true, numero: true } } } });
   const ABAS = [
     { chave: "cliente", rotulo: "Cliente", icone: "pessoa", tem: !!v.cliente }, { chave: "produtos", rotulo: "Produtos", icone: "produtos", tem: v.itens.length > 0 },
@@ -122,7 +125,8 @@ export default async function VerVenda({ params, searchParams }: { params: Promi
         <div>
           <h2 className="flex items-center gap-2 text-[18px]"><Icone nome={balcao ? "balcao" : "carrinho"} size={18} /> Venda #{v.numero}
             <span className={`pilula ${c.pilula}`}>{v.situacaoCfg?.nome ?? v.situacao}</span>
-            {pedidoML && <SeloML pedido={pedidoML.externoId} texto="Mercado Livre" link grande />}</h2>
+            {pedidoML && <SeloML pedido={pedidoML.externoId} texto="Mercado Livre" link grande />}
+            {pedidoSP && <SeloShopee pedido={pedidoSP.externoId} texto="Shopee" link grande />}</h2>
           <p className="text-[12px] text-slate-500">Criado em {v.createdAt.toLocaleDateString("pt-BR", { day: "numeric", month: "long", year: "numeric", timeZone: "America/Sao_Paulo" })}{criador ? ` por ${criador.nome.toUpperCase()}` : ""}{balcao ? " · Balcão (PDV)" : ""}</p>
         </div>
         <div className="no-print ml-auto flex gap-2">
@@ -173,6 +177,24 @@ export default async function VerVenda({ params, searchParams }: { params: Promi
             </dl>
             <div className="mt-2 border-t pt-2 text-[11px] text-slate-500">Atualizado em {dataSP(v.updatedAt)} {horaSP(v.updatedAt)}</div>
           </div>
+          {pedidoSP && (
+            <div className="cartao border-[#ee4d2d] p-4 text-[13px]">
+              <div className="mb-2 flex items-center gap-2 font-semibold"><SeloShopee pedido={pedidoSP.externoId} texto="Shopee" grande /> Pedido nº {pedidoSP.externoId}</div>
+              <dl className="space-y-1">
+                {pedidoSP.compradorApelido && <div><b>Comprador:</b> {pedidoSP.compradorApelido}</div>}
+                {pedidoSP.bruto != null && <div><b>Pago pelo comprador:</b> {brl(pedidoSP.bruto)}</div>}
+                {pedidoSP.tarifa != null && <div><b>Tarifas da Shopee:</b> <span className="text-red-700">{brl(pedidoSP.tarifa)}</span></div>}
+                {pedidoSP.liquido != null && <div><b>{pedidoSP.liberadoEm ? "Repassado" : "Repasse previsto"}:</b> {brl(pedidoSP.liquido)}</div>}
+                <div><b>Repasse:</b> {pedidoSP.liberadoEm ? `recebido em ${dia(pedidoSP.liberadoEm)}` : pedidoSP.liberacaoPrevista ? `previsto ${dataSP(pedidoSP.liberacaoPrevista)}` : "—"}</div>
+                <div><b>Situação:</b> {etapaML(pedidoSP.etapa).rotulo}</div>
+              </dl>
+              <div className="mt-2 flex flex-wrap gap-3 border-t pt-2 text-[12px]">
+                <a href={`https://seller.shopee.com.br/portal/sale/order?search=${pedidoSP.externoId}`} target="_blank" rel="noreferrer" className="text-marca hover:underline">Abrir na Shopee</a>
+                <Link href={`/marketplaces?canal=SHOPEE&q=${pedidoSP.externoId}`} className="text-marca hover:underline">Ver nos pedidos</Link>
+                <Link href={`/marketplaces/shopee/atendimento?aba=mensagens`} className="text-marca hover:underline">Mensagens com o comprador{pedidoSP.mensagensNaoLidas ? ` (${pedidoSP.mensagensNaoLidas} nova${pedidoSP.mensagensNaoLidas > 1 ? "s" : ""})` : ""}</Link>
+              </div>
+            </div>
+          )}
           {pedidoML && (
             <div className="cartao border-[#e6cf00] p-4 text-[13px]">
               <div className="mb-2 flex items-center gap-2 font-semibold"><SeloML pedido={pedidoML.externoId} texto="Mercado Livre" grande /> Pedido nº {pedidoML.externoId}</div>
@@ -313,8 +335,8 @@ export default async function VerVenda({ params, searchParams }: { params: Promi
               <ol className="relative ml-2 border-l border-slate-200">
                 {v.historico.map((x) => (
                   <li key={x.id} className="mb-4 ml-4 text-[13px]">
-                    <span className={`absolute -left-1.5 mt-1.5 h-3 w-3 rounded-full border-2 border-white ${x.usuarioNome === "Mercado Livre" ? "bg-[#ffe600] ring-1 ring-[#e6cf00]" : "bg-marca"}`} />
-                    <div>{x.usuarioNome === "Mercado Livre" && <span className="mr-1 align-middle"><SeloML pedido={pedidoML?.externoId} /></span>}{x.descricao}{x.situacao && <span className="ml-1 text-slate-500">· {x.situacao}</span>}</div>
+                    <span className={`absolute -left-1.5 mt-1.5 h-3 w-3 rounded-full border-2 border-white ${x.usuarioNome === "Mercado Livre" ? "bg-[#ffe600] ring-1 ring-[#e6cf00]" : x.usuarioNome === "Shopee" ? "bg-[#ee4d2d]" : "bg-marca"}`} />
+                    <div>{x.usuarioNome === "Mercado Livre" && <span className="mr-1 align-middle"><SeloML pedido={pedidoML?.externoId} /></span>}{x.usuarioNome === "Shopee" && <span className="mr-1 align-middle"><SeloShopee pedido={pedidoSP?.externoId} /></span>}{x.descricao}{x.situacao && <span className="ml-1 text-slate-500">· {x.situacao}</span>}</div>
                     <div className="text-[11px] text-slate-500">{x.usuarioNome ? `Por ${x.usuarioNome} · ` : ""}{dataSP(x.createdAt)} • {horaSP(x.createdAt)}</div>
                   </li>
                 ))}

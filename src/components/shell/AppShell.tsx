@@ -36,6 +36,7 @@ function ativo(href: string, caminho: string, busca: string) {
   if (p === "/estoque/ajustes") return /^\/estoque\/(ajustes|zerar|inventarios)/.test(caminho);
   if (p === "/compras") return caminho === p || (caminho.startsWith(p + "/") && !/^\/compras\/(servicos|cotacoes|situacoes|mensagens)/.test(caminho));
   if (p === "/fiscal") return (caminho === p && !busca.includes("modelo=")) || /^\/fiscal\/[^/]+$/.test(caminho) && !/^\/fiscal\/(impostos|inutilizacao)$/.test(caminho);
+  if (p === "/marketplaces" || p === "/marketplaces/shopee") return caminho === p; // cada tela dos marketplaces tem o seu item
   if (p === "/financeiro") return caminho === p || (caminho.startsWith(p + "/") && !/\/(conciliacao|dre)/.test(caminho));
   return caminho === p || caminho.startsWith(p + "/");
 }

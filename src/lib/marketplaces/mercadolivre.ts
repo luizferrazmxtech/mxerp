@@ -416,7 +416,7 @@ async function padroesFinanceiros(r: IntegracaoMarketplace) {
   });
 }
 
-async function situacaoDaVenda(r: IntegracaoMarketplace) {
+export async function situacaoDaVenda(r: IntegracaoMarketplace) {
   const conf = r.situacaoVendaId ? await prisma.situacaoVendaConfig.findUnique({ where: { id: r.situacaoVendaId } }) : null;
   if (conf) return conf;
   const s = await prisma.situacaoVendaConfig.findFirst({ where: { estoque: "LANCAR", financeiro: true }, orderBy: [{ padrao: "desc" }, { ordem: "asc" }] });
@@ -424,7 +424,7 @@ async function situacaoDaVenda(r: IntegracaoMarketplace) {
   return s;
 }
 
-async function situacaoCancelada() {
+export async function situacaoCancelada() {
   return prisma.situacaoVendaConfig.findFirst({ where: { estoque: "NAO", financeiro: false }, orderBy: { ordem: "asc" } });
 }
 
