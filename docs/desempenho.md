@@ -141,3 +141,17 @@ Esperar sem sinal nenhum parece travamento. O que já existe e deve ser usado em
 - **Não use `loading.tsx` nem `<Suspense>` em volta de uma tela que tem ações** (formulários que gravam e continuam
   na mesma tela). Na conciliação isso fazia a tela não se atualizar sozinha depois de "desfazer": a resposta vinha
   certa do servidor e a lista e os números continuavam os antigos até recarregar a página.
+
+## Tempo do build (atualizar da VPS)
+
+Medido em 13/12 (4 núcleos), só a imagem do sistema: **226 s → 63 s** quando só o código muda; a Central, quando
+não muda, **80 s → 1 s**. O que pesava e o que ficou:
+
+- O `limpar_docker` apagava o cache de build inteiro (`prune -af`, desde 04/12): todo atualizar reinstalava ~2 GB de
+  pacotes do sistema e da Central e recompilava tudo. Agora guarda até 10 GB (`MXERP_CACHE_BUILD`) do mais recente.
+- O `npm ci` vinha depois de `COPY prisma`: toda migração nova reinstalava os pacotes. Agora só o package-lock conta.
+- O cache do webpack (`.next/cache`) fica num cache do BuildKit, fora da imagem (imagem 3,4 → 1,9 GB). Dentro do
+  Docker o Next sorteia a chave das server actions a cada build e essa chave entra na versão do cache, que era
+  descartado sempre. O `vps/mxerp.sh` passa uma chave fixa (`vps/gerado/chave-acoes-*`) como segredo do build.
+- Lint e tipos (~45 s) saíram do build do Docker (`MXERP_BUILD_SEM_VERIFICAR=1`) e rodam no GitHub em cada PR
+  (`.github/workflows/verificar.yml`). Antes de abrir PR, continuar rodando `npx tsc --noEmit -p .` e `npx eslint src`.

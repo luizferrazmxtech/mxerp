@@ -243,20 +243,33 @@ construir() {
   # a versão (commit, último PR juntado e quando foi montada) vai para dentro das imagens: aparece no menu do
   # usuário do sistema e da Central, e a Central mostra a de cada cliente
   local v; v=$(args_versao)
+  # chave fixa das server actions (uma do sistema, outra da Central), gerada uma vez e guardada aqui na VPS: sem
+  # ela o Next sorteia uma chave por build e o cache do webpack não serve para o build seguinte (ver Dockerfile)
+  local k
+  for k in mxerp central; do
+    [ -s "$GERADO/chave-acoes-$k" ] || { (umask 077; openssl rand -base64 32 | tr -d '\n' > "$GERADO/chave-acoes-$k"); }
+  done
   # shellcheck disable=SC2086
-  docker build $v -t "$IMAGEM" "$RAIZ"
+  docker build $v --secret id=chave_acoes,src="$GERADO/chave-acoes-mxerp" -t "$IMAGEM" "$RAIZ"
   # shellcheck disable=SC2086
-  docker build $v -t mxerp-central:atual "$RAIZ/central"
+  docker build $v --secret id=chave_acoes,src="$GERADO/chave-acoes-central" -t mxerp-central:atual "$RAIZ/central"
   # o operador só é montado na instalação (ele mesmo roda a atualização e não pode se trocar no meio)
   docker image inspect mxerp-operador:atual >/dev/null 2>&1 || docker build -t mxerp-operador:atual "$VPS/operador"
 }
 
-# Depois de um build que deu certo: apaga o cache de build e as imagens sem nome. Em 04/12 o cache tinha 55 GB
-# e o disco da VPS estava em 81%. Não mexe em volumes (bancos, certificados do Caddy) nem nas imagens com nome
+# Depois de um build que deu certo: limita o cache de build e apaga as imagens sem nome. Em 04/12 o cache tinha
+# 55 GB e o disco da VPS estava em 81%. Não mexe em volumes (bancos, certificados do Caddy) nem nas imagens com nome
 # (mxerp:atual, mxerp:anterior para voltar, central e operador).
+# Até 13/12 apagava o cache inteiro (prune -af), e cada atualizar reinstalava ~2 GB de pacotes e recompilava a
+# Central do zero. Agora fica até CACHE_BUILD (10 GB) do que foi usado por último: dependências, cache do npm e do
+# webpack. Mais antigo que isso sai. O docker do operador (27) não conhece --max-used-space: usa --keep-storage.
+CACHE_BUILD=${MXERP_CACHE_BUILD:-10gb}
 limpar_docker() {
   [ "${MXERP_SEM_BUILD:-}" = 1 ] && return 0
-  docker builder prune -af >/dev/null 2>&1 || true
+  docker builder prune -af --max-used-space "$CACHE_BUILD" >/dev/null 2>&1 \
+    || docker builder prune -af --keep-storage "$CACHE_BUILD" >/dev/null 2>&1 \
+    || docker builder prune -af >/dev/null 2>&1 || true  # sem limite que funcione: apaga tudo, como antes
+  docker system df --format '{{if eq .Type "Build Cache"}}Cache de build guardado: {{.Size}}{{end}}' 2>/dev/null | grep . || true
   docker image prune -f >/dev/null 2>&1 || true
   df -h / | tail -1 | awk '{print "Disco depois da limpeza: "$3" usados de "$2" ("$5")"}'
 }
