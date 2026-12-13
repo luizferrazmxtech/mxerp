@@ -1,0 +1,51 @@
+# Confere tipos e lint em cada PR e no main. Antes isso rodava dentro do build do Docker na VPS a cada atualizar
+# (~45 s a mais por atualização, e um erro de lint travava a atualização depois do merge). Agora o build da VPS
+# pula essa parte (MXERP_BUILD_SEM_VERIFICAR=1 no Dockerfile) e o erro aparece aqui, no PR, antes do merge.
+name: Verificar
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: verificar-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sistema:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci --no-audit --no-fund
+      - run: npx prisma generate
+      # tipos das rotas (.next/types), os mesmos que o next build conferia
+      - run: npx next typegen
+      - name: Tipos
+        run: npx tsc --noEmit -p .
+      - name: Lint (só erros travam; avisos aparecem no log)
+        run: npx eslint src
+
+  central:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: central
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: central/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - run: npx prisma generate
+      - run: npx next typegen
+      - name: Tipos
+        run: npx tsc --noEmit -p .
