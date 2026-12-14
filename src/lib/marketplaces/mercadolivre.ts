@@ -33,7 +33,7 @@ export const API_MP = "https://api.mercadopago.com";
 export const AUTORIZACAO_ML = "https://auth.mercadolivre.com.br/authorization";
 
 export type RespostaHttp = { status: number; corpo: string };
-export type TransporteHttp = (metodo: "GET" | "POST" | "PUT" | "DELETE", url: string, headers: Record<string, string>, corpo: string | FormData | null) => Promise<RespostaHttp>;
+export type TransporteHttp = (metodo: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, headers: Record<string, string>, corpo: string | FormData | null) => Promise<RespostaHttp>;
 /** Nos testes, um falso: os testes nunca falam com o Mercado Livre de verdade. */
 export type DepsML = { transporte?: TransporteHttp; agora?: Date };
 

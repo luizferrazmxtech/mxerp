@@ -80,7 +80,8 @@ export type AdaptadorMarketplace = {
 
   anuncios(c: Conexao): Promise<AnuncioNorm[]>;
   alterarPreco(c: Conexao, a: { anuncioId: string; variacaoId: string }, preco: number): Promise<void>;
-  pausar(c: Conexao, anuncioId: string, pausar: boolean): Promise<void>;
+  /** `preco` = preço salvo do anúncio (a Amazon precisa dele para reativar a oferta) */
+  pausar(c: Conexao, anuncioId: string, pausar: boolean, preco?: number): Promise<void>;
   enviarEstoque(c: Conexao, a: { anuncioId: string; variacaoId: string }, qtd: number): Promise<void>;
 
   categorias?(c: Conexao, titulo: string): Promise<CategoriaNorm[]>;

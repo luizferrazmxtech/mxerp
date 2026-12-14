@@ -48,13 +48,15 @@ export default async function ConfigCanal({ params, searchParams }: { params: Pr
       <FormCanal c={c} admin={u.papel === "ADMIN"} urlCallback={`${origem}/api/marketplaces/${info.slug}/callback`}
         empresas={empresas.map((e) => ({ id: e.id, nome: nomeLoja(e) }))} contas={contas} situacoes={situacoes} formas={formas} />
       <div className="mb-3 rounded border border-sky-200 bg-sky-50 px-3 py-2 text-[13px] text-sky-900">
-        <b>Avisos na hora (opcional):</b> no app, em Webhooks, cadastre o endereço
-        {urlAviso ? <> <span className="break-all font-mono text-[12px]">{urlAviso}</span></> : " que aparece aqui depois de salvar"} e ligue as mudanças de pedido, devolução e mensagem.
-        Assim o pedido entra na hora; sem isso, entra na busca de hora em hora. Produtos são ligados pelo SKU do anúncio (igual ao código do produto); o que não casar aparece em{" "}
+        {info.recursos.webhook ? <>
+          <b>Avisos na hora (opcional):</b> no app, em Webhooks, cadastre o endereço
+          {urlAviso ? <> <span className="break-all font-mono text-[12px]">{urlAviso}</span></> : " que aparece aqui depois de salvar"} e ligue as mudanças de pedido, devolução e mensagem.
+          Assim o pedido entra na hora; sem isso, entra na busca de hora em hora.
+        </> : <>Os pedidos e repasses entram na busca de hora em hora (ou no botão Sincronizar agora).</>} Produtos são ligados pelo SKU do anúncio (igual ao código do produto); o que não casar aparece em{" "}
         <Link href={`/marketplaces/${info.slug}/anuncios?f=sem`} className="underline">Anúncios › Sem produto</Link>.
       </div>
       <Bloco icone="alerta" titulo={<>O que a API {doCanal(info).replace(info.nome, "")}<b>{info.nome}</b> não deixa fazer</>}>
-        <ul className="ml-5 list-disc space-y-1 text-[13px] text-slate-700">{info.limitacoes.map((l) => <li key={l}>{l}</li>)}<li>NF-e e etiqueta continuam manuais (sua regra): emita no MXERP e informe no Seller Center.</li></ul>
+        <ul className="ml-5 list-disc space-y-1 text-[13px] text-slate-700">{info.limitacoes.map((l) => <li key={l}>{l}</li>)}<li>NF-e e etiqueta continuam manuais (sua regra): emita no MXERP e informe na central do vendedor.</li></ul>
       </Bloco>
     </Pagina>
   );
