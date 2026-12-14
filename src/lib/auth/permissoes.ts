@@ -40,6 +40,7 @@ const REGRAS: { prefixo: string; papeis: PapelUsuario[] }[] = [
   { prefixo: "/marketplaces", papeis: ["ADMIN", "GERENTE"] },
   { prefixo: "/api/mercadolivre", papeis: ["ADMIN", "GERENTE"] },
   { prefixo: "/api/shopee", papeis: ["ADMIN", "GERENTE"] },
+  { prefixo: "/api/marketplaces", papeis: ["ADMIN", "GERENTE"] },
   // contratos mexem com cobrança e financeiro
   { prefixo: "/contratos", papeis: ["ADMIN", "GERENTE"] },
   { prefixo: "/financeiro", papeis: ["ADMIN", "GERENTE"] },

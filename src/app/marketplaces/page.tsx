@@ -10,13 +10,16 @@ import { brl, data, dataHora } from "@/lib/ui/format";
 import { Pagina, Pilula, RodapeLista } from "@/components/ui/Pagina";
 import Resumo, { type Cartao } from "@/components/ui/Resumo";
 import BotaoForm from "@/components/marketplaces/BotaoForm";
-import SeloML from "@/components/marketplaces/SeloML";
 import { impostoPct } from "@/lib/marketplaces/custosML";
 import { integracaoML } from "@/lib/marketplaces/mercadolivre";
 import { configShopeeTela, integracaoShopee } from "@/lib/marketplaces/shopee";
 import { reprocessarPedidoShopeeAcao, sincronizarShopeeAcao } from "@/lib/marketplaces/acoesShopee";
 import { CANAL_SHOPEE } from "@/lib/marketplaces/tiposShopee";
 import SeloShopee from "@/components/marketplaces/SeloShopee";
+import SeloCanal from "@/components/marketplaces/SeloCanal";
+import { LISTA_CANAIS, ehCanalMotor } from "@/lib/marketplaces/motor/canais";
+import { dadosPedido, fixosDoCanal, integracao } from "@/lib/marketplaces/motor/motor";
+import { reprocessarPedidoCanalAcao, sincronizarCanalAcao } from "@/lib/marketplaces/motor/acoes";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Pedidos dos marketplaces" };
@@ -29,7 +32,7 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
   const filtro = ETAPAS_FILTRO.includes(sp.etapa as EtapaPedido) ? (sp.etapa as EtapaPedido) : null;
   const pp = Math.min(1000, Math.max(50, Number(sp.pp) || 100));
   const busca: Prisma.PedidoMarketplaceWhereInput[] = cadaPalavra(sp.q, (p) => [{ externoId: { contains: p } }, { compradorNome: contem(p) }, { compradorApelido: contem(p) }, { erro: contem(p) }]);
-  const canal = sp.canal === CANAL_SHOPEE || sp.canal === "MERCADO_LIVRE" ? sp.canal : null;
+  const canal = sp.canal === CANAL_SHOPEE || sp.canal === "MERCADO_LIVRE" || ehCanalMotor(sp.canal ?? "") ? sp.canal! : null;
   const where: Prisma.PedidoMarketplaceWhereInput = {
     ...(canal ? { canal } : {}),
     ...(filtro ? (filtro === "ERRO" ? { etapa: { in: ["ERRO", "GERANDO"] } } : { etapa: filtro }) : { etapa: { not: "IGNORADO" } }),
@@ -54,6 +57,12 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
     prisma.vendaItem.findMany({ where: { vendaId: { in: vendas.map((v) => v.id) } }, select: { vendaId: true, quantidade: true, custoUnit: true, produto: { select: { custo: true } } } }),
   ]);
   const [imp, impShopee] = await Promise.all([impostoPct(integ), impostoPct(integShopee)]);
+  // TikTok Shop e os próximos (motor): integração e custos fixos de cada um
+  const motor = await Promise.all(LISTA_CANAIS.map(async (i) => {
+    const r = await integracao(i.canal);
+    return { info: i, r, conectado: !!r?.refreshTokenCifrado, fixos: await fixosDoCanal(i.canal, r) };
+  }));
+  const doMotor = new Map(motor.map((m) => [m.info.canal as string, m]));
   const custoVenda = new Map<string, number>();
   // custo gravado na venda; sem ele (0), o custo atual do produto
   for (const i of custos) custoVenda.set(i.vendaId, (custoVenda.get(i.vendaId) ?? 0) + Number(i.quantidade) * (Number(i.custoUnit) || Number(i.produto?.custo ?? 0)));
@@ -72,10 +81,10 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
 
   return (
     <Pagina titulo="Pedidos dos marketplaces" icone="lojas" trilha={[{ rotulo: "Vendas", href: "/vendas" }, { rotulo: "Marketplaces" }]}
-      acoes={<div className="flex flex-wrap gap-2"><Link href="/marketplaces/anuncios" className="btn-sec h-8 text-[12px]">Anúncios</Link><Link href="/marketplaces/publicar" className="btn-sec h-8 text-[12px]">Publicar</Link><Link href="/marketplaces/custos" className="btn-sec h-8 text-[12px]">Calculadora</Link><Link href="/marketplaces/atendimento" className="btn-sec h-8 text-[12px]">Atendimento</Link><Link href="/marketplaces/promocoes" className="btn-sec h-8 text-[12px]">Promoções</Link><Link href="/marketplaces/reputacao" className="btn-sec h-8 text-[12px]">Reputação</Link><Link href="/marketplaces/mercado-livre" className="btn-sec h-8 text-[12px]">Mercado Livre</Link><Link href="/marketplaces/shopee" className="btn-sec h-8 text-[12px]"><SeloShopee texto="Shopee" /></Link></div>}>
-      {!c.conectado && !cs.conectado && (
+      acoes={<div className="flex flex-wrap gap-2"><Link href="/marketplaces/anuncios" className="btn-sec h-8 text-[12px]">Anúncios</Link><Link href="/marketplaces/publicar" className="btn-sec h-8 text-[12px]">Publicar</Link><Link href="/marketplaces/custos" className="btn-sec h-8 text-[12px]">Calculadora</Link><Link href="/marketplaces/atendimento" className="btn-sec h-8 text-[12px]">Atendimento</Link><Link href="/marketplaces/promocoes" className="btn-sec h-8 text-[12px]">Promoções</Link><Link href="/marketplaces/reputacao" className="btn-sec h-8 text-[12px]">Reputação</Link><Link href="/marketplaces/mercado-livre" className="btn-sec h-8 text-[12px]">Mercado Livre</Link><Link href="/marketplaces/shopee" className="btn-sec h-8 text-[12px]"><SeloShopee texto="Shopee" /></Link>{motor.map((m) => <Link key={m.info.canal} href={`/marketplaces/${m.info.slug}`} className="btn-sec h-8 text-[12px]"><SeloCanal canal={m.info.canal} texto={m.info.nome} /></Link>)}</div>}>
+      {!c.conectado && !cs.conectado && !motor.some((m) => m.conectado) && (
         <p className="mb-3 rounded border border-amber-200 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">
-          Nenhum marketplace conectado ainda. Configure em <Link href="/marketplaces/mercado-livre" className="underline">Marketplaces › Mercado Livre</Link> ou <Link href="/marketplaces/shopee" className="underline">Marketplaces › Shopee</Link>.
+          Nenhum marketplace conectado ainda. Configure em <Link href="/marketplaces/mercado-livre" className="underline">Marketplaces › Mercado Livre</Link> ou <Link href="/marketplaces/shopee" className="underline">Marketplaces › Shopee</Link>{motor.map((m) => <span key={m.info.canal}> ou <Link href={`/marketplaces/${m.info.slug}`} className="underline">Marketplaces › {m.info.nome}</Link></span>)}.
         </p>
       )}
       <Resumo cartoes={cartoes} />
@@ -84,6 +93,7 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
           <Link href={hrefCanal(null)} className={`aba ${!canal ? "aba-ativa" : ""}`}>Todos</Link>
           <Link href={hrefCanal("MERCADO_LIVRE")} className={`aba ${canal === "MERCADO_LIVRE" ? "aba-ativa" : ""}`}>Mercado Livre</Link>
           <Link href={hrefCanal(CANAL_SHOPEE)} className={`aba ${canal === CANAL_SHOPEE ? "aba-ativa" : ""}`}>Shopee</Link>
+          {motor.map((m) => <Link key={m.info.canal} href={hrefCanal(m.info.canal)} className={`aba ${canal === m.info.canal ? "aba-ativa" : ""}`}>{m.info.nome}</Link>)}
         </nav>
         <form className="flex items-center gap-2">
           {filtro && <input type="hidden" name="etapa" value={filtro} />}{canal && <input type="hidden" name="canal" value={canal} />}
@@ -91,8 +101,9 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
           <button className="btn-sec h-8 text-[12px]">Buscar</button>
         </form>
         <span className="ml-auto flex flex-wrap items-center gap-3 text-[12px] text-slate-500">
-          {c.conectado && canal !== CANAL_SHOPEE && <>ML: {c.ultimaSincEm ? dataHora(c.ultimaSincEm) : "nunca"} <BotaoForm acao={sincronizarMLAcao} rotulo="Sincronizar ML" /></>}
-          {cs.conectado && canal !== "MERCADO_LIVRE" && <>Shopee: {cs.ultimaSincEm ? dataHora(cs.ultimaSincEm) : "nunca"} <BotaoForm acao={sincronizarShopeeAcao} rotulo="Sincronizar Shopee" /></>}
+          {c.conectado && (!canal || canal === "MERCADO_LIVRE") && <>ML: {c.ultimaSincEm ? dataHora(c.ultimaSincEm) : "nunca"} <BotaoForm acao={sincronizarMLAcao} rotulo="Sincronizar ML" /></>}
+          {cs.conectado && (!canal || canal === CANAL_SHOPEE) && <>Shopee: {cs.ultimaSincEm ? dataHora(cs.ultimaSincEm) : "nunca"} <BotaoForm acao={sincronizarShopeeAcao} rotulo="Sincronizar Shopee" /></>}
+          {motor.filter((m) => m.conectado && (!canal || canal === m.info.canal)).map((m) => <span key={m.info.canal} className="flex items-center gap-2">{m.info.nome}: {m.r?.ultimaSincEm ? dataHora(m.r.ultimaSincEm) : "nunca"} <BotaoForm acao={sincronizarCanalAcao} campos={{ canal: m.info.canal }} rotulo={`Sincronizar ${m.info.nome}`} /></span>)}
         </span>
       </div>
       <div className="cartao overflow-x-auto">
@@ -102,13 +113,16 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
             {pedidos.map((p) => {
               const shopee = p.canal === CANAL_SHOPEE;
               const d = p.dados as { order_items?: { item: { title: string }; quantity: number }[]; item_list?: { item_name: string; model_name?: string; model_quantity_purchased: number }[] };
-              const itens = shopee ? (d.item_list ?? []).map((i) => ({ quantity: i.model_quantity_purchased, item: { title: `${i.item_name}${i.model_name ? ` · ${i.model_name}` : ""}` } })) : (d.order_items ?? []);
-              const cfg = shopee ? integShopee : integ, impC = shopee ? impShopee : imp;
+              const mt = doMotor.get(p.canal);
+              const itens = mt ? dadosPedido(p.dados).itens.map((i) => ({ quantity: i.quantidade, item: { title: `${i.titulo}${i.variacao ? ` · ${i.variacao}` : ""}` } }))
+                : shopee ? (d.item_list ?? []).map((i) => ({ quantity: i.model_quantity_purchased, item: { title: `${i.item_name}${i.model_name ? ` · ${i.model_name}` : ""}` } })) : (d.order_items ?? []);
+              const embalagem = mt ? mt.fixos.embalagem : Number((shopee ? integShopee : integ)?.embalagemCusto ?? 0);
+              const impC = mt ? { pct: mt.fixos.impostoPct } : shopee ? impShopee : imp;
               const e = etapa(p.etapa);
               const tarifa = p.tarifa != null ? Number(p.tarifa) : p.liquido != null ? Math.max(0, Number(p.total) - Number(p.liquido)) : null;
               return (
                 <tr key={p.id}>
-                  <td><span className="inline-flex items-center gap-1">{shopee ? <SeloShopee pedido={p.externoId} link /> : <SeloML pedido={p.externoId} link />}<span className="font-mono text-[13px]">{p.externoId}</span></span><div className="text-[11px] text-slate-500">{shopee ? "Shopee" : "Mercado Livre"}{p.pacoteId ? ` · carrinho ${p.pacoteId}` : ""}</div></td>
+                  <td><span className="inline-flex items-center gap-1"><SeloCanal canal={p.canal} pedido={p.externoId} link /><span className="font-mono text-[13px]">{p.externoId}</span></span><div className="text-[11px] text-slate-500">{mt ? mt.info.nome : shopee ? "Shopee" : "Mercado Livre"}{p.pacoteId ? ` · carrinho ${p.pacoteId}` : ""}</div></td>
                   <td>{data(p.dataPedido)}</td>
                   <td>{p.compradorNome ?? "—"}{p.compradorApelido && <div className="text-[11px] text-slate-500">{p.compradorApelido}</div>}</td>
                   <td className="max-w-72 text-[13px]">{itens.map((i, k) => <div key={k} className="truncate">{i.quantity}× {i.item.title}</div>)}</td>
@@ -117,7 +131,7 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
                   <td className="text-right font-semibold">{p.liquido != null ? brl(Number(p.liquido)) : "—"}</td>
                   <td className="text-right">{(() => {
                     if (!p.vendaId || tarifa == null || !custoVenda.has(p.vendaId)) return "—";
-                    const lucro = Number(p.total) - tarifa - (custoVenda.get(p.vendaId) ?? 0) - (Number(p.total) * impC.pct) / 100 - Number(cfg?.embalagemCusto ?? 0);
+                    const lucro = Number(p.total) - tarifa - (custoVenda.get(p.vendaId) ?? 0) - (Number(p.total) * impC.pct) / 100 - embalagem;
                     return <span className={lucro < 0 ? "font-semibold text-red-700" : "text-emerald-700"}>{brl(lucro)}<span className="block text-[11px] font-normal text-slate-500">{Number(p.total) ? `${((lucro / Number(p.total)) * 100).toFixed(1)}%` : ""}</span></span>;
                   })()}</td>
                   <td>{p.liberadoEm ? <span className="text-emerald-700">{data(p.liberadoEm)}</span> : p.liberacaoPrevista ? <>prevista {data(p.liberacaoPrevista)}</> : "—"}</td>
@@ -125,8 +139,8 @@ export default async function PedidosMarketplaces({ searchParams }: { searchPara
                   <td className="min-w-52">
                     <Pilula rotulo={e.rotulo} cor={e.pilula} />
                     {p.erro && <div className="mt-1 text-[11px] text-red-700">{p.erro}</div>}
-                    {p.etapa === "SEM_VINCULO" && <div className="mt-1 text-[11px]"><Link className="text-marca underline" href={shopee ? "/marketplaces/shopee/anuncios?f=sem" : "/marketplaces/anuncios?f=sem"}>Ligar o produto</Link></div>}
-                    {(p.etapa === "ERRO" || p.etapa === "GERANDO") && <div className="mt-1"><BotaoForm acao={shopee ? reprocessarPedidoShopeeAcao : reprocessarPedidoAcao} campos={{ id: p.id }} rotulo="Tentar de novo" secundario /></div>}
+                    {p.etapa === "SEM_VINCULO" && <div className="mt-1 text-[11px]"><Link className="text-marca underline" href={mt ? `/marketplaces/${mt.info.slug}/anuncios?f=sem` : shopee ? "/marketplaces/shopee/anuncios?f=sem" : "/marketplaces/anuncios?f=sem"}>Ligar o produto</Link></div>}
+                    {(p.etapa === "ERRO" || p.etapa === "GERANDO") && <div className="mt-1"><BotaoForm acao={mt ? reprocessarPedidoCanalAcao : shopee ? reprocessarPedidoShopeeAcao : reprocessarPedidoAcao} campos={{ id: p.id }} rotulo="Tentar de novo" secundario /></div>}
                   </td>
                 </tr>
               );

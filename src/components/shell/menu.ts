@@ -1,5 +1,6 @@
 import type { PapelUsuario } from "@prisma/client";
 import { podeAcessar } from "@/lib/auth/permissoes";
+import { LISTA_CANAIS } from "@/lib/marketplaces/motor/canais";
 
 /** Menu lateral na mesma ordem e agrupamento do Gestão Click. */
 export type SubItem = { rotulo: string; href: string; icone: string; filhos?: { rotulo: string; href: string; icone: string }[] };
@@ -73,6 +74,8 @@ export const MENU: ItemMenu[] = [
           { rotulo: "Atendimento da Shopee", href: "/marketplaces/shopee/atendimento", icone: "atendimento" },
           { rotulo: "Promoções da Shopee", href: "/marketplaces/shopee/promocoes", icone: "percentual" },
           { rotulo: "Shopee", href: "/marketplaces/shopee", icone: "shopee" },
+          // TikTok Shop e os próximos (motor): um item cada; as telas deles ficam na faixa do topo
+          ...LISTA_CANAIS.map((c) => ({ rotulo: c.nome, href: `/marketplaces/${c.slug}`, icone: c.icone })),
         ],
       },
       {

@@ -2873,6 +2873,8 @@ model IntegracaoMarketplace {
   diasLiberacao       Int       @default(10) // previsão da liberação (Shopee: dias depois do pedido, até o escrow sair)
   faixasTarifa        Json? // comissão % + taxa fixa por faixa de preço (Shopee); vazio = tabela padrão do código
   tarifaExtraItem     Decimal   @default(0) @db.Decimal(14, 2) // R$ por item a mais (ex.: conta CPF com muitos pedidos)
+  // motor dos marketplaces (TIKTOK…): dados próprios do canal (TikTok: servicoId, cipher da loja)
+  extras              Json?
   atualizadoEm        DateTime  @updatedAt
 }
 

@@ -1,4 +1,5 @@
 import { centroPorNome } from "@/lib/financeiro/plano";
+import { canalPorSlug } from "@/lib/marketplaces/motor/canais";
 import { Prisma, type EstoqueSituacao, type PapelUsuario, type SituacaoVenda, type SituacaoVendaConfig } from "@prisma/client";
 import { prisma, type Tx } from "@/lib/db";
 import { entrada } from "@/lib/estoque/estoque";
@@ -498,9 +499,10 @@ export async function whereVendas(tipo: "PEDIDO" | "SERVICO" | "BALCAO", sp: Par
   if (sp.prod) w.push({ itens: { some: { produtoId: sp.prod } } });
   if (sp.serv) w.push({ servicos: { some: { servicoId: sp.serv } } });
   if (sp.cc) w.push({ centroCusto: sp.cc });
-  if (sp.origem === "ml" || sp.origem === "shopee" || sp.origem === "erp") {
+  const motor = sp.origem ? canalPorSlug(sp.origem) : null;
+  if (sp.origem === "ml" || sp.origem === "shopee" || sp.origem === "erp" || motor) {
     // vendas geradas por pedidos dos marketplaces (o pedido guarda o id da venda)
-    const canal = sp.origem === "ml" ? { canal: "MERCADO_LIVRE" } : sp.origem === "shopee" ? { canal: "SHOPEE" } : {};
+    const canal = sp.origem === "ml" ? { canal: "MERCADO_LIVRE" } : sp.origem === "shopee" ? { canal: "SHOPEE" } : motor ? { canal: motor.canal } : {};
     const ids = (await prisma.pedidoMarketplace.findMany({ where: { vendaId: { not: null }, ...canal }, select: { vendaId: true } })).map((p) => p.vendaId!);
     w.push(sp.origem === "erp" ? { id: { notIn: ids } } : { id: { in: ids } });
   }
