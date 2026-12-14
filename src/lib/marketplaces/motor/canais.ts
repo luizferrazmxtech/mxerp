@@ -7,7 +7,7 @@
  */
 import { calcularCustos, type Custos } from "../custosCalc";
 
-export type CanalMotor = "TIKTOK";
+export type CanalMotor = "TIKTOK" | "AMAZON";
 
 /** Comissão por faixa de preço: a partir de `de` reais, `pct` % + `fixa` reais por item vendido. */
 export type FaixaTarifa = { de: number; pct: number; fixa: number };
@@ -24,7 +24,7 @@ export type InfoCanal = {
   cor: string;
   corBorda: string;
   corTexto: string;
-  icone: "tiktok";
+  icone: "tiktok" | "amazon";
   /** Central do vendedor */
   painel: string;
   linkPedido: (id: string) => string;
@@ -32,7 +32,9 @@ export type InfoCanal = {
   /** nomes dos campos do app (o que o marketplace chama de client id e segredo) */
   credenciais: { id: string; idAjuda: string; segredo: string; extra?: { campo: string; rotulo: string; ajuda: string; obrigatorio?: boolean } };
   /** o que a API pública do marketplace deixa fazer */
-  recursos: { publicar: boolean; avaliacoes: boolean; chat: boolean; devolucoes: boolean; promocoes: boolean; repasseApi: boolean; visitas: boolean };
+  recursos: { publicar: boolean; avaliacoes: boolean; chat: boolean; devolucoes: boolean; promocoes: boolean; repasseApi: boolean; visitas: boolean; webhook: boolean };
+  /** como a loja é conectada: pelo link de autorização com volta para o ERP (padrão) ou colando um token gerado na central */
+  conexao?: { passo1: string; passo2: string; exemplo: string; botao: string; semRedirect?: boolean };
   faixasPadrao: FaixaTarifa[];
   faixasAjuda: string;
   diasLiberacaoPadrao: number;
@@ -50,7 +52,7 @@ export const CANAIS: Record<CanalMotor, InfoCanal> = {
       id: "App Key", idAjuda: "Partner Center › App & Service › seu app › App credentials", segredo: "App Secret",
       extra: { campo: "servicoId", rotulo: "Service ID", ajuda: "número do app (aparece no link de autorização: …/open/authorize?service_id=…)", obrigatorio: true },
     },
-    recursos: { publicar: true, avaliacoes: false, chat: true, devolucoes: true, promocoes: true, repasseApi: true, visitas: false },
+    recursos: { publicar: true, avaliacoes: false, chat: true, devolucoes: true, promocoes: true, repasseApi: true, visitas: false, webhook: true },
     // 15/07/2026: abaixo de R$ 50, 10% + R$ 4 por item; de R$ 50 para cima, 6% + R$ 6. Somado aos 6% do Programa de
     // Taxa de Envio (inscrição automática no Brasil, teto de R$ 50 por item). Editável na configuração.
     faixasPadrao: [{ de: 0, pct: 16, fixa: 4 }, { de: 50, pct: 12, fixa: 6 }],
@@ -61,6 +63,34 @@ export const CANAIS: Record<CanalMotor, InfoCanal> = {
       "Visitas dos anúncios: a API não informa. A análise de ganhando/perdendo usa as vendas e a margem.",
       "Chat: o app precisa da permissão Customer Service no Partner Center; sem ela, a aba Chat mostra o aviso.",
       "Afiliados e lives: a comissão de afiliado vem descontada no repasse (entra nas tarifas do pedido), mas não é gerenciada daqui.",
+    ],
+  },
+  AMAZON: {
+    canal: "AMAZON", slug: "amazon", nome: "Amazon", artigo: "a", sigla: "AMZ", cor: "#232f3e", corBorda: "#ff9900", corTexto: "#ff9900", icone: "amazon",
+    painel: "https://sellercentral.amazon.com.br",
+    linkPedido: (id) => `https://sellercentral.amazon.com.br/orders-v3/order/${encodeURIComponent(id)}`,
+    credenciais: {
+      id: "Client ID (LWA)", idAjuda: "Seller Central › Apps e serviços › Desenvolver apps › seu app › Exibir credenciais", segredo: "Client Secret (LWA)",
+      extra: { campo: "sellerId", rotulo: "ID do vendedor (Merchant Token)", ajuda: "Seller Central › Configurações › Informações da conta › Seu token de comerciante", obrigatorio: true },
+    },
+    recursos: { publicar: false, avaliacoes: false, chat: false, devolucoes: false, promocoes: true, repasseApi: true, visitas: false, webhook: false },
+    conexao: {
+      passo1: "Clique no botão: abre a página de apps da Seller Central. No seu app, clique em Autorizar app e copie o token de atualização (começa com Atzr|).",
+      passo2: "Cole aqui o token de atualização (Atzr|…) gerado em Autorizar app.", exemplo: "Atzr|…", botao: "Abrir a Seller Central", semRedirect: true,
+    },
+    // Comissão da Amazon Brasil varia por categoria (10% a 15%, mínimo R$ 1 por item); plano Profissional sem taxa por
+    // item. Padrão 12%: ajuste pela categoria dos seus produtos. Frete do DBA/FBA vem descontado no repasse.
+    faixasPadrao: [{ de: 0, pct: 12, fixa: 0 }],
+    faixasAjuda: "A comissão da Amazon depende da categoria (10% a 15%, mínimo de R$ 1 por item). O padrão é 12%: troque pela da categoria dos seus produtos. No plano Individual, ponha R$ 2 de taxa fixa. Frete do DBA/FBA vem descontado no repasse e aparece no lucro do pedido.",
+    diasLiberacaoPadrao: 21,
+    limitacoes: [
+      "Publicar produto novo: a Amazon exige o formulário completo do tipo de produto. Cadastre na Seller Central; depois importe os anúncios aqui e ligue ao produto (pelo SKU).",
+      "Mensagens com o comprador: a API só deixa mandar modelos fixos da Amazon. Responda pela Central de mensagens da Seller Central.",
+      "Avaliações, devoluções e visitas: não vêm pela API de forma simples. Devoluções e reembolsos aparecem descontados no repasse; trate na Seller Central e, se precisar, lance a devolução da venda à mão.",
+      "Avisos na hora: a Amazon só avisa por fila da AWS; o MXERP busca pedidos e repasses de hora em hora.",
+      "Pausar anúncio: a Amazon não tem pausa. O MXERP tira a oferta (o anúncio fica sem preço, sem vender) e devolve o preço ao reativar.",
+      "Pedidos FBA (estoque no centro da Amazon) também viram venda e baixam o estoque do MXERP, e o estoque de anúncio FBA não é enviado daqui.",
+      "Nome e endereço do comprador só vêm se o app tiver o papel de dados restritos (PII); sem ele, a venda vai para o cliente \"Comprador Amazon\".",
     ],
   },
 };
@@ -85,7 +115,7 @@ export function atalhos(c: InfoCanal) {
     { href: `${b}/anuncios`, rotulo: "Anúncios", icone: "etiqueta" },
     ...(c.recursos.publicar ? [{ href: `${b}/publicar`, rotulo: "Publicar", icone: "mais" }] : []),
     { href: `${b}/custos`, rotulo: "Calculadora", icone: "caixa" },
-    { href: `${b}/atendimento`, rotulo: "Atendimento", icone: "atendimento" },
+    ...(c.recursos.chat || c.recursos.devolucoes || c.recursos.avaliacoes ? [{ href: `${b}/atendimento`, rotulo: "Atendimento", icone: "atendimento" }] : []),
     ...(c.recursos.promocoes ? [{ href: `${b}/promocoes`, rotulo: "Promoções", icone: "percentual" }] : []),
     { href: b, rotulo: "Configuração", icone: "configuracoes" },
   ] as const;

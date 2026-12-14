@@ -137,7 +137,7 @@ export async function salvarConfig(canal: CanalMotor, d: DadosConfigCanal) {
   const extra = d.extra?.trim() ?? "";
   if (c.credenciais.extra?.obrigatorio && !extra) throw new MarketplaceError(`Informe o ${c.credenciais.extra.rotulo} (${c.credenciais.extra.ajuda})`);
   const redirectUri = d.redirectUri.trim();
-  if (!/^https:\/\/\S+$/.test(redirectUri)) throw new MarketplaceError(`A URL de redirecionamento precisa começar com https:// (a mesma cadastrada no app ${doCanal(c)})`);
+  if (!c.conexao?.semRedirect && !/^https:\/\/\S+$/.test(redirectUri)) throw new MarketplaceError(`A URL de redirecionamento precisa começar com https:// (a mesma cadastrada no app ${doCanal(c)})`);
   if (!d.importarDesde) throw new MarketplaceError("Informe a partir de quando os pedidos viram venda (os anteriores você já lançou à mão)");
   const exAtual = extrasDe(atual);
   const trocouApp = !!atual && (atual.clientId !== clientId || (c.credenciais.extra ? (exAtual[c.credenciais.extra.campo] ?? "") !== extra : false));

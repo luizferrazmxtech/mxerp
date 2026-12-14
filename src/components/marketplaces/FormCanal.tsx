@@ -31,10 +31,12 @@ export default function FormCanal({ c, admin, empresas, contas, situacoes, forma
               <input name="segredo" type="password" autoComplete="new-password" placeholder={c.temSegredo ? "••••••••" : cred.segredo} className="campo" />
             </Campo>
             {cred.extra && <Campo rotulo={cred.extra.rotulo} obrigatorio={cred.extra.obrigatorio}><input name="extra" defaultValue={c.extra} placeholder={cred.extra.ajuda} className="campo font-mono text-[12px]" /></Campo>}
-            <Campo rotulo="URL de redirecionamento" obrigatorio><input name="redirectUri" defaultValue={c.redirectUri || urlCallback} className="campo font-mono text-[12px]" /></Campo>
-            <p className="-mt-2 text-[11px] text-slate-500 md:col-span-2">
-              Cadastre no app o endereço <span className="font-mono">{urlCallback}</span> (volta direto para cá depois de autorizar). Se a página final não for o ERP, cole o endereço dela no passo 2 lá embaixo.
-            </p>
+            {info.conexao?.semRedirect ? <input type="hidden" name="redirectUri" value={c.redirectUri} /> : <>
+              <Campo rotulo="URL de redirecionamento" obrigatorio><input name="redirectUri" defaultValue={c.redirectUri || urlCallback} className="campo font-mono text-[12px]" /></Campo>
+              <p className="-mt-2 text-[11px] text-slate-500 md:col-span-2">
+                Cadastre no app o endereço <span className="font-mono">{urlCallback}</span> (volta direto para cá depois de autorizar). Se a página final não for o ERP, cole o endereço dela no passo 2 lá embaixo.
+              </p>
+            </>}
           </fieldset>
         </Bloco>
         <Bloco icone="vendas" titulo={<>Como os pedidos entram no <b>MXERP</b></>} subtitulo={`Pedido pago vira venda (baixa o estoque e lança a conta a receber, que vence na previsão do repasse). Quando ${info.artigo} ${info.nome} repassa, a conta é baixada e as tarifas são lançadas como despesa paga. NF-e e etiqueta continuam manuais, na central do vendedor.`}>
@@ -81,14 +83,14 @@ export default function FormCanal({ c, admin, empresas, contas, situacoes, forma
         {!c.clientId ? <p className="text-[13px] text-slate-500">Salve o app acima antes de conectar.</p> : (
           <div className="grid gap-4 md:grid-cols-2">
             <div className="space-y-2 text-[13px]">
-              <p>1. Clique no botão, entre com a conta da loja e autorize o app.</p>
-              <form action={irParaAutorizacaoCanalAcao}><input type="hidden" name="canal" value={c.canal} /><button className="btn" disabled={!admin}>{c.conectado ? "Conectar de novo" : `Conectar com ${info.artigo} ${info.nome}`}</button></form>
+              <p>1. {info.conexao?.passo1 ?? "Clique no botão, entre com a conta da loja e autorize o app."}</p>
+              <form action={irParaAutorizacaoCanalAcao}><input type="hidden" name="canal" value={c.canal} /><button className="btn" disabled={!admin}>{info.conexao?.botao ?? (c.conectado ? "Conectar de novo" : `Conectar com ${info.artigo} ${info.nome}`)}</button></form>
               {c.conectado && <form {...formDesconectar}><input type="hidden" name="canal" value={c.canal} /><button className="btn-sec" disabled={!admin || desconectando}>{desconectando ? "Aguarde…" : "Desconectar"}</button> <Msg r={rd} /></form>}
             </div>
             <form {...formConectar} className="space-y-2">
               <input type="hidden" name="canal" value={c.canal} />
-              <p className="text-[13px]">2. Se a página final não foi o ERP, cole aqui o endereço completo dela (tem <span className="font-mono">?code=…</span>). Vale por poucos minutos.</p>
-              <input name="codigo" required className="campo font-mono text-[12px]" placeholder="https://…/?code=…" disabled={!admin} />
+              <p className="text-[13px]">2. {info.conexao?.passo2 ?? <>Se a página final não foi o ERP, cole aqui o endereço completo dela (tem <span className="font-mono">?code=…</span>). Vale por poucos minutos.</>}</p>
+              <input name="codigo" required className="campo font-mono text-[12px]" placeholder={info.conexao?.exemplo ?? "https://…/?code=…"} disabled={!admin} />
               <div className="flex items-center gap-3"><button className="btn-sec" disabled={!admin || conectando}>{conectando ? "Conectando…" : "Concluir conexão"}</button><Msg r={rc} /></div>
             </form>
           </div>
