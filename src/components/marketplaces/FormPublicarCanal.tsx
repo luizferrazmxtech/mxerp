@@ -71,8 +71,12 @@ export default function FormPublicarCanal({ canal, p, margemMinima, fixos }: { c
               ))}
             </div>
             <div className="mt-2 flex items-center gap-2 text-[13px]">
-              <input value={catManual} onChange={(e) => setCatManual(e.target.value.replace(/\D/g, ""))} placeholder="Outra categoria (nº)" className="campo h-8 w-44 font-mono text-[12px]" />
-              <button type="button" className="btn-sec h-8 text-[12px]" disabled={!catManual} onClick={() => setCat(catManual)}>Usar</button>
+              <input value={catManual} onChange={(e) => setCatManual(e.target.value)} placeholder="Procurar outra categoria (nome ou nº)" className="campo h-8 w-64 text-[12px]" />
+              <button type="button" className="btn-sec h-8 text-[12px]" disabled={!catManual.trim()} onClick={() => {
+                const t = catManual.trim();
+                // número ou código da categoria: usa direto; texto: procura pelo nome
+                if (/^\d+$/.test(t) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t)) setCat(t); else void buscarCategorias(t);
+              }}>Usar</button>
             </div>
           </div>
         </div>

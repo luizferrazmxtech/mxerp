@@ -10,11 +10,16 @@ Usa o mesmo motor do TikTok Shop e da Amazon (`src/lib/marketplaces/motor`), com
   promoções) vira despesa paga em "Tarifas de marketplace".
 - **Anúncios** (pelo SKU do portfólio): importar, ligar ao produto, análise de margem, mudar preço, enviar estoque e
   pausar/ativar, tudo com confirmação. Estoque de SKU do Fulfillment Magalu não é enviado daqui.
+- **Publicar produto novo** (Marketplaces › Magalu › Publicar): o MXERP procura a categoria pelas palavras do título
+  (ou pelo nome que você digitar), mostra os campos da categoria (variação e ficha técnica, obrigatórios com *) e cria
+  o SKU com título, descrição, marca (campo extra "Marca" do produto), EAN, NCM, peso, medidas e fotos, já com preço
+  e estoque. As fotos vão por um link protegido do ERP (`/api/marketplaces/foto/…`, assinado): por isso a URL de
+  redirecionamento precisa ser o endereço https do ERP. O anúncio passa pela análise do Magalu antes de aparecer.
+  O lote não publica no Magalu sozinho, porque a categoria precisa ser escolhida.
 - **Promoções**: "Preço Promocional" de autosserviço por SKU, com data de início e fim e a margem simulada antes de criar.
 
 ## O que fica de fora
 
-- Publicar produto novo: o cadastro pede ficha técnica por categoria. Cadastre no Portal do Seller e importe.
 - Perguntas e chat: a API existe, mas não liga a conversa ao pedido de forma segura. Responda no Portal do Seller.
 - Devoluções: o pedido mostra o recado "Tem pedido de devolução" e o valor sai descontado no repasse. Trate no Portal do
   Seller e, se precisar, lance a devolução da venda à mão.

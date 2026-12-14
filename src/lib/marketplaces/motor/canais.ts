@@ -33,6 +33,8 @@ export type InfoCanal = {
   credenciais: { id: string; idAjuda: string; segredo: string; extra?: { campo: string; rotulo: string; ajuda: string; obrigatorio?: boolean } };
   /** o que a API pública do marketplace deixa fazer */
   recursos: { publicar: boolean; avaliacoes: boolean; chat: boolean; devolucoes: boolean; promocoes: boolean; repasseApi: boolean; visitas: boolean; webhook: boolean };
+  /** o marketplace não sugere categoria (só busca por nome): o lote não publica sozinho, só pelo Revisar */
+  categoriaPorBusca?: boolean;
   /** como a loja é conectada: pelo link de autorização com volta para o ERP (padrão) ou colando um token gerado na central */
   conexao?: { passo1: string; passo2: string; exemplo: string; botao: string; semRedirect?: boolean };
   faixasPadrao: FaixaTarifa[];
@@ -101,14 +103,15 @@ export const CANAIS: Record<CanalMotor, InfoCanal> = {
       id: "Client ID", idAjuda: "ID Magalu › Developers › seu app (client) › Client ID", segredo: "Client Secret",
       extra: { campo: "escopos", rotulo: "Escopos do app (opcional)", ajuda: "deixe em branco para usar os do MXERP; preencha só se o app foi criado com outros escopos (separados por espaço)" },
     },
-    recursos: { publicar: false, avaliacoes: false, chat: false, devolucoes: false, promocoes: true, repasseApi: true, visitas: false, webhook: false },
+    recursos: { publicar: true, avaliacoes: false, chat: false, devolucoes: false, promocoes: true, repasseApi: true, visitas: false, webhook: false },
     // Comissão do Magalu varia por categoria e contrato (em média 14,8% a 16%) + R$ 5 por item a partir de R$ 10.
     // Ajuste pela tabela do seu contrato (Portal do Seller › Financeiro).
     faixasPadrao: [{ de: 0, pct: 16, fixa: 0 }, { de: 10, pct: 16, fixa: 5 }],
     faixasAjuda: "A comissão do Magalu depende da categoria e do seu contrato (em média 14,8% a 16%), mais R$ 5 por item vendido a partir de R$ 10. Confira no Portal do Seller › Financeiro e ajuste aqui. Frete cobrado do vendedor vem descontado no repasse.",
     diasLiberacaoPadrao: 30,
+    categoriaPorBusca: true,
     limitacoes: [
-      "Publicar produto novo: o cadastro do Magalu pede ficha técnica por categoria. Cadastre no Portal do Seller; depois importe os anúncios aqui e ligue ao produto (pelo SKU).",
+      "Publicar: o Magalu não sugere categoria; o MXERP procura pelas palavras do título e você escolhe. O produto precisa de marca (campo extra \"Marca\"), foto, peso e, de preferência, medidas e EAN. As fotos vão por um link protegido do ERP. O anúncio novo passa pela análise do Magalu antes de aparecer.",
       "Perguntas e chat com o comprador: a API existe, mas não liga a conversa ao pedido de forma segura. Responda pelo Portal do Seller.",
       "Devoluções: aparecem no pedido (recado \"Tem pedido de devolução\") e descontadas no repasse; trate no Portal do Seller e, se precisar, lance a devolução da venda à mão.",
       "Data do depósito: a Magalu não informa. O MXERP baixa a conta quando todas as transações do pedido ficam pagas ao vendedor, na data da última transação.",
