@@ -1,10 +1,11 @@
 import type { IntegracaoMarketplace } from "@prisma/client";
-import { assinarLink, decifrar } from "@/lib/seguranca/segredos";
+import { decifrar } from "@/lib/seguranca/segredos";
 import type { RespostaHttp, TransporteHttp } from "../mercadolivre";
 import {
   MarketplaceError, json, type AdaptadorMarketplace, type AnuncioNorm, type AtributoNorm, type CategoriaNorm, type Conexao, type ItemNorm, type PedidoNorm, type PromocaoNorm,
   type RepasseNorm, type Tokens,
 } from "../motor/adaptador";
+import { enderecoPublico, linkFoto } from "../motor/fotos";
 
 /**
  * Magalu (Open API do Magalu Marketplace) para o motor dos marketplaces.
@@ -252,20 +253,6 @@ type SkuPromo = { sku: string; status?: string; price?: { original?: Valor; prom
 
 type AtributoMagalu = { id?: string; name: string; display_name?: string; required?: string; choices?: string[] | null; active?: boolean; type?: string };
 
-/** Link público assinado de uma foto do produto (a Magalu baixa a imagem por endereço). */
-export function linkFoto(base: string, fotoId: string) {
-  return `${base}/api/marketplaces/foto/${encodeURIComponent(fotoId)}/${assinarLink("foto-produto", fotoId)}.jpg`;
-}
-
-/** Endereço do ERP visto de fora: o mesmo da URL de redirecionamento do app. */
-function enderecoErp(c: Conexao) {
-  try {
-    const u = new URL(c.r.redirectUri);
-    if (u.protocol === "https:") return u.origin;
-  } catch { /* cai no erro */ }
-  throw new MarketplaceError("Para publicar, a URL de redirecionamento precisa ser o endereço https do ERP (as fotos vão por esse endereço)");
-}
-
 /** Palavras do título para procurar categoria pelo nome (a Magalu só busca por nome, sem sugestão). */
 const palavras = (t: string) => [...new Set(t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4))].slice(0, 5);
 
@@ -380,7 +367,7 @@ export const adaptadorMagalu: AdaptadorMarketplace = {
   },
 
   async publicar(c, d, p, attrs) {
-    const base = enderecoErp(c);
+    const base = await enderecoPublico(c.r.redirectUri);
     const canal = await canalId(c);
     const valor = (id: string, v: string) => {
       const a = attrs.find((x) => x.id === id);
