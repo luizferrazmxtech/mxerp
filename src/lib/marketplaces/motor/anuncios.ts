@@ -71,6 +71,20 @@ async function vendasPorDia(canal: CanalMotor, desde: Date) {
   return m;
 }
 
+/** Visitas por dia que a API dá (quando dá): grava em AnuncioMetrica para a análise. Falha aqui não para a análise. */
+async function gravarVisitas(canal: CanalMotor, de: Date, ate: Date, deps: DepsMotor) {
+  const ad = adaptador(canal);
+  if (!ad.visitas || !info(canal).recursos.visitas) return;
+  const lista = await ad.visitas(await conexao(canal, deps), de, ate).catch(() => []);
+  const ids = new Map((await prisma.anuncioMarketplace.findMany({ where: { canal }, select: { id: true, anuncioId: true, variacaoId: true } })).map((a) => [`${a.anuncioId}|${a.variacaoId}`, a.id]));
+  for (const v of lista) {
+    const id = ids.get(`${v.anuncioId}|${v.variacaoId}`) ?? ids.get(`${v.anuncioId}|`);
+    if (!id || !/^\d{4}-\d{2}-\d{2}$/.test(v.dia)) continue;
+    const dia = new Date(`${v.dia}T00:00:00Z`);
+    await prisma.anuncioMetrica.upsert({ where: { anuncioRefId_dia: { anuncioRefId: id, dia } }, create: { anuncioRefId: id, dia, visitas: v.visitas }, update: { visitas: v.visitas } });
+  }
+}
+
 export type ResumoAnalise = { anuncios: number; ganhando: number; perdendo: number; sugestoes: number; erros: string[]; mudancas: Mudanca[] };
 
 /** Analisa os anúncios (todos os no ar e pausados, ou só `ids`). Traz os dados atuais da API antes. */
@@ -86,6 +100,7 @@ export async function analisarAnuncios(canal: CanalMotor, deps: DepsMotor & { id
     // dados atuais (preço, estoque, situação) direto da API; a análise de um só não refaz a lista inteira
     const antes = new Map((await prisma.anuncioMarketplace.findMany({ where: { canal }, select: { id: true, estoqueCanal: true } })).map((a) => [a.id, a.estoqueCanal]));
     if (!deps.ids) await importarAnuncios(canal, deps);
+    if (!deps.ids) await gravarVisitas(canal, desde, agora, deps);
     const vendas = await vendasPorDia(canal, desde);
     const fixos = await fixosDoCanal(canal, r);
     const minima = Number(r.margemMinimaPct);

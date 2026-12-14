@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { execSync } from "node:child_process";
+import { gzipSync } from "node:zlib";
 
 const URL = "postgresql://mxerp:mxerp@localhost:5432/mxerp_test?schema=public";
 process.env.DATABASE_URL = URL;
@@ -32,6 +33,9 @@ function amazonFalsa() {
   const listagens = new Map<string, ListagemAmazon>();
   const patches: { sku: string; corpo: { productType: string; patches: { op: string; path: string; value: unknown[] }[] } }[] = [];
   const chamadas: string[] = [];
+  const puts: { sku: string; corpo: { productType: string; requirements: string; attributes: Record<string, unknown> } }[] = [];
+  const catalogo = new Map<string, { asin: string; productType: string }>();
+  const relatorios: { reportId: string; reportType: string; processingStatus: string; createdTime: string; dataStartTime: string; reportDocumentId?: string; conteudo?: string; opcoes?: unknown }[] = [];
   let tokens = 0;
   const transporte = async (metodo: string, url: string, h: Record<string, string>, corpo: string | FormData | null) => {
     const u = new globalThis.URL(url);
@@ -45,6 +49,18 @@ function amazonFalsa() {
       tokens++;
       return resp({ access_token: `Atza|acc-${tokens}`, token_type: "bearer", expires_in: 3600 });
     }
+    if (u.host === "relatorios.s3.amazonaws.com") {
+      if (h["x-mxerp-binario"] !== "1") return { status: 400, corpo: "binário" };
+      const r = relatorios.find((x) => x.reportDocumentId === u.pathname.slice(1))!;
+      return { status: 200, corpo: gzipSync(Buffer.from(r.conteudo!, "utf8")).toString("base64") };
+    }
+    if (u.host === "definicoes.s3.amazonaws.com") return resp({ required: ["item_name", "brand", "material", "color", "purchasable_offer"], properties: {
+      item_name: { title: "Nome" }, brand: { title: "Marca" }, purchasable_offer: { title: "Oferta" }, product_description: { title: "Descrição" }, main_product_image_locator: { title: "Imagem" },
+      other_product_image_locator_1: { title: "Imagem 2" }, item_package_weight: { title: "Peso" }, supplier_declared_has_product_identifier_exemption: { title: "Isento" }, condition_type: { title: "Condição" },
+      fulfillment_availability: { title: "Estoque" }, country_of_origin: { title: "Origem" },
+      material: { title: "Material", items: { properties: { value: { type: "string" }, language_tag: {}, marketplace_id: {} } } },
+      color: { title: "Cor", items: { required: ["value", "standardized_values"], properties: { value: { type: "string", enum: ["white", "black"], enumNames: ["Branco", "Preto"] }, standardized_values: { enum: ["white"] }, marketplace_id: {} } } },
+    } });
     if (!h["x-amz-access-token"]?.startsWith("Atza|")) return resp({ errors: [{ code: "Unauthorized", message: "Access to requested resource is denied." }] }, 403);
     if (u.pathname === "/sellers/v1/marketplaceParticipations") return resp({ payload: [{ marketplace: { id: "A2Q3Y263D00KWC", countryCode: "BR" }, participation: { isParticipating: true }, storeName: "MXTECH 3D" }] });
     if (u.pathname === "/orders/2026-01-01/orders") {
@@ -58,6 +74,23 @@ function amazonFalsa() {
     }
     const mg = u.pathname.match(/^\/finances\/v0\/financialEventGroups\/([^/]+)\/financialEvents$/);
     if (mg) return resp({ payload: { FinancialEvents: { ShipmentEventList: grupos.find((g) => g.id === mg[1])?.eventos ?? [] } } });
+    if (u.pathname === "/reports/2021-06-30/reports" && metodo === "GET") return resp({ reports: relatorios.filter((r) => r.reportType === q.get("reportTypes")).map((r) => ({ reportId: r.reportId, reportType: r.reportType, processingStatus: r.processingStatus, createdTime: r.createdTime, dataStartTime: r.dataStartTime, reportDocumentId: r.reportDocumentId })) });
+    if (u.pathname === "/reports/2021-06-30/reports" && metodo === "POST") {
+      const b = JSON.parse(String(corpo));
+      relatorios.push({ reportId: `R${relatorios.length + 1}`, reportType: b.reportType, processingStatus: "IN_QUEUE", createdTime: new Date().toISOString(), dataStartTime: b.dataStartTime, opcoes: b.reportOptions });
+      return resp({ reportId: `R${relatorios.length}` }, 202);
+    }
+    const md = u.pathname.match(/^\/reports\/2021-06-30\/documents\/(.+)$/);
+    if (md) return resp({ reportDocumentId: md[1], url: `https://relatorios.s3.amazonaws.com/${md[1]}`, compressionAlgorithm: "GZIP" });
+    if (u.pathname === "/definitions/2020-09-01/productTypes") return resp({ productTypes: [{ name: "HOME_DECOR", displayName: "Decoração" }] });
+    if (u.pathname === "/definitions/2020-09-01/productTypes/HOME_DECOR") return resp({ productType: "HOME_DECOR", schema: { link: { resource: "https://definicoes.s3.amazonaws.com/HOME_DECOR.json", verb: "GET" } } });
+    if (u.pathname === "/catalog/2022-04-01/items") { const x = catalogo.get(q.get("identifiers") ?? ""); return resp({ items: x ? [{ asin: x.asin, productTypes: [{ marketplaceId: "A2Q3Y263D00KWC", productType: x.productType }] }] : [] }); }
+    if (metodo === "PUT" && u.pathname.startsWith(`/listings/2021-08-01/items/${SELLER}/`)) {
+      const sku = decodeURIComponent(u.pathname.split("/").pop()!);
+      const b = JSON.parse(String(corpo));
+      puts.push({ sku, corpo: b });
+      return resp({ sku, status: "ACCEPTED", submissionId: "s2", issues: [] });
+    }
     if (u.pathname === `/listings/2021-08-01/items/${SELLER}` && metodo === "GET") return resp({ items: [...listagens.values()], pagination: {} });
     const ml = u.pathname.match(new RegExp(`^/listings/2021-08-01/items/${SELLER}/(.+)$`));
     if (ml) {
@@ -75,14 +108,14 @@ function amazonFalsa() {
     }
     return resp({ errors: [{ code: "NotFound", message: u.pathname }] }, 404);
   };
-  return { pedidos, grupos, listagens, patches, chamadas, transporte };
+  return { pedidos, grupos, listagens, patches, puts, catalogo, relatorios, chamadas, transporte };
 }
 
 let prod = "";
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 beforeEach(async () => {
-  await prisma.$executeRawUnsafe(`TRUNCATE "PedidoMarketplace","AnuncioMarketplace","PromocaoMarketplace","IntegracaoMarketplace","Lancamento","VendaItem","Venda","Reserva","MovimentoEstoque","Saldo","Produto","Local","Deposito","Pessoa","Sequencia" CASCADE`);
+  await prisma.$executeRawUnsafe(`TRUNCATE "PedidoMarketplace","AnuncioMarketplace","AnuncioMetrica","ReclamacaoMarketplace","PromocaoMarketplace","IntegracaoMarketplace","Anexo","Lancamento","VendaItem","Venda","Reserva","MovimentoEstoque","Saldo","Produto","Local","Deposito","Pessoa","Sequencia" CASCADE`);
   await prisma.situacaoVendaConfig.updateMany({ data: { bloqueados: [], permiteEdicao: true } });
   const dep = await prisma.deposito.create({ data: { nome: "Loja" } });
   const loc = (await prisma.local.create({ data: { depositoId: dep.id, codigo: "A-01" } })).id;
@@ -211,5 +244,79 @@ describe("anúncios da Amazon", () => {
     const oferta = f.listagens.get("3D-VASO")!.attributes!.purchasable_offer![0];
     expect(oferta.discounted_price![0].schedule![0]).toMatchObject({ value_with_tax: 35, end_at: "2026-12-20T02:59:00.000Z" });
     expect(oferta.our_price![0].schedule![0].value_with_tax).toBe(44.9);
+  });
+});
+
+describe("publicar na Amazon", () => {
+  const prepararProduto = async (gtin: string | null) => {
+    const campo = (await prisma.campoExtra.findFirst({ where: { entidade: "PRODUTO", nome: { equals: "marca", mode: "insensitive" } } })) ?? (await prisma.campoExtra.create({ data: { entidade: "PRODUTO", nome: "Marca" } }));
+    await prisma.produto.update({ where: { id: prod }, data: { pesoBruto: 0.3, altura: 20, largura: 12, comprimento: 12, gtin, camposExtras: { [campo.id]: "MXTECH 3D" } } });
+    await prisma.anexo.create({ data: { entidade: "FOTO_PRODUTO", entidadeId: prod, nome: "a.jpg", tipo: "image/jpeg", tamanho: 1, dados: Buffer.from([1]) } });
+    await prisma.anexo.create({ data: { entidade: "FOTO_PRODUTO", entidadeId: prod, nome: "b.jpg", tipo: "image/jpeg", tamanho: 1, dados: Buffer.from([2]), ordem: 1 } });
+  };
+
+  it("produto próprio sem EAN: tipo de produto, campos obrigatórios que faltam e anúncio completo com isenção de GTIN e fotos por link", async () => {
+    process.env.URL_PUBLICA = "https://erp.exemplo.com.br";
+    const f = amazonFalsa();
+    await conectar(f);
+    await prepararProduto(null);
+    expect(await anuncios.sugerirCategorias("AMAZON", "Vaso decorativo 3D", { transporte: f.transporte })).toEqual([{ id: "HOME_DECOR", nome: "Decoração (HOME_DECOR)" }]);
+    const attrs = await anuncios.atributosCategoria("AMAZON", "HOME_DECOR", { transporte: f.transporte });
+    expect(attrs.map((a) => a.id)).toEqual(["material", "color"]);
+    expect(attrs[1].valores.map((v) => v.nome)).toEqual(["Branco", "Preto"]);
+
+    await anuncios.publicarProduto("AMAZON", { produtoId: prod, titulo: "Vaso decorativo 3D", categoriaId: "HOME_DECOR", preco: 59.9, quantidade: 4, descricao: "Vaso", atributos: { material: "PLA", color: "branco" } }, { transporte: f.transporte });
+    const { corpo } = f.puts[0];
+    expect(corpo).toMatchObject({ productType: "HOME_DECOR", requirements: "LISTING" });
+    const at = corpo.attributes as Record<string, { value?: unknown; media_location?: string; standardized_values?: string; language_tag?: string }[]>;
+    expect(at.supplier_declared_has_product_identifier_exemption[0].value).toBe(true);
+    expect(at.brand[0].value).toBe("MXTECH 3D");
+    expect(at.material[0]).toMatchObject({ value: "PLA", language_tag: "pt_BR" });
+    expect(at.color[0]).toMatchObject({ value: "white", standardized_values: "white" });
+    expect(at.main_product_image_locator[0].media_location).toMatch(/^https:\/\/erp\.exemplo\.com\.br\/api\/marketplaces\/foto\/.+\.jpg$/);
+    expect(at.other_product_image_locator_1).toBeDefined();
+    expect(at.manufacturer).toBeUndefined(); // o tipo de produto não conhece: não vai
+    expect(await prisma.anuncioMarketplace.findFirstOrThrow({ where: { canal: "AMAZON" } })).toMatchObject({ anuncioId: "3D-VASO", produtoId: prod });
+    delete process.env.URL_PUBLICA;
+  });
+
+  it("EAN que já existe na Amazon: cria só a oferta no ASIN do catálogo", async () => {
+    const f = amazonFalsa();
+    await conectar(f);
+    await prepararProduto("7891234567895");
+    f.catalogo.set("7891234567895", { asin: "B0EXISTE", productType: "HOME" });
+    await anuncios.publicarProduto("AMAZON", { produtoId: prod, titulo: "Vaso", categoriaId: "HOME_DECOR", preco: 59.9, quantidade: 4, descricao: "Vaso", atributos: { material: "PLA", color: "Branco" } }, { transporte: f.transporte });
+    expect(f.puts[0].corpo).toMatchObject({ productType: "HOME", requirements: "LISTING_OFFER_ONLY", attributes: { merchant_suggested_asin: [{ value: "B0EXISTE" }], fulfillment_availability: [{ quantity: 4 }] } });
+  });
+});
+
+describe("relatórios da Amazon", () => {
+  it("devoluções: pede o relatório numa rodada e lê o pronto na seguinte", async () => {
+    const f = amazonFalsa();
+    await conectar(f);
+    const at = await import("@/lib/marketplaces/motor/atendimento");
+    await at.sincronizarAtendimento("AMAZON", { transporte: f.transporte });
+    expect(f.relatorios.map((r) => r.reportType)).toEqual(["GET_FLAT_FILE_RETURNS_DATA_BY_RETURN_DATE"]);
+    expect(await prisma.reclamacaoMarketplace.count()).toBe(0);
+    Object.assign(f.relatorios[0], { processingStatus: "DONE", reportDocumentId: "doc-dev", conteudo: "Order ID\tOrder date\tReturn request date\tReturn request status\tAmazon RMA ID\tMerchant SKU\tItem Name\tReturn quantity\tReturn Reason\tRefunded Amount\n701-0001\t2026-12-05\t2026-12-12\tApproved\tRMA1\t3D-VASO\tVaso\t1\tDefeituoso\t39.90\n" });
+    await at.sincronizarAtendimento("AMAZON", { transporte: f.transporte });
+    const d = await prisma.reclamacaoMarketplace.findFirstOrThrow({ where: { canal: "AMAZON" } });
+    expect(d).toMatchObject({ externoId: "RMA1", pedidoExterno: "701-0001", status: "opened", motivo: "Defeituoso", beneficiado: "complainant" });
+    expect(f.relatorios).toHaveLength(1); // o pronto é de hoje: não pede outro
+  });
+
+  it("visitas: relatório de tráfego por SKU do dia vira a métrica do anúncio; sem o papel segue sem erro", async () => {
+    const f = amazonFalsa();
+    await conectar(f);
+    f.listagens.set("3D-VASO", listagem("3D-VASO"));
+    await anuncios.analisarAnuncios("AMAZON", { transporte: f.transporte });
+    const pedido = f.relatorios.find((r) => r.reportType === "GET_SALES_AND_TRAFFIC_REPORT")!;
+    expect(pedido.opcoes).toEqual({ dateGranularity: "DAY", asinGranularity: "SKU" });
+    Object.assign(pedido, { processingStatus: "DONE", reportDocumentId: "doc-traf", conteudo: JSON.stringify({ salesAndTrafficByAsin: [{ parentAsin: "B0VASO", childAsin: "B0VASO", sku: "3D-VASO", trafficByAsin: { pageViews: 37, sessions: 30 } }] }) });
+    await anuncios.analisarAnuncios("AMAZON", { transporte: f.transporte });
+    const a = await prisma.anuncioMarketplace.findFirstOrThrow({ where: { canal: "AMAZON" } });
+    const m = await prisma.anuncioMetrica.findFirstOrThrow({ where: { anuncioRefId: a.id, visitas: { gt: 0 } } });
+    expect(m.visitas).toBe(37);
+    expect(m.dia.toISOString().slice(0, 10)).toBe(pedido.dataStartTime.slice(0, 10));
   });
 });

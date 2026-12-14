@@ -9,7 +9,7 @@ import { alterarSituacaoPedido, salvarPedido } from "@/lib/vendas/pedidos";
 import type { DadosOrcamento, LinhaProduto } from "@/lib/orcamentos/tipos";
 import { produtoPorSku, situacaoCancelada, situacaoDaVenda, type TransporteHttp } from "../mercadolivre";
 import type { EtapaPedido } from "../tipos";
-import { MarketplaceError, type Conexao, type DepsMotor, type ItemNorm, type PedidoNorm, type RepasseNorm, type Tokens } from "./adaptador";
+import { BINARIO, MarketplaceError, type Conexao, type DepsMotor, type ItemNorm, type PedidoNorm, type RepasseNorm, type Tokens } from "./adaptador";
 import { CANAIS, LISTA_CANAIS, doCanal, faixasDe, faixasTexto, noCanal, oCanal, type CanalMotor, type FaixaTarifa, type InfoCanal } from "./canais";
 import { adaptador } from "./registro";
 
@@ -29,8 +29,9 @@ import { adaptador } from "./registro";
  */
 
 const transporteFetch: TransporteHttp = async (metodo, url, headers, corpo) => {
-  const r = await fetch(url, { method: metodo, headers, body: corpo ?? undefined, signal: AbortSignal.timeout(30_000) });
-  return { status: r.status, corpo: await r.text() };
+  const { [BINARIO]: binario, ...h } = headers;
+  const r = await fetch(url, { method: metodo, headers: h, body: corpo ?? undefined, signal: AbortSignal.timeout(binario ? 120_000 : 30_000) });
+  return { status: r.status, corpo: binario ? Buffer.from(await r.arrayBuffer()).toString("base64") : await r.text() };
 };
 
 const D = (v: number) => new Prisma.Decimal(v.toFixed(2));

@@ -42,6 +42,8 @@ export type AnuncioNorm = {
   categoriaId?: string | null; imagem?: string | null; permalink?: string | null; vendidosTotal?: number | null; visitasTotal?: number | null;
 };
 
+export type VisitaNorm = { anuncioId: string; variacaoId: string; dia: string; visitas: number };
+
 export type ConversaNorm = { compradorId: string; naoLidas: number; conversaId: string };
 
 export type DevolucaoNorm = {
@@ -84,6 +86,9 @@ export type AdaptadorMarketplace = {
   pausar(c: Conexao, anuncioId: string, pausar: boolean, preco?: number): Promise<void>;
   enviarEstoque(c: Conexao, a: { anuncioId: string; variacaoId: string }, qtd: number): Promise<void>;
 
+  /** visitas por dia de cada anúncio (dia = AAAA-MM-DD), para a análise ganhando/perdendo */
+  visitas?(c: Conexao, de: Date, ate: Date): Promise<VisitaNorm[]>;
+
   categorias?(c: Conexao, titulo: string): Promise<CategoriaNorm[]>;
   atributos?(c: Conexao, categoriaId: string): Promise<AtributoNorm[]>;
   publicar?(c: Conexao, d: DadosPublicar, p: ProdutoPublicar, atributos: AtributoNorm[]): Promise<{ anuncioId: string; status?: string }>;
@@ -104,6 +109,12 @@ export type AdaptadorMarketplace = {
    */
   notificacao(r: IntegracaoMarketplace, cabecalhos: Headers, corpoCru: string): { pedido?: string; atendimento?: boolean; outraLoja?: boolean; tipo?: string } | null;
 };
+
+/**
+ * Cabeçalho pedido ao transporte para devolver o corpo em base64 (arquivo binário, ex.: relatório compactado).
+ * O transporte tira o cabeçalho antes de mandar.
+ */
+export const BINARIO = "x-mxerp-binario";
 
 /** Lê JSON sem quebrar. */
 export function json<T>(r: RespostaHttp): T | null {

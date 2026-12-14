@@ -1,9 +1,12 @@
+import { gunzipSync } from "node:zlib";
 import type { IntegracaoMarketplace } from "@prisma/client";
 import { decifrar } from "@/lib/seguranca/segredos";
 import type { RespostaHttp, TransporteHttp } from "../mercadolivre";
 import {
-  MarketplaceError, json, type AdaptadorMarketplace, type AnuncioNorm, type Conexao, type ItemNorm, type PedidoNorm, type PromocaoNorm, type RepasseNorm, type Tokens,
+  BINARIO, MarketplaceError, json, type AdaptadorMarketplace, type DevolucaoNorm, type VisitaNorm, type AnuncioNorm, type AtributoNorm, type CategoriaNorm, type Conexao, type ItemNorm, type PedidoNorm, type PromocaoNorm,
+  type RepasseNorm, type Tokens,
 } from "../motor/adaptador";
+import { enderecoPublico, linkFoto } from "../motor/fotos";
 
 /**
  * Amazon (Selling Partner API) para o motor dos marketplaces.
@@ -17,6 +20,13 @@ import {
  *    v0): o grupo transferido para o banco diz quando o dinheiro caiu e os eventos dizem quanto de cada pedido.
  *  - Anúncio = SKU (Listings Items API). Preço, estoque, pausa e promoção mexem no atributo purchasable_offer /
  *    fulfillment_availability por PATCH.
+ *  - Publicar: se o EAN do produto já existe no catálogo da Amazon, cria só a oferta (LISTING_OFFER_ONLY) no ASIN
+ *    encontrado; senão, o anúncio completo pelo tipo de produto (Product Type Definitions): o MXERP preenche o que
+ *    vem do cadastro e a tela pede só os campos obrigatórios que faltam. Fotos por link assinado do ERP.
+ *  - Devoluções (pedidos enviados por você) e visitas vêm por relatório (Reports API), que a Amazon gera com atraso:
+ *    o MXERP pede o relatório numa rodada e lê o pronto na seguinte. Visitas só com o papel Brand Analytics (marca
+ *    registrada); devoluções pedem o papel restrito de envio direto ao consumidor. Sem o papel, a Amazon recusa e o
+ *    MXERP segue sem (sem erro).
  *  - Não há webhook: a Amazon só avisa por fila da AWS (SQS/EventBridge). Fica a busca de hora em hora.
  */
 
@@ -269,6 +279,110 @@ function somarEventos(eventos: EventoPedido[], porPedido: Map<string, RepasseNor
   }
 }
 
+// ---------- relatórios (Reports API 2021-06-30): pede numa rodada, lê o pronto na seguinte
+
+type RelatorioAmz = { reportId: string; reportType?: string; processingStatus?: string; createdTime?: string; dataStartTime?: string; dataEndTime?: string; reportDocumentId?: string };
+export const SEM_PAPEL = "sem-papel";
+
+/** Relatórios desse tipo criados nos últimos dias (a Amazon guarda por 90 dias). */
+async function relatorios(c: Conexao, tipo: string): Promise<RelatorioAmz[] | typeof SEM_PAPEL> {
+  const r = await chamar(c, "GET", "/reports/2021-06-30/reports", { reportTypes: tipo, marketplaceIds: MARKETPLACE_BR, pageSize: 50, createdSince: new Date(Date.now() - 4 * 86400_000).toISOString() });
+  if (r.status === 403) return SEM_PAPEL;
+  const j = json<{ reports?: RelatorioAmz[] }>(r);
+  if (r.status !== 200 || !j) throw new MarketplaceError(`Amazon: relatórios ${tipo} (HTTP ${r.status}): ${detalhe(r)}`);
+  return j.reports ?? [];
+}
+
+async function pedirRelatorio(c: Conexao, tipo: string, inicio: Date, fim: Date, opcoes?: Record<string, string>) {
+  const r = await chamar(c, "POST", "/reports/2021-06-30/reports", {}, { reportType: tipo, marketplaceIds: [MARKETPLACE_BR], dataStartTime: inicio.toISOString(), dataEndTime: fim.toISOString(), ...(opcoes ? { reportOptions: opcoes } : {}) });
+  return r.status === 202 || r.status === 200;
+}
+
+/** Baixa o documento do relatório (descompacta se vier em GZIP). */
+async function baixarRelatorio(c: Conexao, docId: string): Promise<string> {
+  const d = await ok<{ url?: string; compressionAlgorithm?: string }>(c, "GET", `/reports/2021-06-30/documents/${encodeURIComponent(docId)}`);
+  if (!d.url) throw new MarketplaceError("A Amazon não devolveu o endereço do relatório");
+  const r = await c.transporte("GET", d.url, { [BINARIO]: "1" }, null);
+  if (r.status !== 200) throw new MarketplaceError(`Não deu para baixar o relatório da Amazon (HTTP ${r.status})`);
+  const bytes = Buffer.from(r.corpo, "base64");
+  return (d.compressionAlgorithm === "GZIP" ? gunzipSync(bytes) : bytes).toString("utf8");
+}
+
+/** Planilha (TSV) do relatório → linhas com o nome da coluna. */
+export function lerTsv(t: string): Record<string, string>[] {
+  const [cab, ...linhas] = t.replace(/^\uFEFF/, "").split(/\r?\n/).filter((l) => l.trim());
+  if (!cab) return [];
+  const cols = cab.split("\t").map((x) => x.trim().toLowerCase());
+  return linhas.map((l) => Object.fromEntries(l.split("\t").map((v, i) => [cols[i], v.trim()])));
+}
+
+const DEVOLUCOES = "GET_FLAT_FILE_RETURNS_DATA_BY_RETURN_DATE";
+const TRAFEGO = "GET_SALES_AND_TRAFFIC_REPORT";
+const FECHADAS = /closed|completed|rejected|cancel/i;
+
+/** Linha do relatório de devoluções → devolução do motor. */
+export function devolucaoAmazon(l: Record<string, string>): DevolucaoNorm | null {
+  const pedido = l["order id"];
+  if (!pedido) return null;
+  const quando = data(l["return request date"]) ?? new Date();
+  const status = l["return request status"] || "Requested";
+  const valor = n((l["refunded amount"] ?? "").replace(",", "."));
+  return {
+    externoId: l["amazon rma id"] || `${pedido}-${l["merchant sku"] ?? ""}`, pedidoExterno: pedido, tipo: "RETURN", situacao: status, aberta: !FECHADAS.test(status),
+    reembolsada: valor > 0, motivo: l["return reason"] || null, detalhe: [l["item name"], l["return quantity"] ? `${l["return quantity"]} un.` : ""].filter(Boolean).join(" · ") || null,
+    valor: valor || null, abertaEm: quando, atualizadaEm: quando, dados: l,
+  };
+}
+
+// ---------- publicar (Product Type Definitions + Listings PUT)
+
+type SubProp = { type?: string; enum?: (string | number | boolean)[]; enumNames?: string[]; title?: string };
+type PropAmazon = { title?: string; description?: string; items?: { required?: string[]; properties?: Record<string, SubProp> } };
+type SchemaAmazon = { required?: string[]; properties?: Record<string, PropAmazon> };
+
+/** Campos que o MXERP preenche sozinho a partir do cadastro (não aparecem na tela). */
+export const AUTO_AMAZON = new Set([
+  "item_name", "brand", "manufacturer", "product_description", "externally_assigned_product_identifier", "supplier_declared_has_product_identifier_exemption",
+  "merchant_suggested_asin", "condition_type", "item_package_weight", "item_package_dimensions", "main_product_image_locator", "purchasable_offer",
+  "fulfillment_availability", "list_price", "skip_offer", "merchant_shipping_group", "country_of_origin",
+  ...Array.from({ length: 8 }, (_, i) => `other_product_image_locator_${i + 1}`),
+]);
+const SISTEMA = new Set(["value", "marketplace_id", "language_tag"]);
+
+async function esquema(c: Conexao, productType: string): Promise<SchemaAmazon> {
+  const d = await ok<{ schema?: { link?: { resource?: string } } }>(c, "GET", `/definitions/2020-09-01/productTypes/${encodeURIComponent(productType)}`, {
+    marketplaceIds: MARKETPLACE_BR, requirements: "LISTING", requirementsEnforced: "ENFORCED", locale: "pt_BR",
+  });
+  const url = d.schema?.link?.resource;
+  if (!url) throw new MarketplaceError(`A Amazon não devolveu o formulário do tipo de produto ${productType}`);
+  const r = await c.transporte("GET", url, { Accept: "application/json" }, null);
+  const j = json<SchemaAmazon>(r);
+  if (r.status !== 200 || !j) throw new MarketplaceError(`Não deu para baixar o formulário do tipo de produto ${productType} (HTTP ${r.status})`);
+  return j;
+}
+
+/** Valor digitado → o tipo que o campo pede (número, sim/não ou texto). */
+function converter(sp: SubProp | undefined, v: string): string | number | boolean {
+  const t = v.trim();
+  if (sp?.type === "number" || sp?.type === "integer") { const x = Number(t.replace(",", ".")); return Number.isFinite(x) ? x : t; }
+  if (sp?.type === "boolean") return /^(sim|s|true|1|yes)$/i.test(t);
+  const i = sp?.enumNames?.findIndex((x) => x.toLowerCase() === t.toLowerCase()) ?? -1;
+  return i >= 0 && sp?.enum ? sp.enum[i] : t;
+}
+
+/** Um atributo da tela → formato da Amazon: [{ value, marketplace_id, language_tag, …subcampos obrigatórios }]. */
+function atributoAmazon(prop: PropAmazon | undefined, v: string) {
+  const props = prop?.items?.properties ?? {};
+  const item: Record<string, unknown> = { value: converter(props.value, v) };
+  if (props.marketplace_id) item.marketplace_id = MARKETPLACE_BR;
+  if (props.language_tag) item.language_tag = "pt_BR";
+  // subcampos obrigatórios além do valor (ex.: unidade): o primeiro da lista da Amazon
+  for (const k of prop?.items?.required ?? []) if (!SISTEMA.has(k) && props[k]?.enum?.length) item[k] = props[k].enum![0];
+  return [item];
+}
+
+const texto = (v: string) => [{ value: v, language_tag: "pt_BR", marketplace_id: MARKETPLACE_BR }];
+
 // ---------- o adaptador
 
 export const adaptadorAmazon: AdaptadorMarketplace = {
@@ -385,6 +499,109 @@ export const adaptadorAmazon: AdaptadorMarketplace = {
     const l = await listagem(c, a.anuncioId);
     if (ehFba(l)) return; // estoque FBA é da Amazon
     await mudar(c, l, [{ op: "replace", path: "/attributes/fulfillment_availability", value: [{ fulfillment_channel_code: "DEFAULT", quantity: Math.max(0, Math.floor(qtd)) }] }]);
+  },
+
+  async devolucoes(c, de, ate) {
+    const l = await relatorios(c, DEVOLUCOES);
+    if (l === SEM_PAPEL) return [];
+    const feito = l.filter((x) => x.processingStatus === "DONE" && x.reportDocumentId).sort((a, b) => String(b.createdTime).localeCompare(String(a.createdTime)))[0];
+    const pendente = l.some((x) => x.processingStatus === "IN_QUEUE" || x.processingStatus === "IN_PROGRESS");
+    // um relatório novo por dia (a Amazon limita pedidos repetidos)
+    if (!pendente && (!feito || Date.now() - new Date(feito.createdTime ?? 0).getTime() > 20 * 3600_000)) await pedirRelatorio(c, DEVOLUCOES, de, new Date(Math.min(ate.getTime(), Date.now() - 5 * 60_000)));
+    if (!feito) return [];
+    return lerTsv(await baixarRelatorio(c, feito.reportDocumentId!)).map(devolucaoAmazon).filter((x): x is DevolucaoNorm => !!x);
+  },
+
+  async visitas(c) {
+    const l = await relatorios(c, TRAFEGO);
+    if (l === SEM_PAPEL) return [];
+    // um relatório por dia (o de ontem), para ter as visitas de cada SKU por dia
+    const ontem = new Date(Date.now() - 86400_000).toISOString().slice(0, 10);
+    const dia = (x: RelatorioAmz) => (x.dataStartTime ?? "").slice(0, 10);
+    if (!l.some((x) => dia(x) === ontem && x.processingStatus !== "CANCELLED" && x.processingStatus !== "FATAL")) {
+      await pedirRelatorio(c, TRAFEGO, new Date(`${ontem}T00:00:00Z`), new Date(`${ontem}T23:59:59Z`), { dateGranularity: "DAY", asinGranularity: "SKU" });
+    }
+    const out: VisitaNorm[] = [];
+    const vistos = new Set<string>();
+    for (const x of l.filter((r) => r.processingStatus === "DONE" && r.reportDocumentId)) {
+      if (vistos.has(dia(x))) continue;
+      vistos.add(dia(x));
+      const j = JSON.parse(await baixarRelatorio(c, x.reportDocumentId!)) as { salesAndTrafficByAsin?: { sku?: string; trafficByAsin?: { pageViews?: number } }[] };
+      for (const a of j.salesAndTrafficByAsin ?? []) if (a.sku) out.push({ anuncioId: a.sku, variacaoId: "", dia: dia(x), visitas: n(a.trafficByAsin?.pageViews) });
+    }
+    return out;
+  },
+
+  async categorias(c, titulo) {
+    const termos = titulo.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 3).slice(0, 6);
+    const d = await ok<{ productTypes?: { name: string; displayName?: string }[] }>(c, "GET", "/definitions/2020-09-01/productTypes", {
+      marketplaceIds: MARKETPLACE_BR, itemName: titulo.slice(0, 200), locale: "pt_BR", searchLocale: "pt_BR",
+    }).catch(() => ok<{ productTypes?: { name: string; displayName?: string }[] }>(c, "GET", "/definitions/2020-09-01/productTypes", { marketplaceIds: MARKETPLACE_BR, keywords: termos.join(","), locale: "pt_BR" }));
+    return (d.productTypes ?? []).slice(0, 15).map((x): CategoriaNorm => ({ id: x.name, nome: x.displayName ? `${x.displayName} (${x.name})` : x.name }));
+  },
+
+  async atributos(c, productType) {
+    const sch = await esquema(c, productType);
+    const obrig = new Set(sch.required ?? []);
+    return [...obrig].filter((k) => !AUTO_AMAZON.has(k) && sch.properties?.[k]).map((k): AtributoNorm => {
+      const v = sch.properties![k].items?.properties?.value;
+      const nomes = v?.enumNames ?? v?.enum?.map(String) ?? [];
+      return { id: k, nome: sch.properties![k].title || k, obrigatorio: true, valores: nomes.slice(0, 300).map((x) => ({ id: x, nome: x })) };
+    });
+  },
+
+  async publicar(c, d, p) {
+    const sku = p.codigo;
+    const oferta = novaOferta(null, d.preco);
+    const estoque = [{ fulfillment_channel_code: "DEFAULT", quantity: Math.max(0, Math.floor(d.quantidade)) }];
+    const gtin = p.gtin?.replace(/\D/g, "") || "";
+    const enviar = async (productType: string, requirements: "LISTING" | "LISTING_OFFER_ONLY", attributes: Record<string, unknown>) => {
+      const r = await ok<{ status?: string; issues?: { message?: string; severity?: string; attributeNames?: string[] }[] }>(c, "PUT", `/listings/2021-08-01/items/${vendedor(c)}/${encodeURIComponent(sku)}`, { marketplaceIds: MARKETPLACE_BR, issueLocale: "pt_BR" }, { productType, requirements, attributes });
+      if (r.status !== "ACCEPTED") {
+        const erros = (r.issues ?? []).filter((x) => x.severity === "ERROR").map((x) => `${x.message}${x.attributeNames?.length ? ` (${x.attributeNames.join(", ")})` : ""}`);
+        throw new MarketplaceError(`A Amazon recusou o anúncio: ${erros.join("; ") || r.status || "sem motivo"}`);
+      }
+    };
+    // 1) o EAN já existe no catálogo: só a oferta no ASIN encontrado
+    if (gtin.length >= 8) {
+      const cat = await ok<{ items?: { asin: string; productTypes?: { marketplaceId?: string; productType?: string }[] }[] }>(c, "GET", "/catalog/2022-04-01/items", {
+        identifiers: gtin, identifiersType: gtin.length === 12 ? "UPC" : "EAN", marketplaceIds: MARKETPLACE_BR, includedData: "productTypes",
+      }).catch(() => ({ items: [] }));
+      const achado = cat.items?.[0];
+      if (achado) {
+        const pt = achado.productTypes?.find((x) => !x.marketplaceId || x.marketplaceId === MARKETPLACE_BR)?.productType ?? "PRODUCT";
+        await enviar(pt, "LISTING_OFFER_ONLY", {
+          merchant_suggested_asin: [{ value: achado.asin, marketplace_id: MARKETPLACE_BR }], condition_type: [{ value: "new_new", marketplace_id: MARKETPLACE_BR }],
+          purchasable_offer: [oferta], fulfillment_availability: estoque,
+        });
+        return { anuncioId: sku, status: "under_review" };
+      }
+    }
+    // 2) produto novo no catálogo, pelo tipo de produto escolhido
+    if (!d.categoriaId) throw new MarketplaceError("Escolha o tipo de produto da Amazon");
+    const sch = await esquema(c, d.categoriaId);
+    const marca = p.marca.trim();
+    if (!marca) throw new MarketplaceError(`O produto ${sku} está sem marca: preencha o campo extra "Marca" do produto (a Amazon exige)`);
+    const base = await enderecoPublico(null);
+    const fotos = p.fotos.slice(0, 9).map((f) => [{ media_location: linkFoto(base, f.id), marketplace_id: MARKETPLACE_BR }]);
+    const m = p.medidas;
+    const attributes: Record<string, unknown> = {
+      item_name: texto(d.titulo.trim().slice(0, 200)), brand: texto(marca), manufacturer: texto(marca), product_description: texto((d.descricao || p.nome).replace(/<[^>]+>/g, " ").trim().slice(0, 2000)),
+      condition_type: [{ value: "new_new", marketplace_id: MARKETPLACE_BR }], country_of_origin: [{ value: [1, 2, 3, 6, 7, 8].includes(p.origem) ? "CN" : "BR", marketplace_id: MARKETPLACE_BR }],
+      ...(gtin.length >= 8
+        ? { externally_assigned_product_identifier: [{ type: gtin.length === 12 ? "upc" : "ean", value: gtin, marketplace_id: MARKETPLACE_BR }] }
+        : { supplier_declared_has_product_identifier_exemption: [{ value: true, marketplace_id: MARKETPLACE_BR }] }),
+      item_package_weight: [{ value: Math.max(0.01, p.pesoKg), unit: "kilograms", marketplace_id: MARKETPLACE_BR }],
+      ...(m ? { item_package_dimensions: [{ length: { value: m.comprimento, unit: "centimeters" }, width: { value: m.largura, unit: "centimeters" }, height: { value: m.altura, unit: "centimeters" }, marketplace_id: MARKETPLACE_BR }] } : {}),
+      ...(fotos[0] ? { main_product_image_locator: fotos[0] } : {}),
+      ...Object.fromEntries(fotos.slice(1).map((f, i) => [`other_product_image_locator_${i + 1}`, f])),
+      purchasable_offer: [oferta], fulfillment_availability: estoque,
+    };
+    for (const [k, v] of Object.entries(d.atributos)) if (v?.trim() && !AUTO_AMAZON.has(k)) attributes[k] = atributoAmazon(sch.properties?.[k], v);
+    // só manda o que o tipo de produto conhece (o resto a Amazon recusa)
+    const conhecidos = sch.properties ? Object.fromEntries(Object.entries(attributes).filter(([k]) => k in sch.properties!)) : attributes;
+    await enviar(d.categoriaId, "LISTING", conhecidos);
+    return { anuncioId: sku, status: "under_review" };
   },
 
   async promocoes(c) {

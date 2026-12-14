@@ -9,6 +9,7 @@ import { previaDevolucao, reembolso, valorDevolucao, type PreviaDevolucao } from
 import { canalPorSlug, doCanal, noCanal, oCanal, statusDevolucao } from "@/lib/marketplaces/motor/canais";
 import { lojaDoCanal } from "@/lib/marketplaces/motor/loja";
 import { dadosPedido } from "@/lib/marketplaces/motor/motor";
+import { adaptador } from "@/lib/marketplaces/motor/registro";
 import { brl, data, dataHora } from "@/lib/ui/format";
 import { Pagina, Pilula } from "@/components/ui/Pagina";
 import Resumo, { type Cartao } from "@/components/ui/Resumo";
@@ -32,6 +33,8 @@ export default async function AtendimentoCanal({ params, searchParams }: { param
   const info = canalPorSlug((await params).canal);
   if (!info) notFound();
   const CANAL = info.canal;
+  // marketplace que aceita devolução pela API (TikTok); nos outros, aprova-se no painel dele
+  const podeAceitar = !!adaptador(CANAL).aceitarDevolucao;
   const RAIZ = `/marketplaces/${info.slug}`;
   const BASE = `${RAIZ}/atendimento`;
   await exigirArea(BASE);
@@ -189,12 +192,14 @@ export default async function AtendimentoCanal({ params, searchParams }: { param
                       <td><Pilula rotulo={statusDevolucao(c.etapa)} cor={c.status === "opened" ? "border-red-300 bg-red-50 text-red-700" : "border-slate-300 bg-slate-50 text-slate-600"} /></td>
                       <td><Pilula rotulo={nada ? "Nada a fazer" : ac.rotulo} cor={nada ? ACOES.DISPENSADA.cor : ac.cor} />{c.acaoObs && <div className="mt-1 text-[11px] text-slate-600">{c.acaoObs}{c.acaoPor ? ` · ${c.acaoPor}` : ""}</div>}</td>
                       <td className="text-[12px]">
-                        {c.acao !== "PENDENTE" ? "—" : c.status === "opened" ? (
-                          <div className="space-y-1">
-                            <p>Responda ou recuse na Central do Vendedor. Se for aceitar, dá para aceitar daqui:</p>
-                            <BotaoForm acao={aceitarDevolucaoCanalAcao} campos={{ id: c.id }} rotulo={`Aceitar ${noCanal(info)}`} secundario perigo
-                              confirmar={`Aceitar ${c.tipo === "cancellation" ? "o cancelamento" : "a devolução"} ${c.externoId} ${noCanal(info)}? O comprador recebe o reembolso${valor ? ` de ${brl(valor)}` : ""} e isso não pode ser desfeito.`} />
-                          </div>
+                        {c.acao !== "PENDENTE" ? "—" : c.status === "opened" && !(temReembolso && !podeAceitar) ? (
+                          podeAceitar ? (
+                            <div className="space-y-1">
+                              <p>Responda ou recuse na Central do Vendedor. Se for aceitar, dá para aceitar daqui:</p>
+                              <BotaoForm acao={aceitarDevolucaoCanalAcao} campos={{ id: c.id }} rotulo={`Aceitar ${noCanal(info)}`} secundario perigo
+                                confirmar={`Aceitar ${c.tipo === "cancellation" ? "o cancelamento" : "a devolução"} ${c.externoId} ${noCanal(info)}? O comprador recebe o reembolso${valor ? ` de ${brl(valor)}` : ""} e isso não pode ser desfeito.`} />
+                            </div>
+                          ) : <p>Aprove ou recuse no painel {doCanal(info)}. Quando houver reembolso, a confirmação da devolução aparece aqui.</p>
                         ) : temReembolso ? (
                           <div className="flex flex-wrap items-center gap-2">
                             <Link href={hrefAba("devolucoes", { devolucao: c.id })} className="btn h-8 text-[12px]">Ver e confirmar a devolução</Link>

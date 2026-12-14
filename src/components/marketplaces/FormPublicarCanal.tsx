@@ -74,8 +74,8 @@ export default function FormPublicarCanal({ canal, p, margemMinima, fixos }: { c
               <input value={catManual} onChange={(e) => setCatManual(e.target.value)} placeholder="Procurar outra categoria (nome ou nº)" className="campo h-8 w-64 text-[12px]" />
               <button type="button" className="btn-sec h-8 text-[12px]" disabled={!catManual.trim()} onClick={() => {
                 const t = catManual.trim();
-                // número ou código da categoria: usa direto; texto: procura pelo nome
-                if (/^\d+$/.test(t) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t)) setCat(t); else void buscarCategorias(t);
+                // número/código da categoria (ou tipo de produto da Amazon, em maiúsculas): usa direto; texto: procura pelo nome
+                if (/^\d+$/.test(t) || /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(t) || /^[A-Z][A-Z0-9_]{2,}$/.test(t)) setCat(t); else void buscarCategorias(t);
               }}>Usar</button>
             </div>
           </div>

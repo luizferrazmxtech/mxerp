@@ -9,13 +9,27 @@ Usa o mesmo motor do TikTok Shop (`src/lib/marketplaces/motor`), com o adaptador
   conta "Amazon" e a diferença (comissão, frete DBA/FBA, promoções) vira despesa paga em "Tarifas de marketplace".
 - **Anúncios** (pelo SKU): importar, ligar ao produto, análise de margem, mudar preço, enviar estoque e pausar, tudo com
   confirmação. Pausar tira a oferta (a Amazon não tem pausa) e reativar devolve o último preço.
+- **Publicar produto** (Marketplaces › Amazon › Publicar):
+  - Se o **EAN** do produto já existe no catálogo da Amazon, o MXERP cria só a sua oferta nesse anúncio (preço e
+    estoque), sem formulário.
+  - Produto próprio **sem EAN** (ex.: impressão 3D): antes, peça na Seller Central a **isenção de GTIN** (ou faça o
+    Registro de Marca) para a sua marca e categoria. Depois, na tela, escolha o tipo de produto (o MXERP procura pelo
+    título) e preencha só os campos obrigatórios que a Amazon pede para ele; título, marca, descrição, peso, medidas,
+    fotos, preço e estoque vão sozinhos do cadastro.
+  - Precisa de marca (campo extra "Marca"), foto e peso. As fotos vão por um link protegido do ERP (assinado), então
+    publique pela tela no endereço https do sistema (ou defina `URL_PUBLICA` no .env).
+  - O lote não publica na Amazon sozinho: o tipo de produto precisa ser escolhido.
+- **Devoluções** (Atendimento): vêm do relatório de devoluções da Amazon (pedidos enviados por você), com um dia de
+  atraso. A aprovação é na Seller Central; aqui você confere e confirma o lançamento da devolução na venda. Precisa
+  do papel restrito **Envio direto ao consumidor** no app; sem ele, a aba fica vazia.
+- **Visitas** (análise ganhando/perdendo): vêm do relatório de vendas e tráfego por SKU, com um dia de atraso. Só para
+  marca registrada: precisa do papel **Brand Analytics** no app; sem ele, a análise usa só as vendas.
 - **Promoções**: preço promocional com data de início e fim, com a margem simulada antes de criar.
 
 ## O que a API da Amazon não deixa fazer (ou não vale a pena)
 
-- Publicar produto novo: o cadastro exige o formulário completo do tipo de produto. Cadastre na Seller Central e importe.
 - Mensagens com o comprador: só modelos fixos. Use a Central de mensagens da Seller Central.
-- Avaliações, devoluções e visitas: trate na Seller Central. Reembolso depois do repasse: lance a devolução à mão.
+- Avaliações: a Amazon não tem API para ler ou responder. Veja na Seller Central.
 - Avisos na hora: a Amazon só avisa por fila da AWS. O MXERP busca de hora em hora.
 - Nome do comprador: só com o papel de dados restritos (PII) no app; sem ele, o cliente fica "Comprador Amazon".
 
@@ -24,7 +38,8 @@ Usa o mesmo motor do TikTok Shop (`src/lib/marketplaces/motor`), com o adaptador
 1. Seller Central › **Apps e serviços › Desenvolver apps**. Na primeira vez, preencha o perfil de desenvolvedor
    escolhendo **desenvolvedor privado** (app só para a sua loja). A Amazon pode levar alguns dias para aprovar.
 2. **Adicionar novo cliente de app**: nome MXERP, tipo **SP API**, e marque os papéis **Pedidos** (Inventory and Order
-   Tracking), **Finanças e contabilidade**, **Listagens de produtos** e **Preços**. Não precisa de ARN nem URL.
+   Tracking), **Finanças e contabilidade**, **Listagens de produtos** e **Preços** (para visitas, **Brand Analytics**; para devoluções, **Envio direto ao
+   consumidor**, que é restrito e a Amazon analisa). Não precisa de ARN nem URL.
 3. Em **Credenciais LWA › Exibir**, copie o **Client ID** e o **Client Secret**.
 4. Copie o **ID do vendedor (token de comerciante)**: Configurações › Informações da conta › Seu token de comerciante.
 
