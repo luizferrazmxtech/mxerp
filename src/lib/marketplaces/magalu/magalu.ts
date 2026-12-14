@@ -1,8 +1,9 @@
 import type { IntegracaoMarketplace } from "@prisma/client";
-import { decifrar } from "@/lib/seguranca/segredos";
+import { assinarLink, decifrar } from "@/lib/seguranca/segredos";
 import type { RespostaHttp, TransporteHttp } from "../mercadolivre";
 import {
-  MarketplaceError, json, type AdaptadorMarketplace, type AnuncioNorm, type Conexao, type ItemNorm, type PedidoNorm, type PromocaoNorm, type RepasseNorm, type Tokens,
+  MarketplaceError, json, type AdaptadorMarketplace, type AnuncioNorm, type AtributoNorm, type CategoriaNorm, type Conexao, type ItemNorm, type PedidoNorm, type PromocaoNorm,
+  type RepasseNorm, type Tokens,
 } from "../motor/adaptador";
 
 /**
@@ -16,6 +17,9 @@ import {
  *    e débito); a Magalu não dá a data do depósito, então vale a data da última transação quando todas estão
  *    "concluded" (paga ao vendedor).
  *  - Anúncio = SKU do portfólio. Preço e estoque vão por PATCH com o canal da loja (guardado na conexão).
+ *  - Publicar: SKU novo no portfólio (categoria, atributos de variação e ficha técnica da categoria), depois preço e
+ *    estoque. As fotos vão por endereço: o MXERP gera um link assinado de cada foto (/api/marketplaces/foto/…), no
+ *    mesmo domínio da URL de redirecionamento, e a Magalu baixa de lá.
  *  - Promoção = "Preço Promocional" (absolute_discount) de autosserviço, criada só para o SKU.
  *  - Sem webhook simples (os tópicos exigem inscrição por tópico e não dizem o pedido de forma estável): o MXERP
  *    busca de hora em hora.
@@ -244,6 +248,29 @@ async function anuncioDe(c: Conexao, s: SkuMagalu): Promise<AnuncioNorm> {
 type PromoMagalu = { id: string; name?: string; status?: string; subscribed_at?: string | null; type?: { id?: string } | { id?: string }[]; validity?: { starts_at?: string; ends_at?: string } | { starts_at?: string; ends_at?: string }[] };
 type SkuPromo = { sku: string; status?: string; price?: { original?: Valor; promotional?: Valor } | { original?: Valor; promotional?: Valor }[] };
 
+// ---------- publicar
+
+type AtributoMagalu = { id?: string; name: string; display_name?: string; required?: string; choices?: string[] | null; active?: boolean; type?: string };
+
+/** Link público assinado de uma foto do produto (a Magalu baixa a imagem por endereço). */
+export function linkFoto(base: string, fotoId: string) {
+  return `${base}/api/marketplaces/foto/${encodeURIComponent(fotoId)}/${assinarLink("foto-produto", fotoId)}.jpg`;
+}
+
+/** Endereço do ERP visto de fora: o mesmo da URL de redirecionamento do app. */
+function enderecoErp(c: Conexao) {
+  try {
+    const u = new URL(c.r.redirectUri);
+    if (u.protocol === "https:") return u.origin;
+  } catch { /* cai no erro */ }
+  throw new MarketplaceError("Para publicar, a URL de redirecionamento precisa ser o endereço https do ERP (as fotos vão por esse endereço)");
+}
+
+/** Palavras do título para procurar categoria pelo nome (a Magalu só busca por nome, sem sugestão). */
+const palavras = (t: string) => [...new Set(t.normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().split(/[^a-z0-9]+/).filter((w) => w.length >= 4))].slice(0, 5);
+
+const textoSimples = (t: string) => t.replace(/<[^>]+>/g, " ").replace(/[ \t]+/g, " ").trim();
+
 // ---------- o adaptador
 
 export const adaptadorMagalu: AdaptadorMarketplace = {
@@ -328,6 +355,59 @@ export const adaptadorMagalu: AdaptadorMarketplace = {
     const s = await ok<SkuMagalu>(c, "GET", `/seller/v1/portfolios/skus/${sku(a.anuncioId)}`);
     if (s.fulfillment) return; // estoque no centro de distribuição da Magalu
     await ok(c, "PATCH", `/seller/v1/portfolios/stocks/${sku(a.anuncioId)}`, {}, { channel: { id: await canalId(c) }, quantity: Math.max(0, Math.floor(qtd)), type: "AVAILABLE" });
+  },
+
+  async categorias(c, titulo) {
+    const out = new Map<string, CategoriaNorm>();
+    const termos = [titulo.trim().slice(0, 60), ...palavras(titulo)].filter((x) => x.length >= 3);
+    for (const t of termos) {
+      const r = await chamar(c, "GET", "/seller/v1/portfolios/categories", { name: t, _limit: 20 });
+      if (r.status !== 200) continue;
+      for (const x of json<Pagina<{ id: string; name: string; path?: string }>>(r)?.results ?? []) out.set(x.id, { id: x.id, nome: x.path || x.name });
+      if (out.size >= 10) break;
+    }
+    return [...out.values()].slice(0, 15);
+  },
+
+  async atributos(c, categoriaId) {
+    const ler = async (tipo: "attributes" | "datasheet") => todas<AtributoMagalu>(c, `/seller/v1/portfolios/categories/${encodeURIComponent(categoriaId)}/${tipo}`, {}, 10, 100);
+    const conv = (pre: string) => (a: AtributoMagalu): AtributoNorm => ({
+      id: `${pre}:${a.name}`, nome: `${a.display_name || a.name}${pre === "a" ? " (variação)" : ""}`, obrigatorio: (a.required ?? "").toLowerCase() === "required",
+      valores: (a.choices ?? []).slice(0, 300).map((v) => ({ id: v, nome: v })),
+    });
+    const [attrs, ficha] = await Promise.all([ler("attributes"), ler("datasheet")]);
+    return [...attrs.filter((a) => a.active !== false).map(conv("a")), ...ficha.filter((a) => a.active !== false).map(conv("f"))];
+  },
+
+  async publicar(c, d, p, attrs) {
+    const base = enderecoErp(c);
+    const canal = await canalId(c);
+    const valor = (id: string, v: string) => {
+      const a = attrs.find((x) => x.id === id);
+      return a?.valores.find((x) => x.id === v || x.nome.toLowerCase() === v.trim().toLowerCase())?.nome ?? v.trim();
+    };
+    const pares = (pre: string) => Object.entries(d.atributos).filter(([id, v]) => id.startsWith(`${pre}:`) && v?.trim()).map(([id, v]) => ({ name: id.slice(pre.length + 1), value: valor(id, v) }));
+    const marca = p.marca.trim() || Object.entries(d.atributos).find(([id]) => /^f:marca$/i.test(id))?.[1]?.trim() || "";
+    if (!marca) throw new MarketplaceError(`O produto ${p.codigo} está sem marca: preencha o campo extra "Marca" do produto (a Magalu exige)`);
+    if (!p.fotos.length) throw new MarketplaceError(`O produto ${p.codigo} não tem foto`);
+    const gtin = p.gtin?.replace(/\D/g, "") || "";
+    const m = p.medidas;
+    const corpo = {
+      sku: p.codigo, title: d.titulo.trim().slice(0, 150), description: textoSimples(d.descricao || p.nome).slice(0, 7000) || p.nome, brand: marca.slice(0, 60),
+      category: { id: d.categoriaId }, channels: [{ id: canal }], condition: "NEW", type: "product", active: true, group: { id: p.codigo, main_variation: true },
+      identifiers: gtin.length >= 8 ? [{ type: "ean", value: gtin }] : [], has_ean: gtin.length >= 8, attributes: pares("a"), datasheet: pares("f"),
+      dimensions: [{
+        name: "package", weight: { unit: "g", value: Math.max(1, Math.round(p.pesoKg * 1000)) },
+        height: { unit: "cm", value: Math.max(1, m?.altura ?? 1) }, width: { unit: "cm", value: Math.max(1, m?.largura ?? 1) }, length: { unit: "cm", value: Math.max(1, m?.comprimento ?? 1) },
+      }],
+      images: p.fotos.slice(0, 30).map((f) => ({ reference: linkFoto(base, f.id), type: "image/jpeg" })), videos: [], podcasts: [], extra_data: [],
+      ...(p.ncm ? { ncm: p.ncm.replace(/\D/g, "") } : {}), origin: [1, 2, 3, 6, 7, 8].includes(p.origem) ? "imported" : "national",
+    };
+    await ok(c, "POST", "/seller/v1/portfolios/skus", {}, corpo);
+    const s = sku(p.codigo);
+    await ok(c, "POST", `/seller/v1/portfolios/prices/${s}`, {}, { channel: { id: canal }, currency: "BRL", normalizer: 100, price: centavos(d.preco), list_price: centavos(d.preco) });
+    await ok(c, "POST", `/seller/v1/portfolios/stocks/${s}`, {}, { channel: { id: canal }, quantity: Math.max(0, Math.floor(d.quantidade)), type: "AVAILABLE" });
+    return { anuncioId: p.codigo, status: "under_review" };
   },
 
   async promocoes(c) {

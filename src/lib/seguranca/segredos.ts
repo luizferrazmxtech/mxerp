@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, hkdfSync, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHmac, hkdfSync, randomBytes, timingSafeEqual } from "node:crypto";
 
 /**
  * Cifra segredos guardados no banco (client secret, chave privada) com AES-256-GCM.
@@ -30,4 +30,19 @@ export function decifrar(guardado: string): string {
   } catch {
     throw new Error("Não foi possível abrir as credenciais salvas (a chave do servidor no .env mudou?). Salve as credenciais de novo.");
   }
+}
+
+/**
+ * Assinatura de um link público (ex.: foto de produto que o marketplace baixa pelo endereço). Derivada da chave do
+ * servidor: só quem tem o link exato abre, e trocar o id invalida a assinatura.
+ */
+export function assinarLink(proposito: string, id: string): string {
+  const k = Buffer.from(hkdfSync("sha256", chaveMestra(), "mxerp-links", proposito, 32));
+  return createHmac("sha256", k).update(id).digest("base64url").slice(0, 32);
+}
+
+export function conferirLink(proposito: string, id: string, assinatura: string): boolean {
+  const esperado = Buffer.from(assinarLink(proposito, id));
+  const veio = Buffer.from(assinatura);
+  return veio.length === esperado.length && timingSafeEqual(veio, esperado);
 }

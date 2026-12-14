@@ -35,7 +35,7 @@ export async function middleware(req: NextRequest) {
   if (req.body && (req.headers.get("content-type") ?? "").startsWith("multipart/form-data")) await req.arrayBuffer().catch(() => null);
   const caminho = req.nextUrl.pathname;
   if (caminho === "/area-cliente" || caminho.startsWith("/area-cliente/")) return portal(req, caminho);
-  if (LIVRES.includes(caminho) || caminho.startsWith("/api/inter/webhook/") || caminho.startsWith("/api/contador/arquivo/") || caminho.startsWith("/api/mercadolivre/notificacoes/") || caminho.startsWith("/api/shopee/notificacoes/") || /^\/api\/marketplaces\/[^/]+\/notificacoes\//.test(caminho) || ["/proposta/", "/cobranca/", "/compra/", "/cotacao/", "/marca/"].some((p) => caminho.startsWith(p))) return NextResponse.next(); // links públicos (proposta, cobrança, compra e cotação) e o logo (tela de login)
+  if (LIVRES.includes(caminho) || caminho.startsWith("/api/inter/webhook/") || caminho.startsWith("/api/contador/arquivo/") || caminho.startsWith("/api/mercadolivre/notificacoes/") || caminho.startsWith("/api/shopee/notificacoes/") || /^\/api\/marketplaces\/[^/]+\/notificacoes\//.test(caminho) || caminho.startsWith("/api/marketplaces/foto/") || ["/proposta/", "/cobranca/", "/compra/", "/cotacao/", "/marca/"].some((p) => caminho.startsWith(p))) return NextResponse.next(); // links públicos (proposta, cobrança, compra e cotação) e o logo (tela de login)
   const api = caminho.startsWith("/api/");
   // conta como uso da pessoa (para a saída por inatividade): abrir tela, gravar e o aviso de "mexeu na tela".
   // Pré-carregamento de links e chamadas automáticas de /api (consultas em segundo plano) não contam.

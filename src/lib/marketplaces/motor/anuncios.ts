@@ -309,7 +309,7 @@ export async function publicarProduto(canal: CanalMotor, d: DadosPublicar & { pr
   const falta = faltando(attrs, d);
   if (falta.length) throw new MarketplaceError(`Falta preencher: ${falta.join(", ")}`);
   const fotos = (await prisma.anexo.findMany({ where: { entidade: "FOTO_PRODUTO", entidadeId: p.id }, orderBy: { ordem: "asc" }, take: 9 }))
-    .map((f) => ({ nome: f.nome || "foto.jpg", tipo: f.tipo || "image/jpeg", dados: new Uint8Array(f.dados) }));
+    .map((f) => ({ id: f.id, nome: f.nome || "foto.jpg", tipo: f.tipo || "image/jpeg", dados: new Uint8Array(f.dados) }));
   const novo = await ad.publicar(cx, d, { ...p, fotos }, attrs);
   // traz o anúncio criado (com as variações/SKU) e liga ao produto
   const lista = (await ad.anuncios(cx).catch(() => [] as AnuncioNorm[])).filter((a) => a.anuncioId === novo.anuncioId);
@@ -328,6 +328,7 @@ export async function publicarAutomatico(canal: CanalMotor, produtoId: string, d
   const p = await produtoParaPublicar(canal, produtoId);
   try {
     if (p.publicado.length) return { ok: false, mensagem: `${p.codigo}: já anunciado` };
+    if (info(canal).categoriaPorBusca) return { ok: false, mensagem: `${p.codigo}: ${oCanal(info(canal))} não sugere categoria; publique pelo Revisar e escolha a categoria` };
     const [cat] = await sugerirCategorias(canal, p.nome, deps);
     if (!cat) return { ok: false, mensagem: `${p.codigo}: o marketplace não sugeriu categoria; publique pelo Revisar` };
     const fixos = await fixosDoCanal(canal, r);

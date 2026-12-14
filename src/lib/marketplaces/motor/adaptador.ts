@@ -58,7 +58,7 @@ export type AtributoNorm = { id: string; nome: string; obrigatorio: boolean; val
 
 export type ProdutoPublicar = {
   id: string; codigo: string; nome: string; descricao: string; gtin: string | null; ncm: string | null; cest: string | null; origem: number; marca: string;
-  pesoKg: number; medidas: { altura: number; largura: number; comprimento: number } | null; fotos: { nome: string; tipo: string; dados: Uint8Array }[];
+  pesoKg: number; medidas: { altura: number; largura: number; comprimento: number } | null; fotos: { id: string; nome: string; tipo: string; dados: Uint8Array }[];
 };
 export type DadosPublicar = { titulo: string; categoriaId: string; preco: number; quantidade: number; descricao: string; atributos: Record<string, string> };
 

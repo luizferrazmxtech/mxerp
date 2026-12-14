@@ -31,6 +31,7 @@ function magaluFalsa() {
   const skus = new Map<string, SkuMagalu & { preco: number; de: number; estoque: number }>();
   const promos: { id: string; name: string; subscribed_at: string | null; status: string; validity: { starts_at: string; ends_at: string }; skus: Map<string, number> }[] = [];
   const chamadas: string[] = [];
+  const criados: Record<string, unknown>[] = [];
   const consultasFinanceiro: [string, string][] = [];
   let tokens = 0;
   let refreshValido = "";
@@ -63,6 +64,22 @@ function magaluFalsa() {
       consultasFinanceiro.push([de, ate]);
       if (new Date(ate).getTime() - new Date(de).getTime() > 15 * 86400_000) return resp({ message: "janela maior que 15 dias" }, 422);
       return pag(financeiro);
+    }
+    if (u.pathname === "/seller/v1/portfolios/categories") return q.get("name")?.toLowerCase().includes("vaso") ? resp({ results: [{ id: "cat-uuid-1", name: "Vasos", path: "Casa > Decoração > Vasos" }] }) : resp({ results: [] });
+    const mc = u.pathname.match(/^\/seller\/v1\/portfolios\/categories\/([^/]+)\/(attributes|datasheet)$/);
+    if (mc) return pag(mc[2] === "attributes" ? [{ name: "Cor", display_name: "Cor", required: "required", choices: ["Branco", "Preto"], active: true }] : [{ name: "Material", display_name: "Material", required: "optional", choices: null, active: true }]);
+    if (u.pathname === "/seller/v1/portfolios/skus" && metodo === "POST") {
+      const b = JSON.parse(String(corpo));
+      criados.push(b);
+      skus.set(b.sku, { sku: b.sku, title: b.title, status: "UNDER_REVIEW", active: true, images: b.images, preco: 0, de: 0, estoque: 0 });
+      return resp({ trace_id: "t" }, 202);
+    }
+    const mpost = u.pathname.match(/^\/seller\/v1\/portfolios\/(prices|stocks)\/(.+)$/);
+    if (mpost && metodo === "POST") {
+      const s = skus.get(decodeURIComponent(mpost[2]))!;
+      const b = JSON.parse(String(corpo));
+      if (mpost[1] === "prices") { s.preco = b.price / 100; s.de = b.list_price / 100; } else s.estoque = b.quantity;
+      return resp({ trace_id: "t" }, 202);
     }
     if (u.pathname === "/seller/v1/portfolios/skus") return pag([...skus.values()].map((s) => ({ sku: s.sku, title: s.title, status: s.status, active: s.active, images: s.images, url_marketplace: s.url_marketplace })));
     const mk = u.pathname.match(/^\/seller\/v1\/portfolios\/(skus|prices|stocks)\/(.+)$/);
@@ -102,14 +119,14 @@ function magaluFalsa() {
     }
     return resp({ message: u.pathname }, 404);
   };
-  return { pedidos, financeiro, skus, promos, chamadas, consultasFinanceiro, transporte };
+  return { pedidos, financeiro, skus, promos, chamadas, criados, consultasFinanceiro, transporte };
 }
 
 let prod = "";
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 beforeEach(async () => {
-  await prisma.$executeRawUnsafe(`TRUNCATE "PedidoMarketplace","AnuncioMarketplace","PromocaoMarketplace","IntegracaoMarketplace","Lancamento","VendaItem","Venda","Reserva","MovimentoEstoque","Saldo","Produto","Local","Deposito","Pessoa","Sequencia" CASCADE`);
+  await prisma.$executeRawUnsafe(`TRUNCATE "PedidoMarketplace","AnuncioMarketplace","PromocaoMarketplace","IntegracaoMarketplace","Anexo","Lancamento","VendaItem","Venda","Reserva","MovimentoEstoque","Saldo","Produto","Local","Deposito","Pessoa","Sequencia" CASCADE`);
   await prisma.situacaoVendaConfig.updateMany({ data: { bloqueados: [], permiteEdicao: true } });
   const dep = await prisma.deposito.create({ data: { nome: "Loja" } });
   const loc = (await prisma.local.create({ data: { depositoId: dep.id, codigo: "A-01" } })).id;
@@ -247,5 +264,42 @@ describe("anúncios e promoções da Magalu", () => {
     expect(Number(pr.precoPromo)).toBe(35);
     await extras.sairPromocao(pr.id, { transporte: f.transporte });
     expect(f.promos[0].skus.size).toBe(0);
+  });
+});
+
+describe("publicar na Magalu", () => {
+  it("procura a categoria pelo título, pede os campos da categoria e cria o SKU com foto por link assinado, preço e estoque", async () => {
+    const f = magaluFalsa();
+    await conectar(f);
+    const campo = (await prisma.campoExtra.findFirst({ where: { entidade: "PRODUTO", nome: { equals: "marca", mode: "insensitive" } } })) ?? (await prisma.campoExtra.create({ data: { entidade: "PRODUTO", nome: "Marca" } }));
+    await prisma.produto.update({ where: { id: prod }, data: { pesoBruto: 0.3, altura: 20, largura: 12, comprimento: 12, gtin: "7891234567895", ncm: "3924.90.00", camposExtras: { [campo.id]: "MXTECH 3D" } } });
+    const foto = await prisma.anexo.create({ data: { entidade: "FOTO_PRODUTO", entidadeId: prod, nome: "vaso.jpg", tipo: "image/jpeg", tamanho: 3, dados: Buffer.from([1, 2, 3]) } });
+
+    const cats = await anuncios.sugerirCategorias("MAGALU", "Vaso geométrico impresso 3D", { transporte: f.transporte });
+    expect(cats[0]).toEqual({ id: "cat-uuid-1", nome: "Casa > Decoração > Vasos" });
+    const attrs = await anuncios.atributosCategoria("MAGALU", "cat-uuid-1", { transporte: f.transporte });
+    expect(attrs.map((a) => [a.id, a.obrigatorio])).toEqual([["a:Cor", true], ["f:Material", false]]);
+
+    await expect(anuncios.publicarProduto("MAGALU", { produtoId: prod, titulo: "Vaso geométrico 3D", categoriaId: "cat-uuid-1", preco: 49.9, quantidade: 5, descricao: "Vaso", atributos: {} }, { transporte: f.transporte })).rejects.toThrow(/Cor/);
+    const a = await anuncios.publicarProduto("MAGALU", { produtoId: prod, titulo: "Vaso geométrico 3D", categoriaId: "cat-uuid-1", preco: 49.9, quantidade: 5, descricao: "Vaso <b>lindo</b>", atributos: { "a:Cor": "branco", "f:Material": "PLA" } }, { transporte: f.transporte });
+    expect(a).toMatchObject({ anuncioId: "3D-VASO", produtoId: prod });
+    const b = f.criados[0] as { brand: string; category: { id: string }; channels: { id: string }[]; identifiers: unknown[]; attributes: unknown[]; datasheet: unknown[]; images: { reference: string }[]; dimensions: { weight: { value: number } }[]; description: string; ncm: string };
+    expect(b).toMatchObject({ brand: "MXTECH 3D", category: { id: "cat-uuid-1" }, channels: [{ id: CANAL }], identifiers: [{ type: "ean", value: "7891234567895" }], attributes: [{ name: "Cor", value: "Branco" }], datasheet: [{ name: "Material", value: "PLA" }], description: "Vaso lindo", ncm: "39249000" });
+    expect(b.dimensions[0].weight.value).toBe(300);
+    expect(f.skus.get("3D-VASO")).toMatchObject({ preco: 49.9, estoque: 5 });
+
+    // a foto abre pelo link assinado (sem login) e não abre com a assinatura errada
+    const link = new globalThis.URL(b.images[0].reference);
+    expect(link.origin).toBe("https://erp.exemplo.com.br");
+    const [, , , , id, assinatura] = link.pathname.split("/");
+    expect(id).toBe(foto.id);
+    const { GET } = await import("@/app/api/marketplaces/foto/[id]/[assinatura]/route");
+    const ok = await GET(new Request(link), { params: Promise.resolve({ id, assinatura }) });
+    expect(ok.status).toBe(200);
+    expect([...new Uint8Array(await ok.arrayBuffer())]).toEqual([1, 2, 3]);
+    expect((await GET(new Request(link), { params: Promise.resolve({ id, assinatura: "x".repeat(32) + ".jpg" }) })).status).toBe(404);
+
+    // o lote não publica sozinho na Magalu (categoria precisa ser escolhida)
+    expect(await anuncios.publicarAutomatico("MAGALU", prod, { transporte: f.transporte })).toMatchObject({ ok: false });
   });
 });
