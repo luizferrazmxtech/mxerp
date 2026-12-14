@@ -1,5 +1,5 @@
 /**
- * Marketplaces do "motor" (TikTok Shop e os próximos: Amazon, Magalu, Shein). Tudo o que as telas ("use client")
+ * Marketplaces do "motor" (TikTok Shop, Amazon, Magalu e os próximos). Tudo o que as telas ("use client")
  * também usam fica aqui, sem prisma: nome, cores do selo, links, o que a API de cada um permite e a conta da tarifa.
  *
  * O Mercado Livre e a Shopee têm código próprio (mercadolivre.ts, shopee.ts); os canais daqui usam o mesmo motor
@@ -7,7 +7,7 @@
  */
 import { calcularCustos, type Custos } from "../custosCalc";
 
-export type CanalMotor = "TIKTOK" | "AMAZON";
+export type CanalMotor = "TIKTOK" | "AMAZON" | "MAGALU";
 
 /** Comissão por faixa de preço: a partir de `de` reais, `pct` % + `fixa` reais por item vendido. */
 export type FaixaTarifa = { de: number; pct: number; fixa: number };
@@ -24,7 +24,7 @@ export type InfoCanal = {
   cor: string;
   corBorda: string;
   corTexto: string;
-  icone: "tiktok" | "amazon";
+  icone: "tiktok" | "amazon" | "magalu";
   /** Central do vendedor */
   painel: string;
   linkPedido: (id: string) => string;
@@ -91,6 +91,29 @@ export const CANAIS: Record<CanalMotor, InfoCanal> = {
       "Pausar anúncio: a Amazon não tem pausa. O MXERP tira a oferta (o anúncio fica sem preço, sem vender) e devolve o preço ao reativar.",
       "Pedidos FBA (estoque no centro da Amazon) também viram venda e baixam o estoque do MXERP, e o estoque de anúncio FBA não é enviado daqui.",
       "Nome e endereço do comprador só vêm se o app tiver o papel de dados restritos (PII); sem ele, a venda vai para o cliente \"Comprador Amazon\".",
+    ],
+  },
+  MAGALU: {
+    canal: "MAGALU", slug: "magalu", nome: "Magalu", artigo: "a", sigla: "MGL", cor: "#0086ff", corBorda: "#0086ff", corTexto: "#ffffff", icone: "magalu",
+    painel: "https://seller.magalu.com",
+    linkPedido: (id) => `https://seller.magalu.com/pedidos?search=${encodeURIComponent(id)}`,
+    credenciais: {
+      id: "Client ID", idAjuda: "ID Magalu › Developers › seu app (client) › Client ID", segredo: "Client Secret",
+      extra: { campo: "escopos", rotulo: "Escopos do app (opcional)", ajuda: "deixe em branco para usar os do MXERP; preencha só se o app foi criado com outros escopos (separados por espaço)" },
+    },
+    recursos: { publicar: false, avaliacoes: false, chat: false, devolucoes: false, promocoes: true, repasseApi: true, visitas: false, webhook: false },
+    // Comissão do Magalu varia por categoria e contrato (em média 14,8% a 16%) + R$ 5 por item a partir de R$ 10.
+    // Ajuste pela tabela do seu contrato (Portal do Seller › Financeiro).
+    faixasPadrao: [{ de: 0, pct: 16, fixa: 0 }, { de: 10, pct: 16, fixa: 5 }],
+    faixasAjuda: "A comissão do Magalu depende da categoria e do seu contrato (em média 14,8% a 16%), mais R$ 5 por item vendido a partir de R$ 10. Confira no Portal do Seller › Financeiro e ajuste aqui. Frete cobrado do vendedor vem descontado no repasse.",
+    diasLiberacaoPadrao: 30,
+    limitacoes: [
+      "Publicar produto novo: o cadastro do Magalu pede ficha técnica por categoria. Cadastre no Portal do Seller; depois importe os anúncios aqui e ligue ao produto (pelo SKU).",
+      "Perguntas e chat com o comprador: a API existe, mas não liga a conversa ao pedido de forma segura. Responda pelo Portal do Seller.",
+      "Devoluções: aparecem no pedido (recado \"Tem pedido de devolução\") e descontadas no repasse; trate no Portal do Seller e, se precisar, lance a devolução da venda à mão.",
+      "Data do depósito: a Magalu não informa. O MXERP baixa a conta quando todas as transações do pedido ficam pagas ao vendedor, na data da última transação.",
+      "Avisos na hora: o MXERP busca pedidos e repasses de hora em hora.",
+      "Avaliações e visitas: a API não informa.",
     ],
   },
 };
