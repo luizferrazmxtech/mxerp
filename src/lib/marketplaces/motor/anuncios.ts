@@ -237,7 +237,7 @@ export async function alterarAnuncio(id: string, mudar: { preco?: number; status
       await prisma.anuncioMarketplace.update({ where: { id }, data: { preco: D(mudar.preco), erro: null } });
     }
     if (mudar.status) {
-      await adaptador(canal).pausar(cx, a.anuncioId, mudar.status === "paused", a.preco != null ? Number(a.preco) : undefined);
+      await adaptador(canal).pausar(cx, a.anuncioId, mudar.status === "paused", a.preco != null ? Number(a.preco) : undefined, a.variacaoId);
       await prisma.anuncioMarketplace.updateMany({ where: { canal, anuncioId: a.anuncioId }, data: { status: mudar.status } });
     }
   } catch (e) {

@@ -1,5 +1,5 @@
 /**
- * Marketplaces do "motor" (TikTok Shop, Amazon, Magalu e os próximos). Tudo o que as telas ("use client")
+ * Marketplaces do "motor" (TikTok Shop, Amazon, Magalu, Shein e os próximos). Tudo o que as telas ("use client")
  * também usam fica aqui, sem prisma: nome, cores do selo, links, o que a API de cada um permite e a conta da tarifa.
  *
  * O Mercado Livre e a Shopee têm código próprio (mercadolivre.ts, shopee.ts); os canais daqui usam o mesmo motor
@@ -7,7 +7,7 @@
  */
 import { calcularCustos, type Custos } from "../custosCalc";
 
-export type CanalMotor = "TIKTOK" | "AMAZON" | "MAGALU";
+export type CanalMotor = "TIKTOK" | "AMAZON" | "MAGALU" | "SHEIN";
 
 /** Comissão por faixa de preço: a partir de `de` reais, `pct` % + `fixa` reais por item vendido. */
 export type FaixaTarifa = { de: number; pct: number; fixa: number };
@@ -24,7 +24,7 @@ export type InfoCanal = {
   cor: string;
   corBorda: string;
   corTexto: string;
-  icone: "tiktok" | "amazon" | "magalu";
+  icone: "tiktok" | "amazon" | "magalu" | "shein";
   /** Central do vendedor */
   painel: string;
   linkPedido: (id: string) => string;
@@ -132,6 +132,32 @@ export const CANAIS: Record<CanalMotor, InfoCanal> = {
       "Avaliações dos compradores e visitas dos anúncios: a API da Magalu não informa.",
     ],
   },
+  SHEIN: {
+    canal: "SHEIN", slug: "shein", nome: "Shein", artigo: "a", sigla: "SHN", cor: "#000000", corBorda: "#000000", corTexto: "#ffffff", icone: "shein",
+    painel: "https://sellerhub.shein.com",
+    linkPedido: (id) => `https://sellerhub.shein.com/#/order/list?orderNo=${encodeURIComponent(id)}`,
+    credenciais: { id: "App ID", idAjuda: "SHEIN Open Platform › Aplicativos › seu app › App ID", segredo: "App Secret Key" },
+    recursos: { publicar: true, avaliacoes: false, chat: false, devolucoes: true, promocoes: false, repasseApi: true, visitas: false, webhook: false },
+    // Comissão da Shein para vendedores brasileiros: 16% (desde 2024). O pedido também traz a comissão e a taxa de
+    // serviço reais, que entram na tarifa da venda; a faixa daqui serve para a calculadora e a análise.
+    faixasPadrao: [{ de: 0, pct: 16, fixa: 0 }],
+    faixasAjuda: "A Shein cobra 16% de comissão dos vendedores brasileiros (desde 2024), mais a taxa de serviço do envio quando houver. Confira no Seller Hub › Finanças e ajuste aqui. A tarifa de cada venda vem do repasse real.",
+    diasLiberacaoPadrao: 30,
+    categoriaPorBusca: true,
+    limitacoes: [
+      "Publicar: o MXERP procura a categoria pelas palavras do título e você escolhe; depois a tela pede a variação principal (ex.: cor) e os campos obrigatórios da categoria. A Shein exige foto quadrada (1:1, de 900 a 2200 px) ou 1340×1785 px, até 3 MB, e o produto passa pela análise da Shein antes de aparecer. As fotos vão por um link protegido do ERP.",
+      "Comprador: a Shein não informa nome nem CPF do comprador nos pedidos; a venda vai para o cliente \"Comprador Shein\".",
+      "Chat e avaliações: a API da Shein não tem.",
+      "Devoluções: vêm dos pedidos de pós-venda (troca, reembolso, devolução). Aprovar ou recusar é no Seller Hub; aqui você confirma o lançamento da devolução na venda.",
+      "Avisos na hora: a Shein manda os avisos cifrados e a parte pública da documentação não explica como abrir; o MXERP busca pedidos e repasses de hora em hora.",
+      "Promoções: a Shein trabalha com inscrição nas campanhas dela (a API tem); ainda não está no MXERP.",
+      "Visitas dos anúncios: a API não informa.",
+    ],
+    conexao: {
+      passo1: "Clique no botão: abre a página de autorização da Shein. Entre com a conta do Seller Hub e autorize o app; a Shein volta para o ERP sozinha.",
+      passo2: "Se a volta não acontecer, cole aqui o endereço completo da página final (tem tempToken=…).", exemplo: "https://…?tempToken=…&state=…", botao: "Autorizar na Shein",
+    },
+  },
 };
 
 export const LISTA_CANAIS = Object.values(CANAIS);
@@ -207,6 +233,13 @@ export function precoParaMargemCanal(margemPct: number, p: ParamCanal): { preco:
 
 // ---------- situações (as telas mostram em português)
 
+/** situação do pós-venda da Shein (aftersalesOrderSubStatus) */
+const SHEIN_POS_VENDA: Record<number, string> = {
+  1: "Esperando você", 2: "Em análise na Shein", 3: "Esperando o comprador escolher", 4: "Esperando o comprador devolver", 5: "Esperando entrega na transportadora",
+  6: "Devolução entregue", 7: "Problema na devolução (análise da Shein)", 8: "Esperando passar pelo armazém da Shein", 9: "Reembolso aceito", 10: "Em disputa",
+  11: "Encerrado", 12: "Concluído", 13: "Cancelado", 14: "Esperando reenvio", 15: "Esperando você enviar a etiqueta", 16: "Esperando resposta do comprador",
+};
+
 export const STATUS_DEVOLUCAO: Record<string, string> = {
   // TikTok Shop (return_status / cancel_status)
   RETURN_OR_REFUND_REQUEST_PENDING: "Pedida pelo comprador", REFUND_OR_RETURN_REQUEST_REJECT: "Recusada por você", AWAITING_BUYER_SHIP: "Aguardando o comprador enviar",
@@ -225,4 +258,4 @@ export const STATUS_DEVOLUCAO: Record<string, string> = {
   failed_to_identify_reverse: "Devolução não identificada", validating_return_invoice: "Conferindo nota de devolução", valid_return_invoice: "Nota de devolução válida",
   waiting_refund_release: "Reembolso em liberação", waiting_confirmation_collection_schedule: "Esperando confirmar a coleta", failed_collection_schedule: "Falha ao agendar a coleta",
 };
-export const statusDevolucao = (s: string) => STATUS_DEVOLUCAO[s] ?? s;
+export const statusDevolucao = (s: string) => STATUS_DEVOLUCAO[s] ?? (/^shein_\d+$/.test(s) ? SHEIN_POS_VENDA[Number(s.slice(6))] ?? s : s);
