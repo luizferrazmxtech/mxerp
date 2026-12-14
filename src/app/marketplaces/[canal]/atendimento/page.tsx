@@ -44,7 +44,10 @@ export default async function AtendimentoCanal({ params, searchParams }: { param
   const trilha = [{ rotulo: "Vendas", href: "/vendas" }, { rotulo: "Marketplaces", href: "/marketplaces" }, { rotulo: info.nome, href: RAIZ }, { rotulo: "Atendimento" }];
   if (!liberado) return <Pagina titulo={titulo} icone="atendimento" trilha={trilha}><OutraEmpresaML empresa={empresaCanal} marketplace={info.nome} artigo={info.artigo} /></Pagina>;
 
-  const abas = [...(info.recursos.devolucoes ? ["devolucoes"] : []), ...(info.recursos.chat ? ["mensagens"] : []), ...(info.recursos.avaliacoes ? ["avaliacoes"] : [])];
+  // perguntas dos anúncios (Magalu) usam a mesma aba e a mesma tabela das avaliações, sem nota
+  const perguntas = !!info.recursos.perguntas && !info.recursos.avaliacoes;
+  const temAvaliacoes = info.recursos.avaliacoes || perguntas;
+  const abas = [...(info.recursos.devolucoes ? ["devolucoes"] : []), ...(info.recursos.chat ? ["mensagens"] : []), ...(temAvaliacoes ? ["avaliacoes"] : [])];
   const aba = abas.includes(sp.aba ?? "") ? sp.aba! : abas[0] ?? "devolucoes";
   const todas = sp.todas === "1";
   const hrefAba = (a: string, extra: Record<string, string> = {}) => {
@@ -65,9 +68,10 @@ export default async function AtendimentoCanal({ params, searchParams }: { param
       { rotulo: "Devoluções para confirmar", valor: String(nDevolver), legenda: "reembolso aceito: confirme a devolução da venda", icone: "atualizar", cor: nDevolver ? "vermelho" : "cinza", href: hrefAba("devolucoes"), ativo: false } as Cartao,
     ] : []),
     ...(info.recursos.chat ? [{ rotulo: "Conversas não lidas", valor: String(nMensagens), legenda: "pedido(s) com mensagem do comprador", icone: "whatsapp", cor: nMensagens ? "amarelo" : "verde", href: hrefAba("mensagens"), ativo: aba === "mensagens" } as Cartao] : []),
+    ...(perguntas ? [{ rotulo: "Perguntas sem resposta", valor: String(nAvaliacoes), legenda: "responda rápido: pergunta sem resposta perde venda", icone: "estrela", cor: nAvaliacoes ? "amarelo" : "verde", href: hrefAba("avaliacoes"), ativo: aba === "avaliacoes" } as Cartao] : []),
     ...(info.recursos.avaliacoes ? [{ rotulo: "Avaliações sem resposta", valor: String(nAvaliacoes), legenda: `${nRuins} com 1 a 3 estrelas: responda primeiro essas`, icone: "estrela", cor: nRuins ? "vermelho" : nAvaliacoes ? "amarelo" : "verde", href: hrefAba("avaliacoes"), ativo: aba === "avaliacoes" } as Cartao] : []),
   ];
-  const rotulos: Record<string, string> = { devolucoes: `Devoluções e cancelamentos (${nAbertas + nDevolver})`, mensagens: `Chat (${nMensagens})`, avaliacoes: `Avaliações (${nAvaliacoes})` };
+  const rotulos: Record<string, string> = { devolucoes: `Devoluções e cancelamentos (${nAbertas + nDevolver})`, mensagens: `Chat (${nMensagens})`, avaliacoes: `${perguntas ? "Perguntas" : "Avaliações"} (${nAvaliacoes})` };
 
   const avaliacoes = aba === "avaliacoes" ? await prisma.perguntaMarketplace.findMany({ where: { canal: CANAL, ...(todas ? {} : { status: "UNANSWERED" }) }, orderBy: todas ? { dataPergunta: "desc" } : [{ nota: "asc" }, { dataPergunta: "asc" }], take: 100 }) : [];
   const anuncios = new Map((await prisma.anuncioMarketplace.findMany({ where: { canal: CANAL, anuncioId: { in: avaliacoes.map((p) => p.anuncioId) } }, select: { anuncioId: true, titulo: true, permalink: true } })).map((a) => [a.anuncioId, a]));
@@ -93,7 +97,7 @@ export default async function AtendimentoCanal({ params, searchParams }: { param
         <Link href={hrefAba(aba, todas ? {} : { todas: "1" })} className="text-[13px] text-marca underline">{todas ? "Só o que está pendente" : "Mostrar todas"}</Link>
         {r?.refreshTokenCifrado && <span className="ml-auto flex items-center gap-3 text-[12px] text-slate-500">Atualizado: {r.ultimoAtendimentoEm ? dataHora(r.ultimoAtendimentoEm) : "nunca"} <BotaoForm acao={atualizarAtendimentoCanalAcao} campos={{ canal: CANAL }} rotulo="Atualizar agora" secundario /></span>}
       </div>
-      {!info.recursos.avaliacoes && <p className="mb-3 max-w-4xl text-[12px] text-slate-500">{oCanal(info)} não libera as avaliações pela API: responda pela <a href={info.painel} target="_blank" rel="noreferrer" className="text-marca underline">Central do Vendedor</a>.</p>}
+      {!info.recursos.avaliacoes && <p className="mb-3 max-w-4xl text-[12px] text-slate-500">{oCanal(info)} não libera as avaliações pela API{perguntas ? " (as perguntas dos anúncios, sim)" : ""}: veja e responda as avaliações pela <a href={info.painel} target="_blank" rel="noreferrer" className="text-marca underline">Central do Vendedor</a>.</p>}
 
       {aba === "avaliacoes" && (
         <div className="space-y-3">
@@ -107,10 +111,10 @@ export default async function AtendimentoCanal({ params, searchParams }: { param
                   {p.pedidoExterno && <span>· pedido {p.pedidoExterno}</span>}
                   <span className="ml-auto">{dataHora(p.dataPergunta)}</span>
                 </div>
-                <p className="text-[14px]">{p.texto || <i className="text-slate-400">avaliação só com estrelas</i>}</p>
+                <p className="text-[14px]">{p.texto || <i className="text-slate-400">{perguntas ? "pergunta sem texto" : "avaliação só com estrelas"}</i>}</p>
                 {p.status === "UNANSWERED" ? (
                   <BotaoForm acao={responderAvaliacaoCanalAcao} campos={{ id: p.id }} rotulo="Responder" className="mt-2 flex flex-wrap items-end gap-2">
-                    <textarea name="texto" rows={2} required maxLength={500} placeholder="Sua resposta aparece na avaliação para todos os compradores" className="campo min-w-72 flex-1" />
+                    <textarea name="texto" rows={2} required maxLength={500} placeholder={perguntas ? "Sua resposta aparece no anúncio para todos os compradores (passa pela moderação)" : "Sua resposta aparece na avaliação para todos os compradores"} className="campo min-w-72 flex-1" />
                   </BotaoForm>
                 ) : (
                   <p className="mt-2 rounded bg-slate-50 px-3 py-2 text-slate-700"><b>Resposta:</b> {p.resposta}{p.respondidaEm && <span className="ml-2 text-[11px] text-slate-500">{dataHora(p.respondidaEm)}{p.respondidaPor ? ` · ${p.respondidaPor}` : ""}</span>}</p>
@@ -118,15 +122,15 @@ export default async function AtendimentoCanal({ params, searchParams }: { param
               </div>
             );
           })}
-          {!avaliacoes.length && <div className="cartao py-10 text-center text-[13px] text-slate-500">{todas ? "Nenhuma avaliação ainda." : "Nenhuma avaliação esperando resposta."}</div>}
+          {!avaliacoes.length && <div className="cartao py-10 text-center text-[13px] text-slate-500">{perguntas ? (todas ? "Nenhuma pergunta ainda." : "Nenhuma pergunta esperando resposta.") : todas ? "Nenhuma avaliação ainda." : "Nenhuma avaliação esperando resposta."}</div>}
         </div>
       )}
 
       {aba === "mensagens" && (
         <>
           <p className="mb-3 max-w-4xl text-[13px] text-slate-600">
-            O chat só funciona pelo MXERP se o app tiver a permissão de atendimento ao cliente. Sem ela, use o chat da{" "}
-            <a href={info.painel} target="_blank" rel="noreferrer" className="text-marca underline">Central do Vendedor</a>; os avisos de pedido continuam chegando no WhatsApp.
+            {info.chatAjuda ? info.chatAjuda : <>O chat só funciona pelo MXERP se o app tiver a permissão de atendimento ao cliente. Sem ela, use o chat da{" "}
+            <a href={info.painel} target="_blank" rel="noreferrer" className="text-marca underline">Central do Vendedor</a>; os avisos de pedido continuam chegando no WhatsApp.</>}
           </p>
           <div className="cartao overflow-x-auto">
             <table className="tabela">

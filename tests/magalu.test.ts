@@ -1,5 +1,6 @@
 import { beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { execSync } from "node:child_process";
+import { createHmac } from "node:crypto";
 
 const URL = "postgresql://mxerp:mxerp@localhost:5432/mxerp_test?schema=public";
 process.env.DATABASE_URL = URL;
@@ -10,6 +11,7 @@ const est = await import("@/lib/estoque/estoque");
 const motor = await import("@/lib/marketplaces/motor/motor");
 const anuncios = await import("@/lib/marketplaces/motor/anuncios");
 const extras = await import("@/lib/marketplaces/motor/extras");
+const atend = await import("@/lib/marketplaces/motor/atendimento");
 const mgl = await import("@/lib/marketplaces/magalu/magalu");
 type PedidoMagalu = import("@/lib/marketplaces/magalu/magalu").PedidoMagalu;
 type FinanceiroMagalu = import("@/lib/marketplaces/magalu/magalu").FinanceiroMagalu;
@@ -33,6 +35,10 @@ function magaluFalsa() {
   const chamadas: string[] = [];
   const criados: Record<string, unknown>[] = [];
   const consultasFinanceiro: [string, string][] = [];
+  const perguntas: { id: string; status: string; question: { message: string; when_at: string; owner: { name: string }; product: { sku: string } }; answer?: { message: string } }[] = [];
+  const tickets: { id: string; protocol: string; closed: boolean; status: string; type: string; reason: string; order: { code: string; id: string }[]; created_at: string; updated_at: string }[] = [];
+  const mensagens: { ticket: string; corpo: Record<string, unknown> }[] = [];
+  const inscricoes: Record<string, unknown>[] = [];
   let tokens = 0;
   let refreshValido = "";
   const transporte = async (metodo: string, url: string, h: Record<string, string>, corpo: string | FormData | null) => {
@@ -52,6 +58,36 @@ function magaluFalsa() {
     }
     if (!h.Authorization?.startsWith("Bearer acc-")) return resp({ message: "unauthorized" }, 401);
     const pag = <T,>(l: T[]) => { const o = Number(q.get("_offset") ?? 0), lim = Number(q.get("_limit") ?? 20); return resp({ meta: { page: { count: l.length, offset: o, limit: lim } }, results: l.slice(o, o + lim) }); };
+    if (u.host === "services.magalu.com") {
+      if (u.pathname === "/v0/questions") return pag(perguntas.filter((x) => x.status === q.get("status")));
+      const ma = u.pathname.match(/^\/v0\/questions\/([^/]+)\/answer$/);
+      const x = ma && perguntas.find((y) => y.id === decodeURIComponent(ma[1]));
+      if (!x) return resp({ message: "pergunta" }, 404);
+      x.answer = { message: JSON.parse(String(corpo)).message };
+      x.status = "APPROVED";
+      return resp({ message: x.answer.message, moderation: { status: "WAITING_MODERATION" } }, 202);
+    }
+    if (u.pathname === "/v1/onboarding/signup" && metodo === "PUT") {
+      const b = JSON.parse(String(corpo));
+      inscricoes.push(b);
+      if (!String(b.webhook).startsWith("https://")) return resp({ message: "Unprocessable entity" }, 422);
+      return resp({ subscriptions: ["orders_order", "orders_delivery", "sac_ticket"].map((topic) => ({ id: `s-${topic}`, topic, parameters: { url: b.webhook, secret: "whsec_teste" } })) }, 201);
+    }
+    const md = u.pathname.match(/^\/seller\/v1\/deliveries\/(.+)$/);
+    if (md) { const p = [...pedidos.values()].find((x) => x.deliveries?.some((e) => e.id === decodeURIComponent(md[1]))); return p ? resp({ id: md[1], order: { id: p.id, code: p.code } }) : resp({ message: "entrega" }, 404); }
+    if (u.pathname === "/seller/v0/tickets") {
+      return pag(tickets.filter((t) => (!q.get("status") || t.status === q.get("status")) && (!q.get("type") || t.type === q.get("type")) && (!q.get("order__code") || t.order[0].code === q.get("order__code"))));
+    }
+    const mt = u.pathname.match(/^\/seller\/v0\/tickets\/([^/]+)\/messages$/);
+    if (mt && metodo === "POST") {
+      const t = tickets.find((x) => x.id === mt[1]);
+      if (!t || t.closed) return resp({ message: "ticket" }, 404);
+      const b = JSON.parse(String(corpo));
+      if (b.destination !== "customer" || !b.owner?.name || !b.owner?.code) return resp({ message: "corpo" }, 422);
+      mensagens.push({ ticket: t.id, corpo: b });
+      t.status = "waiting_customer";
+      return resp({ id: "m1" }, 201);
+    }
     if (u.pathname === "/seller/v1/portfolios/me") return resp({ tenant: { id: "ten-1" }, channel: { id: CANAL, name: "Magalu" }, seller: { id: "loja-3d", name: "MXTECH 3D" } });
     if (u.pathname === "/seller/v1/orders") {
       if (!q.get("updated_at__gte") || !q.get("updated_at__lte")) return resp({ message: "filtro" }, 422);
@@ -119,14 +155,14 @@ function magaluFalsa() {
     }
     return resp({ message: u.pathname }, 404);
   };
-  return { pedidos, financeiro, skus, promos, chamadas, criados, consultasFinanceiro, transporte };
+  return { pedidos, financeiro, skus, promos, chamadas, criados, consultasFinanceiro, perguntas, tickets, mensagens, inscricoes, transporte };
 }
 
 let prod = "";
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 
 beforeEach(async () => {
-  await prisma.$executeRawUnsafe(`TRUNCATE "PedidoMarketplace","AnuncioMarketplace","PromocaoMarketplace","IntegracaoMarketplace","Anexo","Lancamento","VendaItem","Venda","Reserva","MovimentoEstoque","Saldo","Produto","Local","Deposito","Pessoa","Sequencia" CASCADE`);
+  await prisma.$executeRawUnsafe(`TRUNCATE "PedidoMarketplace","PerguntaMarketplace","ReclamacaoMarketplace","AnuncioMarketplace","PromocaoMarketplace","IntegracaoMarketplace","Anexo","Lancamento","VendaItem","Venda","Reserva","MovimentoEstoque","Saldo","Produto","Local","Deposito","Pessoa","Sequencia" CASCADE`);
   await prisma.situacaoVendaConfig.updateMany({ data: { bloqueados: [], permiteEdicao: true } });
   const dep = await prisma.deposito.create({ data: { nome: "Loja" } });
   const loc = (await prisma.local.create({ data: { depositoId: dep.id, codigo: "A-01" } })).id;
@@ -301,5 +337,87 @@ describe("publicar na Magalu", () => {
 
     // o lote não publica sozinho na Magalu (categoria precisa ser escolhida)
     expect(await anuncios.publicarAutomatico("MAGALU", prod, { transporte: f.transporte })).toMatchObject({ ok: false });
+  });
+});
+
+describe("atendimento e avisos da Magalu", () => {
+  const assinar = (corpo: string, ts: string, seg = "whsec_teste") => `sha256=${createHmac("sha256", seg).update(`${ts}.${corpo}`).digest("hex")}`;
+  const aviso = (corpo: object, seg?: string) => {
+    const c = JSON.stringify(corpo);
+    const ts = String(Math.floor(Date.now() / 1000));
+    return { corpo: c, h: new Headers({ "X-Timestamp": ts, "X-Signature-256": `sha256=velha,${assinar(c, ts, seg)}` }) };
+  };
+
+  it("ao conectar se inscreve nos avisos (https), guarda o segredo cifrado e só aceita aviso assinado da própria loja", async () => {
+    const f = magaluFalsa();
+    await conectar(f);
+    const r = await prisma.integracaoMarketplace.findUniqueOrThrow({ where: { id: "MAGALU" } });
+    expect(f.inscricoes[0].webhook).toBe(`https://erp.exemplo.com.br/api/marketplaces/magalu/notificacoes/${r.webhookToken}`);
+    const ex = r.extras as Record<string, string>;
+    expect(ex.webhookSegredos).toMatch(/^v1:/);
+    expect(ex.webhookSegredos).not.toContain("whsec_teste");
+    expect(ex.webhookTopicos).toContain("orders_order");
+
+    f.pedidos.set("MGL-9", pedido("MGL-9"));
+    const certo = aviso({ topic: "orders_order", tenant_id: "ten-1", data: { status: "CREATION", params: { id: "MGL-9" }, resource: "/seller/v1/orders/MGL-9" } });
+    expect(await motor.receberNotificacao("MAGALU", "token-errado", certo.h, certo.corpo, { transporte: f.transporte })).toMatchObject({ status: 404 });
+    const falso = aviso({ topic: "orders_order", tenant_id: "ten-1", data: { params: { id: "MGL-9" } } }, "whsec_outro");
+    expect(await motor.receberNotificacao("MAGALU", r.webhookToken!, falso.h, falso.corpo, { transporte: f.transporte })).toMatchObject({ status: 401 });
+    expect(await prisma.venda.count()).toBe(0);
+    expect(await motor.receberNotificacao("MAGALU", r.webhookToken!, certo.h, certo.corpo, { transporte: f.transporte })).toMatchObject({ status: 200, etapa: "AGUARDANDO_LIBERACAO" });
+    expect(await prisma.venda.count()).toBe(1);
+
+    // aviso de entrega: acha o pedido pela entrega
+    f.pedidos.set("MGL-9", pedido("MGL-9", { entrega: "shipped" }));
+    const entrega = aviso({ topic: "orders_delivery", tenant_id: "ten-1", data: { params: { id: "d1" } } });
+    expect(await motor.receberNotificacao("MAGALU", r.webhookToken!, entrega.h, entrega.corpo, { transporte: f.transporte })).toMatchObject({ status: 200 });
+    const outra = aviso({ topic: "orders_order", tenant_id: "ten-2", data: { params: { id: "MGL-9" } } });
+    expect(await motor.receberNotificacao("MAGALU", r.webhookToken!, outra.h, outra.corpo, { transporte: f.transporte })).toMatchObject({ status: 200, ignorado: "outra loja" });
+  });
+
+  it("perguntas dos anúncios: entram sem nota e são respondidas daqui", async () => {
+    const f = magaluFalsa();
+    await conectar(f);
+    f.perguntas.push({ id: "q1", status: "WAITING_RESPONSE", question: { message: "Tem na cor preta?", when_at: "2026-12-10T12:00:00Z", owner: { name: "Ana" }, product: { sku: "3D-VASO" } } });
+    f.perguntas.push({ id: "q0", status: "APPROVED", question: { message: "Qual o tamanho?", when_at: "2026-12-09T12:00:00Z", owner: { name: "Bia" }, product: { sku: "3D-VASO" } }, answer: { message: "15 cm" } });
+    const res = await atend.sincronizarAtendimento("MAGALU", { transporte: f.transporte });
+    expect(res).toMatchObject({ avaliacoes: 2, erros: [] });
+    const q1 = await prisma.perguntaMarketplace.findFirstOrThrow({ where: { canal: "MAGALU", externoId: "q1" } });
+    expect(q1).toMatchObject({ status: "UNANSWERED", nota: null, anuncioId: "3D-VASO", texto: "Tem na cor preta?" });
+    expect(await prisma.perguntaMarketplace.findFirst({ where: { externoId: "q0" } })).toMatchObject({ status: "ANSWERED", resposta: "15 cm" });
+    await atend.responderAvaliacao(q1.id, "Temos sim!", "Luiz", { transporte: f.transporte });
+    expect(f.perguntas[0].answer?.message).toBe("Temos sim!");
+    expect(await prisma.perguntaMarketplace.findUniqueOrThrow({ where: { id: q1.id } })).toMatchObject({ status: "ANSWERED", respondidaPor: "Luiz" });
+  });
+
+  it("atendimento esperando o vendedor marca o pedido; a mensagem vai para o protocolo aberto; reembolso autorizado propõe a devolução", async () => {
+    const f = magaluFalsa();
+    await conectar(f);
+    f.pedidos.set("MGL-7", pedido("MGL-7"));
+    await motor.sincronizar("MAGALU", { transporte: f.transporte, agora: new Date("2026-12-06T12:00:00Z") });
+    const p = await prisma.pedidoMarketplace.findFirstOrThrow({ where: { canal: "MAGALU", externoId: "MGL-7" } });
+    expect(p.vendaId).toBeTruthy();
+    const t = { id: "tk-1", protocol: "PROT-1", closed: false, status: "waiting_seller", type: "exchange", reason: "defective_product", order: [{ code: "MGL-7", id: "uuid-MGL-7" }], created_at: "2026-12-08T10:00:00Z", updated_at: "2026-12-08T10:00:00Z" };
+    f.tickets.push(t);
+    await atend.sincronizarAtendimento("MAGALU", { transporte: f.transporte, agora: new Date("2026-12-09T12:00:00Z") });
+    expect((await prisma.pedidoMarketplace.findUniqueOrThrow({ where: { id: p.id } })).mensagensNaoLidas).toBe(1);
+    const dev = await prisma.reclamacaoMarketplace.findFirstOrThrow({ where: { canal: "MAGALU", externoId: "PROT-1" } });
+    expect(dev).toMatchObject({ pedidoExterno: "MGL-7", status: "opened", motivo: "produto com defeito", beneficiado: null });
+
+    await atend.enviarMensagem(p.id, "Vamos trocar, pode mandar de volta.", { transporte: f.transporte });
+    expect(f.mensagens[0]).toMatchObject({ ticket: "tk-1", corpo: { message: "Vamos trocar, pode mandar de volta.", destination: "customer" } });
+    expect((await prisma.pedidoMarketplace.findUniqueOrThrow({ where: { id: p.id } })).mensagensNaoLidas).toBe(0);
+
+    t.status = "refund_authorized";
+    t.updated_at = "2026-12-10T10:00:00Z";
+    await atend.sincronizarAtendimento("MAGALU", { transporte: f.transporte, agora: new Date("2026-12-10T12:00:00Z") });
+    const dev2 = await prisma.reclamacaoMarketplace.findUniqueOrThrow({ where: { id: dev.id } });
+    expect(dev2.beneficiado).toBe("complainant");
+    const pr = await atend.previaDevolucao(dev.id);
+    expect(pr).toMatchObject({ pode: true, modo: "CANCELAR" });
+
+    // sem protocolo aberto, a Magalu não deixa mandar mensagem
+    t.closed = true;
+    await expect(atend.enviarMensagem(p.id, "Oi", { transporte: f.transporte })).rejects.toThrow(/não tem atendimento aberto/);
   });
 });

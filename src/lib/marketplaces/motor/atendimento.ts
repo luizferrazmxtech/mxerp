@@ -12,7 +12,7 @@ import { adaptador } from "./registro";
 /**
  * Atendimento dos canais do motor:
  *  - chat com o comprador (onde a API deixa): conversas não lidas marcadas no pedido e responder daqui;
- *  - avaliações (onde a API deixa): ver e responder;
+ *  - avaliações ou perguntas dos anúncios (onde a API deixa): ver e responder;
  *  - devoluções e cancelamentos pedidos pelo comprador: o MXERP mostra o que o marketplace decidiu e PROPÕE a
  *    devolução da venda e o estorno. Nada é lançado (nem aceito no marketplace) sem alguém confirmar na tela.
  * O que chega de novo avisa no WhatsApp (MXChat) os números da configuração, uma vez só.
@@ -249,7 +249,7 @@ async function avisarNovidades(canal: CanalMotor, deps: DepsAtendimento) {
   ]);
   if (!avaliacoes.length && !pedidos.length && !devolucoes.length) return 0;
   const linhas = [`*${c.nome}*`];
-  if (avaliacoes.length) linhas.push("", `*${avaliacoes.length} avaliação(ões) nova(s):*`, ...avaliacoes.map((p) => `• ${p.nota ? `${"★".repeat(p.nota)}${"☆".repeat(5 - p.nota)} ` : ""}${p.texto ? `"${curto(p.texto, 120)}"` : ""}`));
+  if (avaliacoes.length) linhas.push("", `*${avaliacoes.length} ${c.recursos.perguntas ? "pergunta(s)" : "avaliação(ões)"} nova(s):*`, ...avaliacoes.map((p) => `• ${p.nota ? `${"★".repeat(p.nota)}${"☆".repeat(5 - p.nota)} ` : ""}${p.texto ? `"${curto(p.texto, 120)}"` : ""}`));
   if (pedidos.length) linhas.push("", `*Mensagem de comprador em ${pedidos.length} pedido(s):*`, ...pedidos.map((p) => `• pedido ${p.externoId}${p.compradorNome ? ` (${p.compradorNome})` : ""}: ${p.mensagensNaoLidas} não lida(s)`));
   if (devolucoes.length) linhas.push("", `*${devolucoes.length} devolução(ões) ou cancelamento(s):*`, ...devolucoes.map((d) => `• pedido ${d.pedidoExterno ?? "?"}: ${d.motivo ?? "sem motivo"} · ${statusDevolucao(d.etapa)}${reembolso(d) ? ": confirme a devolução no MXERP" : ""}`));
   linhas.push("", `Veja em Vendas › Marketplaces › ${c.nome} › Atendimento.`);

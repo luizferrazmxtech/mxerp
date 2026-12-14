@@ -1,9 +1,10 @@
+import { createHmac, timingSafeEqual } from "node:crypto";
 import type { IntegracaoMarketplace } from "@prisma/client";
-import { decifrar } from "@/lib/seguranca/segredos";
+import { cifrar, decifrar } from "@/lib/seguranca/segredos";
 import type { RespostaHttp, TransporteHttp } from "../mercadolivre";
 import {
-  MarketplaceError, json, type AdaptadorMarketplace, type AnuncioNorm, type AtributoNorm, type CategoriaNorm, type Conexao, type ItemNorm, type PedidoNorm, type PromocaoNorm,
-  type RepasseNorm, type Tokens,
+  MarketplaceError, json, type AdaptadorMarketplace, type AnuncioNorm, type AtributoNorm, type AvaliacaoNorm, type CategoriaNorm, type Conexao, type ConversaNorm,
+  type DevolucaoNorm, type ItemNorm, type PedidoNorm, type PromocaoNorm, type RepasseNorm, type Tokens,
 } from "../motor/adaptador";
 import { enderecoPublico, linkFoto } from "../motor/fotos";
 
@@ -22,17 +23,26 @@ import { enderecoPublico, linkFoto } from "../motor/fotos";
  *    estoque. As fotos vão por endereço: o MXERP gera um link assinado de cada foto (/api/marketplaces/foto/…), no
  *    mesmo domínio da URL de redirecionamento, e a Magalu baixa de lá.
  *  - Promoção = "Preço Promocional" (absolute_discount) de autosserviço, criada só para o SKU.
- *  - Sem webhook simples (os tópicos exigem inscrição por tópico e não dizem o pedido de forma estável): o MXERP
- *    busca de hora em hora.
+ *  - Perguntas dos anúncios (services.magalu.com /v0/questions): entram na aba de perguntas e são respondidas daqui.
+ *  - Atendimento (SAC, /seller/v0/tickets): o comprador abre um protocolo; o chat do MXERP mostra o pedido com
+ *    atendimento esperando o vendedor e manda a mensagem para esse protocolo. Protocolos de troca/devolução e de
+ *    cancelamento viram as devoluções da tela (reembolso autorizado = propõe a devolução da venda).
+ *  - Avisos (webhook v1): ao conectar, o MXERP se inscreve (PUT /v1/onboarding/signup) com o endereço https do ERP.
+ *    A Magalu devolve um segredo por inscrição, uma vez só (guardado cifrado); cada aviso vem assinado com
+ *    HMAC-SHA256("{X-Timestamp}.{corpo}") no cabeçalho X-Signature-256.
  */
 
 export const HOST_MAGALU = "https://api.magalu.com";
 export const ID_MAGALU = "https://id.magalu.com";
+/** perguntas e respostas ficam em outro endereço */
+export const SERVICOS_MAGALU = "https://services.magalu.com";
 export const ESCOPOS_MAGALU = [
   "open:order-order-seller:read", "open:order-delivery-seller:read", "open:order-invoice-seller:read",
   "open:portfolio-skus-seller:read", "open:portfolio-skus-seller:write", "open:portfolio-prices-seller:read", "open:portfolio-prices-seller:write",
   "open:portfolio-stocks-seller:read", "open:portfolio-stocks-seller:write", "open:order-financial-report-seller:read",
   "open:promotion-promotions-seller:read", "open:promotion-skus-seller:read",
+  "open:tickets-seller:read", "open:tickets-seller:write", "open:ticket-messages-seller:read", "open:ticket-messages-seller:write", "open:ticket-returns-seller:read",
+  "services:questions-seller:read", "services:questions-seller:write", "open:onboarding:write",
 ].join(" ");
 
 const n = (v: unknown) => { const x = Number(v ?? 0); return Number.isFinite(x) ? x : 0; };
@@ -65,7 +75,7 @@ async function chamar(c: Conexao, metodo: Metodo, caminho: string, query: Query 
     if (Array.isArray(v)) for (const x of v) q.append(k, x);
     else if (v !== undefined && v !== "") q.set(k, String(v));
   }
-  const url = `${c.extras.host || HOST_MAGALU}${caminho}${q.size ? `?${q}` : ""}`;
+  const url = `${/^https:\/\//.test(caminho) ? "" : c.extras.host || HOST_MAGALU}${caminho}${q.size ? `?${q}` : ""}`;
   const b = corpo === undefined ? null : JSON.stringify(corpo);
   const ir = async () => c.transporte(metodo, url, { Authorization: `Bearer ${await c.token()}`, Accept: "application/json", ...(b ? { "Content-Type": "application/json" } : {}) }, b);
   let resp = await ir();
@@ -157,7 +167,8 @@ export function traduzirPedidoMagalu(o: PedidoMagalu): PedidoNorm {
     externoId: o.code, situacaoExterna: [status, ...entregas.map((e) => e.status)].filter(Boolean).join("/"),
     situacao: cancelado ? "CANCELADO" : pago ? "PAGO" : "AGUARDANDO_PAGAMENTO",
     criadoEm: data(o.purchased_at ?? o.created_at) ?? new Date(), pagoEm: pago ? data(o.approved_at ?? o.purchased_at) : null,
-    comprador: { id: doc ?? o.customer?.email ?? null, apelido: null, nome: o.customer?.name?.trim() || null, documento: doc },
+    // id = código do pedido: é por ele que o atendimento (SAC) da Magalu liga a conversa ao pedido
+    comprador: { id: o.code, apelido: doc ?? o.customer?.email ?? null, nome: o.customer?.name?.trim() || null, documento: doc },
     itens, totalPago: o.amounts?.total != null ? arred(n(o.amounts.total) / (n(o.amounts.normalizer) || 100)) : null,
     recado: entregas.some((e) => (e.returns ?? []).length) ? "Tem pedido de devolução na Magalu" : null,
     motivoCancelamento: cancelado ? "cancelado na Magalu" : null, marcaHistorico: marca ? MARCAS[marca] : null, dados: o,
@@ -258,6 +269,75 @@ const palavras = (t: string) => [...new Set(t.normalize("NFD").replace(/[\u0300-
 
 const textoSimples = (t: string) => t.replace(/<[^>]+>/g, " ").replace(/[ \t]+/g, " ").trim();
 
+// ---------- perguntas (services.magalu.com)
+
+export type PerguntaMagalu = {
+  id: string; status?: string;
+  question?: { message?: string; when_at?: string; owner?: { name?: string } | null; product?: { sku?: string } | null } | null;
+  answer?: { message?: string; when_at?: string } | null;
+  subject?: { id?: string; extra?: { name?: string } | null } | null;
+};
+
+/** Pergunta da Magalu → item da aba de perguntas (sem nota; respondida quando já tem resposta). */
+export function traduzirPerguntaMagalu(q: PerguntaMagalu): AvaliacaoNorm {
+  return {
+    externoId: q.id, anuncioId: q.question?.product?.sku ?? q.subject?.id ?? "", texto: q.question?.message?.trim() ?? "", nota: null,
+    data: data(q.question?.when_at) ?? new Date(), comprador: q.question?.owner?.name ?? null, pedido: null, resposta: q.answer?.message?.trim() || null,
+  };
+}
+
+// ---------- atendimento (SAC)
+
+export type TicketMagalu = {
+  id: string; code?: string | null; protocol?: string | null; closed?: boolean; status?: string; type?: string; reason?: string | null;
+  order?: { code?: string; id?: string } | { code?: string; id?: string }[] | null; created_at?: string; updated_at?: string;
+};
+
+const pedidoDoTicket = (t: TicketMagalu) => um(t.order)?.code ?? null;
+const REEMBOLSO = new Set(["refund_authorized", "reversal_made", "waiting_refund_release"]);
+const MOTIVO: Record<string, string> = {
+  price_discrepancy: "preço diferente", incorrect_product: "produto errado", duplicated_order: "pedido duplicado", payment_issue: "problema no pagamento",
+  unavailability: "sem estoque", chargeback: "contestação no cartão", shipping_delay: "atraso no envio", delivery_delay: "atraso na entrega", damaged_parts: "produto avariado",
+  missing_parts: "faltam peças", defective_product: "produto com defeito", shipped_but_lost: "extraviado", held_at_customs: "retido na alfândega", better_price: "achou mais barato",
+  freight_discrepancy: "frete diferente", not_received: "não recebeu", shipping_address_issues: "problema no endereço", quality_concern: "qualidade",
+  change_of_mind: "desistiu da compra", customer_error: "erro do comprador", unexpected_circumstances: "imprevisto", missing_damaged_parts: "peças faltando ou avariadas",
+};
+
+/** Protocolo de troca/devolução ou cancelamento → devolução da tela. */
+export function devolucaoMagalu(t: TicketMagalu): DevolucaoNorm {
+  const st = t.status ?? "";
+  return {
+    externoId: t.protocol || t.id, pedidoExterno: pedidoDoTicket(t), tipo: t.type === "cancellation" ? "cancellation" : "return", situacao: st, aberta: !t.closed && st !== "closed",
+    reembolsada: REEMBOLSO.has(st), motivo: t.reason ? MOTIVO[t.reason] ?? t.reason : null, detalhe: t.protocol ? `Protocolo ${t.protocol}` : null, valor: null,
+    abertaEm: data(t.created_at) ?? new Date(), atualizadaEm: data(t.updated_at ?? t.created_at) ?? new Date(), dados: t,
+  };
+}
+
+// ---------- avisos (webhook v1)
+
+const TOPICOS_PEDIDO = new Set(["orders_order", "order_order", "orders"]);
+const TOPICOS_ENTREGA = new Set(["orders_delivery", "order_delivery", "deliveries"]);
+
+/** Confere X-Signature-256 ("sha256=<hex>", pode vir mais de uma, separadas por vírgula) com algum dos segredos. */
+export function assinaturaMagaluValida(segredos: string[], cabecalho: string, timestamp: string, corpo: string) {
+  const recebidas = cabecalho.split(",").map((x) => x.trim().replace(/^sha256=/, "")).filter(Boolean);
+  for (const seg of segredos) {
+    const esperado = Buffer.from(createHmac("sha256", seg).update(`${timestamp}.${corpo}`).digest("hex"));
+    for (const r of recebidas) {
+      const b = Buffer.from(r);
+      if (b.length === esperado.length && timingSafeEqual(b, esperado)) return true;
+    }
+  }
+  return false;
+}
+
+/** Segredos guardados (cifrados) na conexão. */
+const segredosWebhook = (r: IntegracaoMarketplace) => {
+  const g = String((r.extras as Record<string, unknown> | null)?.webhookSegredos ?? "");
+  if (!g) return [];
+  try { return decifrar(g).split(",").filter(Boolean); } catch { return []; }
+};
+
 // ---------- o adaptador
 
 export const adaptadorMagalu: AdaptadorMarketplace = {
@@ -286,7 +366,7 @@ export const adaptadorMagalu: AdaptadorMarketplace = {
     const id = me.seller?.id ?? me.tenant?.id;
     if (!id) throw new MarketplaceError("A Magalu não devolveu a loja autorizada: entre com a conta de vendedor e escolha a loja");
     if (me.channel?.id) c.extras.canalId = me.channel.id;
-    return { contaId: String(id), contaNome: me.seller?.name || `Loja ${id}`, extras: { canalId: me.channel?.id ?? "", tenantId: me.tenant?.id ?? "" } };
+    return { contaId: String(id), contaNome: me.seller?.name || `Loja ${id}`, extras: { canalId: me.channel?.id ?? "", tenantId: me.tenant?.id ?? "", ...(await inscreverAvisos(c)) } };
   },
 
   async pedidosAlterados(c, de, ate) {
@@ -296,7 +376,16 @@ export const adaptadorMagalu: AdaptadorMarketplace = {
 
   async pedidos(c, ids) {
     const out: PedidoNorm[] = [];
-    for (const id of ids) {
+    for (const x of ids) {
+      let id = x;
+      if (id.startsWith("entrega:")) {
+        // aviso de entrega: a entrega diz de qual pedido é
+        const e = await chamar(c, "GET", `/seller/v1/deliveries/${encodeURIComponent(id.slice(8))}`);
+        const o = json<{ order?: { code?: string; id?: string } }>(e)?.order;
+        if (e.status === 404 || !(o?.code || o?.id)) continue;
+        if (e.status !== 200) throw new MarketplaceError(`Magalu: entrega ${id.slice(8)} (HTTP ${e.status}): ${detalhe(e)}`);
+        id = (o.code || o.id)!;
+      }
       const resp = await chamar(c, "GET", `/seller/v1/orders/${encodeURIComponent(id)}`);
       if (resp.status === 404) continue;
       const j = json<PedidoMagalu>(resp);
@@ -444,7 +533,89 @@ export const adaptadorMagalu: AdaptadorMarketplace = {
     if (ap.status >= 300 && ap.status !== 400) throw new MarketplaceError(`Magalu: confirmar a saída da promoção (HTTP ${ap.status}): ${detalhe(ap)}`);
   },
 
-  notificacao() {
-    return null; // sem webhook: busca de hora em hora
+  async avaliacoes(c) {
+    // perguntas dos anúncios: as que esperam resposta e as últimas respondidas
+    const abertas = await todas<PerguntaMagalu>(c, `${SERVICOS_MAGALU}/v0/questions`, { status: "WAITING_RESPONSE" }, 10);
+    const respondidas = await todas<PerguntaMagalu>(c, `${SERVICOS_MAGALU}/v0/questions`, { status: "APPROVED" }, 1);
+    return [...abertas, ...respondidas].map(traduzirPerguntaMagalu);
+  },
+
+  async responderAvaliacao(c, externoId, texto) {
+    await ok(c, "POST", `${SERVICOS_MAGALU}/v0/questions/${encodeURIComponent(externoId)}/answer`, {}, {
+      external_id: `mxerp-${Date.now()}`, message: texto.slice(0, 2000), owner: { external_id: "mxerp", name: c.r.contaNome || "Vendedor" },
+    });
+  },
+
+  async conversas(c) {
+    const l = await todas<TicketMagalu>(c, "/seller/v0/tickets", { status: "waiting_seller" }, 10);
+    const porPedido = new Map<string, ConversaNorm>();
+    for (const t of l.filter((x) => !x.closed)) {
+      const p = pedidoDoTicket(t);
+      if (!p) continue;
+      const x = porPedido.get(p);
+      if (x) x.naoLidas++; else porPedido.set(p, { compradorId: p, naoLidas: 1, conversaId: t.id });
+    }
+    return [...porPedido.values()];
+  },
+
+  async enviarMensagem(c, pedido, texto) {
+    const l = await todas<TicketMagalu>(c, "/seller/v0/tickets", { order__code: pedido, _sort: "-updated_at" }, 1, 20);
+    const t = l.find((x) => !x.closed && x.status !== "closed");
+    if (!t) throw new MarketplaceError(`O pedido ${pedido} não tem atendimento aberto na Magalu: a Magalu só deixa mandar mensagem dentro de um atendimento (SAC) aberto pelo comprador`);
+    await ok(c, "POST", `/seller/v0/tickets/${encodeURIComponent(t.id)}/messages`, {}, {
+      message: texto.slice(0, 3000), destination: "customer", owner: { code: "mxerp", name: c.r.contaNome || "Vendedor" }, code: `mxerp-${Date.now()}`,
+    });
+  },
+
+  async devolucoes(c, de, ate) {
+    const out = new Map<string, DevolucaoNorm>();
+    for (const type of ["exchange", "cancellation"]) {
+      for (const t of await todas<TicketMagalu>(c, "/seller/v0/tickets", { type, updated_at_gte: de.toISOString(), updated_at_lte: ate.toISOString() }, 20)) {
+        const d = devolucaoMagalu(t);
+        out.set(d.externoId, d);
+      }
+    }
+    return [...out.values()];
+  },
+
+  notificacao(r, cabecalhos, corpoCru) {
+    const segredos = segredosWebhook(r);
+    if (segredos.length) {
+      const ts = cabecalhos.get("x-timestamp") ?? "";
+      const seg = Number(ts);
+      // assinatura e horário (até 15 minutos de diferença: protege contra aviso repetido)
+      if (!Number.isFinite(seg) || Math.abs(Date.now() / 1000 - seg) > 900) return null;
+      if (!assinaturaMagaluValida(segredos, cabecalhos.get("x-signature-256") ?? "", ts, corpoCru)) return null;
+    }
+    const j = (() => { try { return JSON.parse(corpoCru) as { topic?: string; tenant_id?: string; data?: { params?: { id?: string } } }; } catch { return null; } })();
+    if (!j) return null;
+    const tenant = String((r.extras as Record<string, unknown> | null)?.tenantId ?? "");
+    if (tenant && j.tenant_id && j.tenant_id !== tenant) return { outraLoja: true };
+    const topico = j.topic ?? "";
+    const id = j.data?.params?.id;
+    if (id && TOPICOS_PEDIDO.has(topico)) return { pedido: id };
+    if (id && TOPICOS_ENTREGA.has(topico)) return { pedido: `entrega:${id}` };
+    if (/ticket|question|chat/i.test(topico)) return { atendimento: true };
+    return { tipo: topico || "aviso" };
   },
 };
+
+/**
+ * Inscreve a loja nos avisos da Magalu (webhook v1, todos os tópicos que os escopos do app permitem) e devolve os
+ * segredos cifrados para guardar na conexão. Sem endereço https ou sem o escopo, segue sem avisos (busca de hora em hora).
+ */
+async function inscreverAvisos(c: Conexao): Promise<Record<string, string>> {
+  if (!c.r.webhookToken) return {};
+  let base: string;
+  try { base = await enderecoPublico(c.r.redirectUri); } catch { return {}; }
+  if (!base.startsWith("https://")) return { webhookErro: "o endereço do ERP não é https" };
+  const webhook = `${base}/api/marketplaces/magalu/notificacoes/${c.r.webhookToken}`;
+  const resp = await chamar(c, "PUT", "/v1/onboarding/signup", {}, { webhook, filter_by: {} });
+  if (resp.status < 200 || resp.status >= 300) return { webhookErro: `HTTP ${resp.status}: ${detalhe(resp).slice(0, 200)}` };
+  const subs = json<{ subscriptions?: { topic?: string; parameters?: { secret?: string } }[] }>(resp)?.subscriptions ?? [];
+  const segredos = [...new Set(subs.map((x) => x.parameters?.secret).filter((x): x is string => !!x))];
+  return {
+    webhookErro: "", webhookTopicos: subs.map((x) => x.topic).filter(Boolean).join(", "),
+    ...(segredos.length ? { webhookSegredos: cifrar(segredos.join(",")) } : {}),
+  };
+}
