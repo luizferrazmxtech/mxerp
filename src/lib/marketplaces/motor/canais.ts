@@ -32,7 +32,15 @@ export type InfoCanal = {
   /** nomes dos campos do app (o que o marketplace chama de client id e segredo) */
   credenciais: { id: string; idAjuda: string; segredo: string; extra?: { campo: string; rotulo: string; ajuda: string; obrigatorio?: boolean } };
   /** o que a API pública do marketplace deixa fazer */
-  recursos: { publicar: boolean; avaliacoes: boolean; chat: boolean; devolucoes: boolean; promocoes: boolean; repasseApi: boolean; visitas: boolean; webhook: boolean };
+  recursos: {
+    publicar: boolean; avaliacoes: boolean; chat: boolean; devolucoes: boolean; promocoes: boolean; repasseApi: boolean; visitas: boolean; webhook: boolean;
+    /** perguntas dos compradores nos anúncios (ficam na mesma aba das avaliações, sem nota) */
+    perguntas?: boolean;
+  };
+  /** o MXERP se inscreve nos avisos sozinho ao conectar (não precisa cadastrar o endereço no app) */
+  webhookAutomatico?: boolean;
+  /** explicação da aba Chat (como a conversa funciona neste marketplace) */
+  chatAjuda?: string;
   /** o marketplace não sugere categoria (só busca por nome): o lote não publica sozinho, só pelo Revisar */
   categoriaPorBusca?: boolean;
   /** como a loja é conectada: pelo link de autorização com volta para o ERP (padrão) ou colando um token gerado na central */
@@ -106,7 +114,9 @@ export const CANAIS: Record<CanalMotor, InfoCanal> = {
       id: "Client ID", idAjuda: "ID Magalu › Developers › seu app (client) › Client ID", segredo: "Client Secret",
       extra: { campo: "escopos", rotulo: "Escopos do app (opcional)", ajuda: "deixe em branco para usar os do MXERP; preencha só se o app foi criado com outros escopos (separados por espaço)" },
     },
-    recursos: { publicar: true, avaliacoes: false, chat: false, devolucoes: false, promocoes: true, repasseApi: true, visitas: false, webhook: false },
+    recursos: { publicar: true, avaliacoes: false, perguntas: true, chat: true, devolucoes: true, promocoes: true, repasseApi: true, visitas: false, webhook: true },
+    webhookAutomatico: true,
+    chatAjuda: "Na Magalu a conversa com o comprador acontece dentro de um atendimento (protocolo do SAC) aberto por ele. O pedido aparece aqui com mensagem não lida quando um atendimento está esperando você, e a sua mensagem vai para o atendimento aberto desse pedido. Sem atendimento aberto, a Magalu não deixa mandar mensagem.",
     // Comissão do Magalu varia por categoria e contrato (em média 14,8% a 16%) + R$ 5 por item a partir de R$ 10.
     // Ajuste pela tabela do seu contrato (Portal do Seller › Financeiro).
     faixasPadrao: [{ de: 0, pct: 16, fixa: 0 }, { de: 10, pct: 16, fixa: 5 }],
@@ -115,11 +125,11 @@ export const CANAIS: Record<CanalMotor, InfoCanal> = {
     categoriaPorBusca: true,
     limitacoes: [
       "Publicar: o Magalu não sugere categoria; o MXERP procura pelas palavras do título e você escolhe. O produto precisa de marca (campo extra \"Marca\"), foto, peso e, de preferência, medidas e EAN. As fotos vão por um link protegido do ERP. O anúncio novo passa pela análise do Magalu antes de aparecer.",
-      "Perguntas e chat com o comprador: a API existe, mas não liga a conversa ao pedido de forma segura. Responda pelo Portal do Seller.",
-      "Devoluções: aparecem no pedido (recado \"Tem pedido de devolução\") e descontadas no repasse; trate no Portal do Seller e, se precisar, lance a devolução da venda à mão.",
+      "Chat: a Magalu só deixa conversar dentro de um atendimento (SAC) aberto pelo comprador; não dá para começar uma conversa pelo pedido.",
+      "Devoluções: vêm dos atendimentos de troca/devolução e cancelamento. Aprovar, recusar e agendar a coleta é no Portal do Seller; quando a Magalu autoriza o reembolso, a confirmação da devolução da venda aparece aqui.",
       "Data do depósito: a Magalu não informa. O MXERP baixa a conta quando todas as transações do pedido ficam pagas ao vendedor, na data da última transação.",
-      "Avisos na hora: o MXERP busca pedidos e repasses de hora em hora.",
-      "Avaliações e visitas: a API não informa.",
+      "Avisos na hora: o MXERP se inscreve sozinho ao conectar (pedidos, entregas, atendimentos e perguntas), só com endereço https. Repasses continuam na busca de hora em hora.",
+      "Avaliações dos compradores e visitas dos anúncios: a API da Magalu não informa.",
     ],
   },
 };
@@ -144,7 +154,7 @@ export function atalhos(c: InfoCanal) {
     { href: `${b}/anuncios`, rotulo: "Anúncios", icone: "etiqueta" },
     ...(c.recursos.publicar ? [{ href: `${b}/publicar`, rotulo: "Publicar", icone: "mais" }] : []),
     { href: `${b}/custos`, rotulo: "Calculadora", icone: "caixa" },
-    ...(c.recursos.chat || c.recursos.devolucoes || c.recursos.avaliacoes ? [{ href: `${b}/atendimento`, rotulo: "Atendimento", icone: "atendimento" }] : []),
+    ...(c.recursos.chat || c.recursos.devolucoes || c.recursos.avaliacoes || c.recursos.perguntas ? [{ href: `${b}/atendimento`, rotulo: "Atendimento", icone: "atendimento" }] : []),
     ...(c.recursos.promocoes ? [{ href: `${b}/promocoes`, rotulo: "Promoções", icone: "percentual" }] : []),
     { href: b, rotulo: "Configuração", icone: "configuracoes" },
   ] as const;
@@ -204,5 +214,15 @@ export const STATUS_DEVOLUCAO: Record<string, string> = {
   RETURN_OR_REFUND_REQUEST_CANCEL: "Cancelada pelo comprador", RETURN_OR_REFUND_REQUEST_COMPLETE: "Reembolso concluído", AWAITING_BUYER_RESPONSE: "Aguardando o comprador",
   CANCELLATION_REQUEST_PENDING: "Cancelamento pedido", CANCELLATION_REQUEST_SUCCESS: "Cancelamento aceito", CANCELLATION_REQUEST_CANCEL: "Cancelamento desistido",
   CANCELLATION_REQUEST_COMPLETE: "Cancelamento concluído", CANCELLATION_REQUEST_REJECT: "Cancelamento recusado",
+  // Magalu (status do atendimento/SAC)
+  waiting_seller: "Esperando você", waiting_customer: "Esperando o comprador", waiting_marketplace: "Com a Magalu", waiting_return_info: "Esperando dados da devolução",
+  waiting_item_return: "Esperando o produto voltar", waiting_rating: "Esperando avaliação", waiting_banking_account: "Esperando conta do comprador",
+  waiting_customer_complement: "Esperando o comprador", waiting_rating_complement: "Esperando avaliação", waiting_customer_close_ticket: "Esperando o comprador encerrar",
+  refund_authorized: "Reembolso autorizado", validating_bank_account: "Conferindo conta do comprador", refund_denied: "Reembolso negado",
+  waiting_seller_pickup: "Esperando você coletar", seller_already_pickedup: "Coletado por você", waiting_picked_up: "Esperando coleta", closed: "Encerrado",
+  waiting_partner_receive_collected_product: "Produto coletado a caminho", reversal_made: "Estorno feito", waiting_pickup: "Esperando coleta",
+  waiting_checklist: "Esperando conferência", waiting_pickup_schedule: "Esperando agendar a coleta", waiting_to_complete_the_checklist: "Esperando conferência",
+  failed_to_identify_reverse: "Devolução não identificada", validating_return_invoice: "Conferindo nota de devolução", valid_return_invoice: "Nota de devolução válida",
+  waiting_refund_release: "Reembolso em liberação", waiting_confirmation_collection_schedule: "Esperando confirmar a coleta", failed_collection_schedule: "Falha ao agendar a coleta",
 };
 export const statusDevolucao = (s: string) => STATUS_DEVOLUCAO[s] ?? s;

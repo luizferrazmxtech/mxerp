@@ -48,7 +48,10 @@ export default async function ConfigCanal({ params, searchParams }: { params: Pr
       <FormCanal c={c} admin={u.papel === "ADMIN"} urlCallback={`${origem}/api/marketplaces/${info.slug}/callback`}
         empresas={empresas.map((e) => ({ id: e.id, nome: nomeLoja(e) }))} contas={contas} situacoes={situacoes} formas={formas} />
       <div className="mb-3 rounded border border-sky-200 bg-sky-50 px-3 py-2 text-[13px] text-sky-900">
-        {info.recursos.webhook ? <>
+        {info.webhookAutomatico ? <>
+          <b>Avisos na hora:</b> ao conectar, o MXERP se inscreve sozinho nos avisos {doCanal(info)} (o endereço do ERP precisa ser https). Assim o pedido entra na hora;
+          os repasses continuam na busca de hora em hora.
+        </> : info.recursos.webhook ? <>
           <b>Avisos na hora (opcional):</b> no app, em Webhooks, cadastre o endereço
           {urlAviso ? <> <span className="break-all font-mono text-[12px]">{urlAviso}</span></> : " que aparece aqui depois de salvar"} e ligue as mudanças de pedido, devolução e mensagem.
           Assim o pedido entra na hora; sem isso, entra na busca de hora em hora.

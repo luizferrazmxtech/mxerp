@@ -17,15 +17,24 @@ Usa o mesmo motor do TikTok Shop e da Amazon (`src/lib/marketplaces/motor`), com
   redirecionamento precisa ser o endereço https do ERP. O anúncio passa pela análise do Magalu antes de aparecer.
   O lote não publica no Magalu sozinho, porque a categoria precisa ser escolhida.
 - **Promoções**: "Preço Promocional" de autosserviço por SKU, com data de início e fim e a margem simulada antes de criar.
+- **Perguntas dos anúncios** (Atendimento › Perguntas): entram de hora em hora (ou na hora, pelo aviso), com aviso no
+  WhatsApp, e são respondidas daqui. A resposta passa pela moderação da Magalu.
+- **Chat**: na Magalu a conversa acontece dentro de um atendimento (SAC) aberto pelo comprador. O pedido aparece com
+  mensagem não lida quando há atendimento esperando você, e a mensagem enviada daqui vai para esse atendimento.
+- **Devoluções e cancelamentos**: vêm dos atendimentos de troca/devolução e de cancelamento. Quando a Magalu autoriza o
+  reembolso, a tela propõe cancelar a venda (antes do repasse) ou lançar a devolução e o estorno, só com confirmação.
+- **Avisos na hora**: ao conectar, o MXERP se inscreve nos avisos da Magalu (webhook v1) com o endereço
+  `https://…/api/marketplaces/magalu/notificacoes/<token>`. Cada aviso vem assinado (HMAC-SHA256) e é conferido com o
+  segredo que a Magalu devolve na inscrição (guardado cifrado). Pedido e entrega entram na hora; atendimento e
+  pergunta disparam a atualização do atendimento.
 
 ## O que fica de fora
 
-- Perguntas e chat: a API existe, mas não liga a conversa ao pedido de forma segura. Responda no Portal do Seller.
-- Devoluções: o pedido mostra o recado "Tem pedido de devolução" e o valor sai descontado no repasse. Trate no Portal do
-  Seller e, se precisar, lance a devolução da venda à mão.
+- Chat: só dentro de um atendimento aberto pelo comprador; não dá para começar conversa pelo pedido.
+- Devoluções: aprovar, recusar e agendar a coleta é no Portal do Seller (aqui só o lançamento no MXERP).
 - Data do depósito: a Magalu não informa; vale a data da última transação paga do pedido.
-- Avisos na hora (webhook): não usados. O MXERP busca pedidos e repasses de hora em hora.
-- Avaliações e visitas: a API não informa.
+- Avisos na hora: precisam do endereço https do ERP. Repasses continuam na busca de hora em hora.
+- Avaliações dos compradores e visitas dos anúncios: a API não informa.
 - NF-e e etiqueta continuam manuais.
 
 ## 1. Criar o app (uma vez)
@@ -47,7 +56,7 @@ A Magalu não tem tela para criar o app: é pelo programa `idm` (ID Magalu), rod
      --privacy-term "https://erp.mxtech.inf.br" \
      --redirect-uris "https://erp.mxtech.inf.br/api/marketplaces/magalu/callback" \
      --audience "https://api.magalu.com https://services.magalu.com" \
-     --scopes "open:order-order-seller:read open:order-delivery-seller:read open:order-invoice-seller:read open:portfolio-skus-seller:read open:portfolio-skus-seller:write open:portfolio-prices-seller:read open:portfolio-prices-seller:write open:portfolio-stocks-seller:read open:portfolio-stocks-seller:write open:order-financial-report-seller:read open:promotion-promotions-seller:read open:promotion-skus-seller:read"
+     --scopes "open:order-order-seller:read open:order-delivery-seller:read open:order-invoice-seller:read open:portfolio-skus-seller:read open:portfolio-skus-seller:write open:portfolio-prices-seller:read open:portfolio-prices-seller:write open:portfolio-stocks-seller:read open:portfolio-stocks-seller:write open:order-financial-report-seller:read open:promotion-promotions-seller:read open:promotion-skus-seller:read open:tickets-seller:read open:tickets-seller:write open:ticket-messages-seller:read open:ticket-messages-seller:write open:ticket-returns-seller:read services:questions-seller:read services:questions-seller:write open:onboarding:write"
    ```
 
    Se o `idm` recusar algum escopo, rode `./idm scopes list` (ou `./idm --help`), tire o que não existir e anote os
@@ -67,3 +76,10 @@ tela de Promoções mostrar "sem permissão", veja na lista de escopos do `idm` 
    para o MXERP com a loja conectada.
 3. Ajuste a comissão (faixas) pela tabela do seu contrato e os dias até o repasse.
 4. Em **Anúncios**, clique em Importar e ligue os anúncios que não casaram pelo SKU.
+
+## Já tinha conectado antes das perguntas e do atendimento?
+
+O app precisa dos escopos novos (atendimento, mensagens, devoluções, perguntas e `open:onboarding:write` para os
+avisos). Inclua no app pelo `idm` (mesmo comando de criar, com `update` no lugar de `create`, ou pela ajuda do `idm`),
+deixe o campo "Escopos do app" em branco (ou atualize, se preencheu) e clique em **Conectar** de novo: é na conexão
+que o MXERP se inscreve nos avisos.
