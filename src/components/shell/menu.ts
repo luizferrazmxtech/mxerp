@@ -24,6 +24,7 @@ export const MENU: ItemMenu[] = [
   },
   {
     rotulo: "Itens", icone: "itens", filhos: [
+      { rotulo: "Veículos", href: "/veiculos", icone: "veiculo" },
       { rotulo: "Produtos", href: "/produtos", icone: "produtos" },
       { rotulo: "Serviços", href: "/servicos", icone: "servicos" },
       {
@@ -251,6 +252,7 @@ export const MODULOS: { prefixo: string; rotulo: string; cor: string; icone: str
   { prefixo: "/fornecedores", rotulo: "Cadastros", cor: "#5b6573", icone: "cadastros" },
   { prefixo: "/servicos", rotulo: "Itens", cor: "#5b6573", icone: "itens" },
   { prefixo: "/produtos", rotulo: "Itens", cor: "#5b6573", icone: "itens" },
+  { prefixo: "/veiculos", rotulo: "Itens", cor: "#5b6573", icone: "itens" },
   { prefixo: "/etiquetas", rotulo: "Itens", cor: "#5b6573", icone: "itens" },
   { prefixo: "/valores-venda", rotulo: "Itens", cor: "#5b6573", icone: "itens" },
   { prefixo: "/grupos-produtos", rotulo: "Itens", cor: "#5b6573", icone: "itens" },
@@ -267,11 +269,14 @@ export const MODULOS: { prefixo: string; rotulo: string; cor: string; icone: str
 /** Telas da venda balcão: somem do menu na empresa que não faz venda balcão (Caixas fica se sobrou um caixa aberto). */
 const SO_BALCAO = new Set(["/vendas/balcao", "/vendas/caixas"]);
 
-export function menuDoPapel(papel: PapelUsuario, acoes?: ReadonlySet<string>, opcoes?: { balcao?: boolean; caixaAberto?: boolean }): ItemMenu[] {
+/** Telas do segmento loja de veículos: só aparecem com a empresa (CNPJ) marcada com esse segmento. */
+const SO_VEICULOS = new Set(["/veiculos"]);
+
+export function menuDoPapel(papel: PapelUsuario, acoes?: ReadonlySet<string>, opcoes?: { balcao?: boolean; caixaAberto?: boolean; veiculos?: boolean }): ItemMenu[] {
   const semBalcao = opcoes?.balcao === false;
-  const menu = !semBalcao ? MENU : MENU.map((g) => ({
+  const menu = MENU.map((g) => ({
     ...g,
-    filhos: g.filhos?.filter((f) => !SO_BALCAO.has(f.href) || (f.href === "/vendas/caixas" && opcoes?.caixaAberto)),
+    filhos: g.filhos?.filter((f) => (!semBalcao || !SO_BALCAO.has(f.href) || (f.href === "/vendas/caixas" && opcoes?.caixaAberto)) && (opcoes?.veiculos || !SO_VEICULOS.has(f.href))),
   }));
   return menu.map((g) => ({
     ...g,

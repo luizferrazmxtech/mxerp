@@ -13,6 +13,8 @@ import type { LinhaEstoque } from "@/lib/estoque/consultas";
 import AbasVerticais, { Ajuda, Fotos, LinhaToggle, SimNao } from "./AbasVerticais";
 import BuscaFornecedor from "./BuscaFornecedor";
 import VariacoesProduto from "./VariacoesProduto";
+import AbaVeiculo from "@/components/veiculos/AbaVeiculo";
+import { nomeSugerido } from "@/lib/veiculos/tipos";
 
 export type InicialProduto = DadosProduto & { id?: string; fotos: string[] };
 type Opcoes = {
@@ -21,8 +23,11 @@ type Opcoes = {
   depositos: { id: string; nome: string; quantidade: number }[]; lojas: { id: string; nome: string; cnpj: string }[];
   campos: { id: string; nome: string }[];
   grades: { id: string; nome: string; variacoes: string[] }[];
+  /** loja de veículos (segmento da empresa atual): mostra a aba Veículo */
+  veiculos?: boolean;
 };
 
+const ABA_VEICULO = { chave: "veiculo", titulo: "Veículo", sub: "Placa, chassi, ano, km e opcionais", icone: "veiculo" };
 const ABAS = [
   { chave: "dados", titulo: "Dados", sub: "Nome, códigos e configurações", icone: "editar" },
   { chave: "detalhes", titulo: "Detalhes", sub: "Pesos, dimensões e campos extras", icone: "detalhes" },
@@ -43,7 +48,9 @@ export default function FormProduto({ inicial, op, abaInicial, voltar }: {
   voltar?: string;
 }) {
   const [d, setD] = useState(inicial);
-  const [aba, setAba] = useState(abaInicial && ABAS.some((a) => a.chave === abaInicial) ? abaInicial : "dados");
+  // loja de veículos (ou produto que já é veículo): aba Veículo logo depois de Dados
+  const abas = op.veiculos || inicial.veiculo ? [ABAS[0], ABA_VEICULO, ...ABAS.slice(1)] : ABAS;
+  const [aba, setAba] = useState(abaInicial && abas.some((a) => a.chave === abaInicial) ? abaInicial : "dados");
   const [estado, , pendente, formAcao] = useFormAcao<Resultado>(salvarProdutoForm, null);
   const [removidas, setRemovidas] = useState<string[]>([]);
   const set = <K extends keyof InicialProduto>(k: K, v: InicialProduto[K]) => setD((x) => ({ ...x, [k]: v }));
@@ -58,7 +65,7 @@ export default function FormProduto({ inicial, op, abaInicial, voltar }: {
       <input type="hidden" name="ordemFotos" value={d.fotos.join(",")} />
       {removidas.map((r) => <input key={r} type="hidden" name="removerFoto" value={r} />)}
       <div className="grid gap-4 lg:grid-cols-[230px_1fr]">
-        <div><AbasVerticais abas={ABAS} ativa={aba} onTrocar={setAba} /></div>
+        <div><AbasVerticais abas={abas} ativa={aba} onTrocar={setAba} /></div>
         <div>
           {/* ------------------------------ Dados */}
           <div hidden={aba !== "dados"}>
@@ -127,6 +134,19 @@ export default function FormProduto({ inicial, op, abaInicial, voltar }: {
               <datalist id="unidades">{op.unidades.map((u) => <option key={u.sigla} value={u.sigla}>{u.nome}</option>)}</datalist>
             </Bloco>
           </div>
+
+          {/* ------------------------------ Veículo (loja de veículos) */}
+          {abas.includes(ABA_VEICULO) && (
+            <div hidden={aba !== "veiculo"}>
+              <AbaVeiculo valor={d.veiculo} nome={d.nome} onNome={(n) => set("nome", n)}
+                onChange={(v) => setD((x) => ({
+                  ...x, veiculo: v,
+                  // nome em branco (ou ainda o sugerido): acompanha marca, modelo, ano, cor e placa
+                  ...(v && (!x.nome.trim() || (x.veiculo && x.nome === nomeSugerido(x.veiculo))) ? { nome: nomeSugerido(v) } : {}),
+                  ...(v ? { controlaEstoque: true, possuiVariacoes: false, possuiComposicao: false, unidade: x.unidade || "UN" } : {}),
+                }))} />
+            </div>
+          )}
 
           {/* ------------------------------ Detalhes */}
           <div hidden={aba !== "detalhes"}>
@@ -255,6 +275,9 @@ export default function FormProduto({ inicial, op, abaInicial, voltar }: {
                 <Campo rotulo="CSOSN (Simples)"><input className="campo" value={d.csosn} onChange={(e) => set("csosn", e.target.value)} placeholder="102" /></Campo>
                 <Campo rotulo="CST ICMS"><input className="campo" value={d.cstIcms} onChange={(e) => set("cstIcms", e.target.value)} /></Campo>
                 <Campo rotulo="Alíquota ICMS (%)"><input className="campo text-right" value={d.aliquotaIcms} onChange={(e) => set("aliquotaIcms", e.target.value)} /></Campo>
+                {(d.cstIcms.trim() === "20" || !!d.reducaoBcIcms) && (
+                  <Campo rotulo="Redução da base do ICMS (%)"><input className="campo text-right" value={d.reducaoBcIcms ?? ""} onChange={(e) => set("reducaoBcIcms", e.target.value)} placeholder="Ex.: 95" /></Campo>
+                )}
                 <Campo rotulo="CST PIS"><input className="campo" value={d.cstPis} onChange={(e) => set("cstPis", e.target.value)} /></Campo>
                 <Campo rotulo="CST COFINS"><input className="campo" value={d.cstCofins} onChange={(e) => set("cstCofins", e.target.value)} /></Campo>
                 <Campo rotulo="cClassTrib (IBS/CBS)"><input className="campo" value={d.cClassTrib} onChange={(e) => set("cClassTrib", e.target.value)} /></Campo>

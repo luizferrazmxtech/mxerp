@@ -42,6 +42,8 @@ model Empresa {
   vendaBalcao         Boolean          @default(true)
   /// vende produtos; false (empresa só de serviços): produtos sem a marca desta empresa não aparecem e não entram em venda, OS, orçamento ou PDV
   vendeProdutos       Boolean          @default(true)
+  /// personalização por segmento desta empresa (CNPJ): "" = padrão; "VEICULOS" = loja de veículos (tela Veículos, aba Veículo no produto, dados do veículo na NF-e)
+  segmento            String           @default("")
   // certificado A1 desta empresa (cada CNPJ tem o seu): .pfx e senha cifrados com a CHAVE_SEGREDOS do servidor
   certificadoPfx      String?
   certificadoSenha    String?
@@ -583,6 +585,8 @@ model Produto {
   cstPis               String?
   cstCofins            String?
   cClassTrib           String? // IBS/CBS (reforma tributária)
+  /// CST 20 (regime normal): % de redução da base do ICMS (ex.: 95 = base de 5% na revenda de veículo usado em SP)
+  reducaoBcIcms        Decimal?      @db.Decimal(7, 4)
   /// ICMS-ST retido na última compra, por unidade do produto (vBCSTRet, pST, vICMSSubstituto, vICMSSTRet, data, chave); vai na NF-e com CSOSN 500/CST 60
   stRetido             Json?
   ativo                Boolean       @default(true)
@@ -607,6 +611,7 @@ model Produto {
   fornecedores        ItemFornecedor[]
   historico           HistoricoValor[]
   anunciosMarketplace AnuncioMarketplace[]
+  veiculo             Veiculo?
 
   @@index([nome])
   @@index([paiId])
@@ -3097,4 +3102,55 @@ model TentativaLogin {
   chave String   @id
   n     Int
   ate   DateTime
+}
+
+/// Veículo da loja de veículos (Empresa.segmento = "VEICULOS"): cada veículo é um produto de estoque unitário (quantidade 1).
+/// Os campos tpOp…tpRest são os do grupo veicProd da NF-e (só veículo novo); no usado, chassi/RENAVAM/placa vão nas informações do item.
+model Veiculo {
+  id            String    @id @default(cuid())
+  produtoId     String    @unique
+  produto       Produto   @relation(fields: [produtoId], references: [id], onDelete: Cascade)
+  condicao      String    @default("USADO") // NOVO | SEMINOVO | USADO
+  tipo          String    @default("AUTOMOVEL") // AUTOMOVEL | MOTOCICLETA | CAMINHONETE | UTILITARIO | CAMINHAO | OUTRO
+  marca         String?
+  modelo        String?
+  versao        String?
+  anoFabricacao Int?
+  anoModelo     Int?
+  placa         String?
+  chassi        String?
+  renavam       String?
+  cor           String?
+  corDenatran   String? // 01 Amarela … 16 Fantasia (tabela do DENATRAN)
+  combustivel   String? // tpComb da NF-e (01 álcool, 02 gasolina, 03 diesel, 16 flex…)
+  km            Int?
+  cambio        String? // MANUAL | AUTOMATICO | AUTOMATIZADO | CVT
+  portas        Int?
+  numeroMotor   String?
+  potencia      String? // CV
+  cilindradas   String? // cc
+  lotacao       Int?
+  opcionais     String[]  @default([])
+  observacoes   String?
+  codigoFipe    String?
+  valorFipe     Decimal?  @db.Decimal(14, 2)
+  dataEntrada   DateTime?
+  // grupo veicProd (veículo novo)
+  tpOp          String    @default("0") // 1 concessionária, 2 faturamento direto, 3 venda direta, 0 outros
+  codigoCor     String? // cCor: código da cor na montadora
+  tpPint        String? // tipo de pintura (S sólida, M metálica, P perolizada, F fosca…)
+  tpVeic        String? // tipo de veículo (tabela RENAVAM)
+  espVeic       String? // espécie (tabela RENAVAM)
+  condVin       String    @default("N") // VIN: R remarcado, N normal
+  condVeic      String    @default("1") // 1 acabado, 2 inacabado, 3 semiacabado
+  cMod          String? // código marca/modelo (tabela RENAVAM)
+  cmt           Decimal?  @db.Decimal(10, 4) // capacidade máxima de tração (t)
+  distEixos     String? // distância entre eixos
+  numeroSerie   String?
+  tpRest        String    @default("0") // restrição: 0 não há, 1 alienação fiduciária, 2 arrendamento, 3 reserva de domínio, 4 penhor, 9 outras
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([placa])
+  @@index([chassi])
 }

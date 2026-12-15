@@ -162,6 +162,18 @@ describe("emissão a partir da venda", () => {
     expect(n.xml).toContain("<CSOSN>500</CSOSN><vBCSTRet>60.00</vBCSTRet><pST>18.0000</pST><vICMSSubstituto>6.00</vICMSSubstituto><vICMSSTRet>4.80</vICMSSTRet>");
   });
 
+  it("loja de veículos: usado leva placa/chassi no item; 0 km não sai em NFC-e", async () => {
+    await prisma.veiculo.create({ data: { produtoId: prod, condicao: "USADO", marca: "Fiat", modelo: "Uno", anoFabricacao: 2015, anoModelo: 2016, placa: "ABC1234", chassi: "9BD15822AG6123456", renavam: "00639884962" } });
+    const v = await vendas.vendaBalcao({ itens: [{ produtoId: prod, quantidade: 1 }], pagamentos: [{ formaPagamentoId: dinheiro, valor: 39 }] });
+    const n = await fiscal.emitirNotaVenda(v.id, 65, { cert, transporte: autoriza });
+    expect(n.status).toBe("AUTORIZADA");
+    expect(xsdProc(n.xml!)).toBe("ok");
+    expect(n.xml).toContain("<infAdProd>Marca/modelo: Fiat Uno | Ano fab/mod: 2015/2016 | Placa: ABC-1234 | Chassi: 9BD15822AG6123456 | RENAVAM: 00639884962</infAdProd>");
+    await prisma.veiculo.update({ where: { produtoId: prod }, data: { condicao: "NOVO" } });
+    const v2 = await vendas.vendaBalcao({ itens: [{ produtoId: prod, quantidade: 1 }], pagamentos: [{ formaPagamentoId: dinheiro, valor: 39 }] });
+    await expect(fiscal.emitirNotaVenda(v2.id, 65, { cert, transporte: autoriza })).rejects.toThrow(/0 km.*NF-e/);
+  });
+
   it("cancela nota autorizada", async () => {
     const v = await vendas.vendaBalcao({ itens: [{ produtoId: prod, quantidade: 1 }], pagamentos: [{ formaPagamentoId: dinheiro, valor: 39 }] });
     const n = await fiscal.emitirNotaVenda(v.id, 65, { cert, transporte: autoriza });

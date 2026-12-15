@@ -6,6 +6,7 @@ import { localDaLoja } from "@/lib/estoque/entrada";
 import { proximoNumero } from "@/lib/sequencia";
 import { lerNumero, lucroDe, type DadosProduto } from "./tipos";
 import { nomeProdutoVariacao, nomeVariacao } from "./variacoes";
+import { lerVeiculo, salvarVeiculo } from "@/lib/veiculos/veiculos";
 
 export * from "./tipos";
 
@@ -25,7 +26,9 @@ export async function gerarCodigoProduto() {
 
 /** Cria ou altera um produto com todas as abas do formulário. */
 export async function salvarProduto(d: DadosProduto, usuarioId: string | null, id?: string) {
-  if (!d.nome.trim()) throw new Error("Informe o nome do produto");
+  if (!d.nome.trim()) throw new Error(d.veiculo ? "Informe o nome do veículo (aba Dados) ou preencha marca e modelo" : "Informe o nome do produto");
+  // veículo sem código: o próximo número (a placa e o chassi é que identificam)
+  if (d.veiculo && !d.codigo.trim()) d = { ...d, codigo: await gerarCodigoProduto() };
   if (!d.codigo.trim()) throw new Error("Informe o código interno");
   if (!d.unidade.trim()) throw new Error("Informe a unidade de medida");
   // sem empresa cadastrada (instalação nova) não há loja para marcar: vazio = todas as lojas
@@ -37,6 +40,12 @@ export async function salvarProduto(d: DadosProduto, usuarioId: string | null, i
   if (d.possuiVariacoes && d.possuiComposicao) throw new Error("Produto com variações não pode ser kit (composição)");
   if (d.possuiVariacoes && !d.variacoes.length) throw new Error("Escolha as grades e gere as variações do produto (aba Dados)");
   if (id && (await prisma.produto.findUnique({ where: { id }, select: { paiId: true } }))?.paiId) throw new Error("Esta é uma variação: edite pelo produto principal");
+  if (d.veiculo) {
+    // veículo é item único de estoque: sem variações nem composição
+    if (d.possuiVariacoes || d.possuiComposicao) throw new Error("Veículo não tem variações nem composição: cada veículo é um cadastro");
+    lerVeiculo(d.veiculo); // confere placa, chassi, RENAVAM e anos antes de gravar
+    if ((lerNumero(d.quantidadeInicial) ?? 0) > 1) throw new Error("Veículo é unitário: a quantidade inicial é 1");
+  }
   const codigo = d.codigo.trim();
   const outro = await prisma.produto.findUnique({ where: { codigo }, select: { id: true } });
   if (outro && outro.id !== id) throw new Error(`Já existe produto com o código ${codigo}`);
@@ -65,7 +74,9 @@ export async function salvarProduto(d: DadosProduto, usuarioId: string | null, i
     produtoEspecifico: d.produtoEspecifico && d.produtoEspecifico !== "Não usar" ? d.produtoEspecifico : null,
     cfopInterno: t(d.cfopInterno), cfopExterno: t(d.cfopExterno), csosn: t(d.csosn), cstIcms: t(d.cstIcms), aliquotaIcms: D(lerNumero(d.aliquotaIcms)),
     cstPis: t(d.cstPis), cstCofins: t(d.cstCofins), cClassTrib: t(d.cClassTrib), lojas: d.lojas,
+    reducaoBcIcms: D(lerNumero(d.reducaoBcIcms)),
   };
+  if (d.veiculo) dados.controlaEstoque = true;
   const filhos = {
     valores: { create: valores.map((v) => ({ tipoValorId: v.tipoValorId, lucroUtilizado: D(lerNumero(v.lucroUtilizado) ?? 0)!, valor: D(lerNumero(v.valor) ?? 0)!, ativo: v.ativo })) },
     fornecedores: { create: d.fornecedores.filter((f) => f.fornecedorId).map((f) => ({ fornecedorId: f.fornecedorId, codigo: t(f.codigo) })) },
@@ -96,6 +107,8 @@ export async function salvarProduto(d: DadosProduto, usuarioId: string | null, i
       await tx.produtoComponente.deleteMany({ where: { produtoId: id } });
       const p = await tx.produto.update({ where: { id }, data: { ...dados, ...filhos } });
       await salvarVariacoes(tx, p.id, d, dados, valores, tipos, usuarioId, Number(antes.custo) !== Number(dados.custo));
+      // o formulário só manda `veiculo` na loja de veículos (ou se o produto já é veículo); ausente = não mexe
+      if (d.veiculo !== undefined) await salvarVeiculo(tx, p.id, d.veiculo);
       return p;
     }
     const p = await tx.produto.create({ data: { ...dados, ...filhos, criadoPorId: usuarioId } });
@@ -104,8 +117,11 @@ export async function salvarProduto(d: DadosProduto, usuarioId: string | null, i
       { produtoId: p.id, campo: "Valor de custo", anterior: 0, novo: custo, usuarioId },
       ...valores.map((v) => ({ produtoId: p.id, campo: tipos.find((x) => x.id === v.tipoValorId)!.nome, anterior: 0, novo: lerNumero(v.valor) ?? 0, usuarioId })),
     ] });
+    if (d.veiculo) await salvarVeiculo(tx, p.id, d.veiculo);
     const qtd = lerNumero(d.quantidadeInicial) ?? 0;
     if (qtd > 0 && dados.controlaEstoque && !d.possuiVariacoes) {
+      // veículo sem local escolhido: o estoque de entrada padrão da loja
+      if (!dados.localPadraoId && d.veiculo) dados.localPadraoId = await localDaLoja(tx, null);
       if (!dados.localPadraoId) throw new Error("Escolha o local (prateleira) para a quantidade inicial");
       await entrada(tx, { produtoId: p.id, localId: dados.localPadraoId, quantidade: qtd, custoUnit: custo, origemTipo: "IMPLANTACAO", observacao: "Estoque inicial no cadastro", usuarioId: usuarioId ?? undefined });
     }

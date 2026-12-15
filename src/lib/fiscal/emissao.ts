@@ -12,6 +12,7 @@ import { certificadoDaEmpresa, conferirTls, NaoEnviadoError, type Certificado } 
 import { codigoIbge, completarEndereco } from "@/lib/cadastros/municipio";
 import { empresaDoDocumento } from "@/lib/empresa/atual";
 import { codigoNumerico } from "./chave";
+import { ehNovo, infAdProdVeiculo, veicProdDe } from "@/lib/veiculos/veiculos";
 import { incluirInfNFeSupl, montarNfe, qrCodeNfce, type DadosNota, type Destinatario, type ItemNota, type PagamentoNota } from "./nfe";
 import { ClienteSefaz, montarProc, type Transporte } from "./sefaz";
 import { ClienteNfse, assinarDps, montarDps, type TransporteRest } from "./nfse";
@@ -90,7 +91,8 @@ type ItemOrigem = {
   quantidade: unknown; valorUnit: unknown; desconto: unknown;
   /** item avulso: descrição digitada (sem cadastro de produto) */
   descricao?: string | null;
-  produto: { id?: string; codigo: string; gtin: string | null; nome: string; ncm: string | null; cest: string | null; unidade: string; origem: number; cfopInterno: string | null; cfopExterno: string | null; csosn: string | null; cstIcms: string | null; aliquotaIcms: unknown; cstPis: string | null; cstCofins: string | null };
+  produto: { id?: string; codigo: string; gtin: string | null; nome: string; ncm: string | null; cest: string | null; unidade: string; origem: number; cfopInterno: string | null; cfopExterno: string | null; csosn: string | null; cstIcms: string | null; aliquotaIcms: unknown; cstPis: string | null; cstCofins: string | null;
+    reducaoBcIcms?: unknown; produtoEspecifico?: string | null; pesoLiquido?: unknown; pesoBruto?: unknown };
 };
 
 function itensDe(itens: ItemOrigem[], interestadual: boolean): ItemNota[] {
@@ -105,7 +107,29 @@ function itensDe(itens: ItemOrigem[], interestadual: boolean): ItemNota[] {
     origem: i.produto.origem, csosn: i.produto.csosn, cstIcms: i.produto.cstIcms,
     aliquotaIcms: i.produto.aliquotaIcms == null ? null : Number(i.produto.aliquotaIcms),
     cstPis: i.produto.cstPis, cstCofins: i.produto.cstCofins,
+    reducaoBcIcms: i.produto.reducaoBcIcms == null ? null : Number(i.produto.reducaoBcIcms),
   }));
+}
+
+/**
+ * Loja de veículos: veículo 0 km leva o grupo veicProd (só NF-e); usado/seminovo sai como mercadoria
+ * com placa, chassi e RENAVAM nas informações do item.
+ */
+async function dadosDosVeiculos(origem: ItemOrigem[], itens: ItemNota[], nfce: boolean) {
+  const ids = [...new Set(origem.map((o) => o.produto.id).filter((x): x is string => !!x))];
+  if (!ids.length) return;
+  const veiculos = new Map((await prisma.veiculo.findMany({ where: { produtoId: { in: ids } } })).map((v) => [v.produtoId, v]));
+  if (!veiculos.size) return;
+  origem.forEach((o, k) => {
+    const v = o.produto.id ? veiculos.get(o.produto.id) : undefined;
+    if (!v) return;
+    if (ehNovo(v, o.produto.produtoEspecifico)) {
+      if (nfce) throw new FiscalError(`O veículo ${o.produto.nome} é 0 km: veículo novo só sai em NF-e (modelo 55), não em NFC-e`);
+      itens[k].veicProd = veicProdDe(v, o.produto);
+    } else {
+      itens[k].infAdProd = infAdProdVeiculo(v);
+    }
+  });
 }
 
 export type Dependencias = { cert?: Certificado; transporte?: Transporte; agora?: Date };
@@ -151,6 +175,7 @@ async function emitir(args: {
   const dest = await destinatarioDe(args.cliente, !nfce);
   const interestadual = !!dest?.endereco && dest.endereco.uf !== e.uf;
   const itens = itensDe(args.itens, interestadual);
+  try { await dadosDosVeiculos(args.itens, itens, nfce); } catch (err) { throw err instanceof FiscalError ? err : new FiscalError(err instanceof Error ? err.message : String(err)); }
   // CSOSN 500 / CST 60: a SEFAZ exige o ST retido na entrada (rejeição 938); vem da última nota de compra do produto
   const comSt = args.itens.map((o, k) => ({ id: o.produto.id, item: itens[k] })).filter((x) => x.id && (x.item.csosn === "500" || x.item.cstIcms === "60"));
   if (comSt.length) {
