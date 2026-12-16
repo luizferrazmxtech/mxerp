@@ -8,6 +8,7 @@ import { lojaAtual } from "@/lib/empresa/atual";
 import { SEGMENTO_VEICULOS, VEICULO_VAZIO, nomeSugerido } from "@/lib/veiculos/tipos";
 import { daLojaAtual } from "@/lib/veiculos/precos";
 import { veiculoParaForm } from "@/lib/veiculos/veiculos";
+import { trocaDaVistoria } from "@/lib/veiculos/troca";
 
 const cnpjFmt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
 const n = (v: unknown, casas = 2) => (v == null ? "" : Number(v).toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: 4 }));
@@ -65,7 +66,9 @@ export default async function PaginaFormProduto({ id, aba, voltar, veiculo, vist
       renavam: vistoria.renavam ?? "", cor: vistoria.cor ?? "", combustivel: vistoria.combustivel ?? inicial.veiculo.combustivel, cambio: vistoria.cambio ?? "", km: vistoria.km != null ? String(vistoria.km) : "",
       codigoFipe: vistoria.codigoFipe ?? "", valorFipe: vistoria.valorFipe ? n(vistoria.valorFipe) : "",
     };
-    inicial = { ...inicial, veiculo: dv, nome: nomeSugerido(dv), custo: n(vistoria.valorAvaliado ?? 0), outrasDespesas: n(vistoria.custoReparos) };
+    // já entrou como pagamento de uma venda: o custo é o valor pelo qual a loja ficou com ele (a conta a pagar compensada)
+    const troca = await trocaDaVistoria(vistoria);
+    inicial = { ...inicial, veiculo: dv, nome: nomeSugerido(dv), custo: n(troca?.valor ?? vistoria.valorAvaliado ?? 0), outrasDespesas: n(vistoria.custoReparos) };
   }
   if (id) {
     const p = await prisma.produto.findUnique({

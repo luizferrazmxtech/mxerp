@@ -135,7 +135,7 @@ export default async function Fluxo({ searchParams }: { searchParams: Promise<Re
           {" "}<Link href="/financeiro/carteira" className="underline">Ver carteira</Link>
         </p>
       )}
-      {filtro.contaId === undefined && <p className="mb-3 text-[11px] text-slate-500">Com todas as contas, as transferências entre contas não entram (o dinheiro só mudou de lugar). Escolha uma conta para ver o extrato dela com as transferências.</p>}
+      {filtro.contaId === undefined && <p className="mb-3 text-[11px] text-slate-500">Com todas as contas, as transferências entre contas não entram (o dinheiro só mudou de lugar), nem as contas compensadas por troca / permuta (não houve dinheiro). Escolha uma conta para ver o extrato dela com as transferências.</p>}
 
       {aba === "saldo" && (
         <div className="cartao overflow-x-auto">

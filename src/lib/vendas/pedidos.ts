@@ -7,6 +7,7 @@ import { localDaLoja, localEhCarro } from "@/lib/estoque/entrada";
 import { transicionarEstoque, type EstadoEstoque } from "@/lib/estoque/transicao";
 import { cancelarRecebimentos, temContas } from "@/lib/financeiro/lancamentos";
 import { taxaDaParcela } from "@/lib/financeiro/taxas";
+import { liberarNegociacaoDaVenda } from "@/lib/veiculos/troca";
 import { cartao } from "@/lib/financeiro/taxasCartao";
 import { categoria, garantirPadroes, receitaDocumento } from "@/lib/financeiro/padroes";
 import { chaveDoc, numeroEmUso, proximoDoc, proximoDocLivre, subirSequencia } from "@/lib/sequencia";
@@ -129,6 +130,8 @@ export async function aplicar(tx: Tx, vendaId: string, de: { estado: EstadoEstoq
   await tx.venda.update({ where: { id: vendaId }, data: { situacaoId: para.id, situacao: enumDe(para.estoque) } });
   // cancelada: o orçamento que gerou a venda fica livre para gerar venda ou OS de novo
   if (cancelando) await liberarOrcamentos(tx, { vendaId }, `Venda nº ${venda.numero} cancelada`, opts.usuarioNome);
+  // loja de veículos: a proposta que virou esta venda volta a ficar aprovada
+  if (cancelando) await liberarNegociacaoDaVenda(tx, vendaId);
 }
 
 /** Impede cancelar o que não dá para desfazer pelo ERP (nota autorizada, troca/devolução, recebimento conciliado). */
@@ -136,11 +139,12 @@ async function conferirCancelamento(tx: Tx, vendaId: string, estornarPagos: bool
   if (await tx.devolucao.count({ where: { vendaId } })) throw new PedidoError("A venda tem trocas ou devoluções: não dá para cancelar");
   const notas = await tx.notaFiscal.count({ where: { origemTipo: "VENDA", origemId: vendaId, status: { in: ["AUTORIZADA", "ENVIADA"] } } });
   if (notas) throw new PedidoError("A venda tem nota fiscal autorizada: cancele a nota antes (aba Notas fiscais)");
-  const lancs = await tx.lancamento.findMany({ where: { origemTipo: "VENDA", origemId: vendaId }, select: { id: true, pagoEm: true, transacaoId: true } });
+  const lancs = await tx.lancamento.findMany({ where: { origemTipo: "VENDA", origemId: vendaId }, select: { id: true, pagoEm: true, transacaoId: true, compensado: true } });
   const ids = lancs.map((l) => l.id);
   const conciliados = lancs.filter((l) => l.transacaoId).length + (ids.length ? await tx.transacaoPagSeguro.count({ where: { lancamentoId: { in: ids } } }) : 0);
   if (conciliados) throw new PedidoError("O recebimento desta venda já foi conciliado com o extrato (banco ou PagSeguro): desfaça a conciliação antes de cancelar");
-  const pagos = lancs.filter((l) => l.pagoEm).length;
+  // troca / permuta não é dinheiro recebido: a compensação se desfaz sozinha com o cancelamento
+  const pagos = lancs.filter((l) => l.pagoEm && !l.compensado).length;
   if (pagos && !estornarPagos) throw new PedidoError(`A venda tem ${pagos === 1 ? "uma conta já recebida" : `${pagos} contas já recebidas`}. Use Editar ▾ › Cancelar venda e marque "Estornar o que já foi recebido".`);
 }
 
@@ -286,14 +290,14 @@ export async function cancelarVendaBalcao(id: string, u: Usuario, opts: { motivo
     if (await tx.devolucao.count({ where: { vendaId: id } })) throw new PedidoError("A venda tem trocas ou devoluções: não dá para cancelar");
     const notas = await tx.notaFiscal.count({ where: { origemTipo: "VENDA", origemId: id, status: { in: ["AUTORIZADA", "ENVIADA"] } } });
     if (notas) throw new PedidoError("A venda tem nota fiscal autorizada: cancele a nota antes (aba Notas fiscais)");
-    const lancs = await tx.lancamento.findMany({ where: { origemTipo: "VENDA", origemId: id }, select: { id: true, valor: true, pagoEm: true, transacaoId: true } });
+    const lancs = await tx.lancamento.findMany({ where: { origemTipo: "VENDA", origemId: id }, select: { id: true, valor: true, pagoEm: true, transacaoId: true, compensado: true } });
     const ids = lancs.map((l) => l.id);
     const conciliados = lancs.filter((l) => l.transacaoId).length
       + (ids.length ? await tx.transacaoPagSeguro.count({ where: { lancamentoId: { in: ids } } }) : 0);
     if (conciliados) throw new PedidoError("O recebimento desta venda já foi conciliado com o extrato (banco ou PagSeguro): desfaça a conciliação antes de cancelar");
     const para = await situacaoDoEstado(tx, "CANCELADA");
     if (!para) throw new PedidoError("Cadastre uma situação de venda que não lance estoque (ex.: Cancelada)");
-    const estornado = lancs.filter((l) => l.pagoEm).reduce((s, l) => s + Number(l.valor), 0);
+    const estornado = lancs.filter((l) => l.pagoEm && !l.compensado).reduce((s, l) => s + Number(l.valor), 0);
     await aplicar(tx, id, { estado: v.situacaoCfg ? estadoDe(v.situacaoCfg.estoque) : estadoDoEnum(v.situacao), financeiro: !!v.situacaoCfg?.financeiro }, para, { forcar: true, usuarioId: u.id || undefined, usuarioNome: u.nome });
     const fmt = (x: number) => x.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
     const motivo = opts.motivo?.trim();
@@ -321,17 +325,21 @@ export async function previaCancelamento(id: string): Promise<PreviaCancelamento
   const notas = await prisma.notaFiscal.findMany({ where: { origemTipo: "VENDA", origemId: id, status: { in: ["AUTORIZADA", "ENVIADA"] } }, select: { numero: true } });
   if (notas.length) bloqueios.push(`Nota fiscal ${notas.map((n) => `nº ${n.numero}`).join(", ")} autorizada: cancele a nota antes (aba Notas fiscais)`);
 
-  const lancs = await prisma.lancamento.findMany({ where: { origemTipo: "VENDA", origemId: id }, select: { id: true, valor: true, pagoEm: true, transacaoId: true, boletos: { select: { situacao: true } } } });
+  const lancs = await prisma.lancamento.findMany({ where: { origemTipo: "VENDA", origemId: id }, select: { id: true, valor: true, pagoEm: true, transacaoId: true, compensado: true, boletos: { select: { situacao: true } } } });
   const ids = lancs.map((l) => l.id);
   if (lancs.some((l) => l.transacaoId) || (ids.length && (await prisma.transacaoPagSeguro.count({ where: { lancamentoId: { in: ids } } }))))
     bloqueios.push("O recebimento já foi conciliado com o extrato (banco ou PagSeguro): desfaça a conciliação antes de cancelar");
   const agrupada = await tituloAgrupado("VENDA", id);
   if (agrupada) bloqueios.push(agrupada);
-  const abertos = lancs.filter((l) => !l.pagoEm), pagos = lancs.filter((l) => l.pagoEm);
+  const abertos = lancs.filter((l) => !l.pagoEm), pagos = lancs.filter((l) => l.pagoEm && !l.compensado), trocas = lancs.filter((l) => l.compensado);
   const soma = (ls: typeof lancs) => ls.reduce((s, l) => s + Number(l.valor), 0);
   if (abertos.length) desfazer.push(`Exclui ${abertos.length === 1 ? "a conta a receber em aberto" : `as ${abertos.length} contas a receber em aberto`} (${brl(soma(abertos))}) do financeiro`);
   const boletos = lancs.flatMap((l) => l.boletos).filter((b) => BOLETOS_ATIVOS.includes(b.situacao)).length;
   if (boletos) desfazer.push(`Cancela ${boletos === 1 ? "o boleto" : `os ${boletos} boletos`} no Banco Inter`);
+  if (trocas.length) {
+    desfazer.push(`Desfaz a troca / permuta de ${brl(soma(trocas))}: sai a conta a receber e a conta a pagar do bem recebido`);
+    avisos.push("O bem recebido na troca não volta sozinho: devolva ao cliente e, se já entrou no estoque, acerte o estoque");
+  }
   if (pagos.length) desfazer.push(`Estorna ${pagos.length === 1 ? "o recebimento" : `os ${pagos.length} recebimentos`} de ${brl(soma(pagos))}${balcao ? " do financeiro e do caixa" : " do financeiro"}: devolva o valor ao cliente`);
 
   const estado = v.situacaoCfg ? estadoDe(v.situacaoCfg.estoque) : estadoDoEnum(v.situacao);
@@ -364,7 +372,7 @@ export async function cancelarVenda(id: string, u: Usuario, opts: { motivo?: str
     if (u.papel && v.situacaoCfg?.bloqueados.includes(u.papel)) throw new PedidoError(`Seu grupo não pode trocar a situação "${v.situacaoCfg.nome}"`);
     const para = await situacaoDoEstado(tx, "CANCELADA");
     if (!para) throw new PedidoError("Cadastre uma situação de venda que não lance estoque (ex.: Cancelada)");
-    const estornado = (await tx.lancamento.findMany({ where: { origemTipo: "VENDA", origemId: id, pagoEm: { not: null } }, select: { valor: true } })).reduce((s, l) => s + Number(l.valor), 0);
+    const estornado = (await tx.lancamento.findMany({ where: { origemTipo: "VENDA", origemId: id, pagoEm: { not: null }, compensado: false }, select: { valor: true } })).reduce((s, l) => s + Number(l.valor), 0);
     await aplicar(tx, id, { estado: v.situacaoCfg ? estadoDe(v.situacaoCfg.estoque) : estadoDoEnum(v.situacao), financeiro: !!v.situacaoCfg?.financeiro }, para, { forcar: !!opts.estornarPagos, permitirNegativo: true, usuarioId: u.id || undefined, usuarioNome: u.nome });
     const fmt = (x: number) => x.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
     const motivo = opts.motivo?.trim();
@@ -388,6 +396,7 @@ export async function excluirPedido(id: string, opts: { forcar?: boolean } = {})
     await tx.anexo.deleteMany({ where: { entidade: "VENDA", entidadeId: id } });
     await tx.anotacao.deleteMany({ where: { entidade: "VENDA", entidadeId: id } });
     await liberarOrcamentos(tx, { vendaId: id }, `Venda nº ${v.numero} excluída`);
+    await liberarNegociacaoDaVenda(tx, id);
     await tx.venda.delete({ where: { id } });
     return v.numero;
   }, { timeout: 30000 });
