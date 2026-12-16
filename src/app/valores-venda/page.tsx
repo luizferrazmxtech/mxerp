@@ -2,6 +2,7 @@ import Link from "@/components/Link";
 import { prisma } from "@/lib/db";
 import { excluirTipoValorAcao } from "@/lib/itens/auxiliares";
 import { num2 } from "@/lib/ui/format";
+import { nomeUsoValor } from "@/lib/veiculos/negocio";
 import { Pagina } from "@/components/ui/Pagina";
 import BarraCadastro, { AcoesLinha } from "@/components/ui/BarraCadastro";
 import BotaoExcluir from "@/components/ui/BotaoExcluir";
@@ -27,7 +28,7 @@ export default async function ValoresVenda({ searchParams }: { searchParams: Pro
               const m = medias.find((x) => x.tipoValorId === t.id);
               return (
                 <tr key={t.id}>
-                  <td><Link href={`/valores-venda/${t.id}`} className="hover:underline">{t.nome}</Link>{t.padrao && <span className="ml-2 rounded bg-slate-100 px-1.5 text-[10px]">Padrão</span>}{t.porRegras && <span className="ml-2 text-[11px] text-slate-500">através de regras</span>}</td>
+                  <td><Link href={`/valores-venda/${t.id}`} className="hover:underline">{t.nome}</Link>{t.padrao && <span className="ml-2 rounded bg-slate-100 px-1.5 text-[10px]">Padrão</span>}{t.uso && <span className={`ml-2 rounded border px-1.5 text-[10px] font-semibold ${t.uso === "AVISTA" ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-violet-300 bg-violet-50 text-violet-700"}`}>{nomeUsoValor(t.uso)}</span>}{t.porRegras && <span className="ml-2 text-[11px] text-slate-500">através de regras</span>}</td>
                   <td className="text-right">{num2(t.lucro)}</td>
                   <td className="text-right">{m?._avg.lucroUtilizado != null ? num2(m._avg.lucroUtilizado) : "—"}</td>
                   <td className="text-right">{m?._count ?? 0}</td>

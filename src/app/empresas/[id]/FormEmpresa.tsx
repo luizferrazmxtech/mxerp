@@ -1,5 +1,6 @@
 "use client";
 
+import { SEGMENTOS } from "@/lib/veiculos/tipos";
 import { useFormAcao } from "@/components/ui/useFormAcao";
 import { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
@@ -15,7 +16,7 @@ import { consultarCnpjEmpresa, salvarEmpresa, testarSefaz, type Res } from "../a
 type Dados = {
   id: string; razaoSocial: string; nomeFantasia: string | null; cnpj: string; ie: string | null; im: string | null; cnae: string | null;
   regime: string; logradouro: string | null; complemento: string | null; numero: string | null; bairro: string | null; cidade: string | null; codigoMunicipio: string | null;
-  uf: string | null; cep: string | null; telefone: string | null; email: string | null; ativa: boolean; vendaBalcao: boolean; vendeProdutos: boolean;
+  uf: string | null; cep: string | null; telefone: string | null; email: string | null; ativa: boolean; vendaBalcao: boolean; vendeProdutos: boolean; segmento: string;
   ambiente: string; ambienteNfse: string; serieNfe: number; serieNfce: number; serieDps: number; regimeEspecialNfse: number;
   cscId: string | null; temCsc: boolean; infCplNfe: string | null; infCplNfse: string | null;
   configNfse: ConfigNfse;
@@ -170,6 +171,13 @@ export default function FormEmpresa({ e, ultimos, certificadoServidor }: {
             <input type="checkbox" name="vendeProdutos" defaultChecked={e ? e.vendeProdutos : true} className="mt-0.5" />
             <span>Vende produtos
               <span className="block text-[11px] text-slate-500">Desmarque na empresa só de serviços: com ela selecionada, nenhum produto aparece (cadastro, busca, estoque) e nenhum entra em venda, OS, orçamento ou PDV. Item avulso continua possível.</span></span>
+          </label>
+          <label className="block md:col-span-2">
+            <span className="rotulo">Personalização (segmento)</span>
+            <select name="segmento" defaultValue={e?.segmento ?? ""} className="campo">
+              {SEGMENTOS.map((x) => <option key={x.valor} value={x.valor}>{x.nome}</option>)}
+            </select>
+            <span className="block text-[11px] text-slate-500">Loja de veículos: com esta empresa selecionada aparece o menu Veículos (cards com foto e lista), a aba Veículo no cadastro do produto (placa, chassi, RENAVAM, ano, km, opcionais) e os dados do veículo vão na NF-e.</span>
           </label>
         </div>
       </Bloco>

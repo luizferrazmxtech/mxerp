@@ -1,3 +1,4 @@
+import type { DadosVeiculo } from "@/lib/veiculos/tipos";
 /** Tipos dos formulários de produto e serviço (sem banco: podem ir para o navegador). */
 
 export type ValorForm = { tipoValorId: string; nome: string; lucroSugerido: string; lucroUtilizado: string; valor: string; ativo: boolean };
@@ -25,7 +26,11 @@ export type DadosProduto = {
   estoqueMinimo: string; estoqueMaximo: string; quantidadeInicial: string; localId: string;
   ncm: string; cest: string; origem: string; codigoBeneficio: string; pesoLiquido: string; pesoBruto: string; numeroFci: string; produtoEspecifico: string;
   cfopInterno: string; cfopExterno: string; csosn: string; cstIcms: string; aliquotaIcms: string; cstPis: string; cstCofins: string; cClassTrib: string;
+  /** CST 20: % de redução da base do ICMS */
+  reducaoBcIcms?: string;
   fornecedores: FornecedorForm[]; lojas: string[]; variacoes: VariacaoForm[]; componentes: ComponenteForm[];
+  /** loja de veículos: dados do veículo (o produto vira um veículo de estoque unitário) */
+  veiculo?: DadosVeiculo | null;
 };
 
 export type DadosServico = {

@@ -42,6 +42,8 @@ model Empresa {
   vendaBalcao         Boolean          @default(true)
   /// vende produtos; false (empresa só de serviços): produtos sem a marca desta empresa não aparecem e não entram em venda, OS, orçamento ou PDV
   vendeProdutos       Boolean          @default(true)
+  /// personalização por segmento desta empresa (CNPJ): "" = padrão; "VEICULOS" = loja de veículos (tela Veículos, aba Veículo no produto, dados do veículo na NF-e)
+  segmento            String           @default("")
   // certificado A1 desta empresa (cada CNPJ tem o seu): .pfx e senha cifrados com a CHAVE_SEGREDOS do servidor
   certificadoPfx      String?
   certificadoSenha    String?
@@ -258,6 +260,8 @@ model Pessoa {
   osFrete             OrdemServico[]       @relation("OsTransportadora")
   comprasFrete        Compra[]             @relation("CompraTransportadora")
   cotacoes            CotacaoFornecedor[]  @relation("CotacaoFornecedor")
+  negociacoes         Negociacao[]         @relation("NegociacaoCliente")
+  vistorias           Vistoria[]           @relation("VistoriaCliente")
   vendas              Venda[]
   lancamentos         Lancamento[]
   compras             Compra[]
@@ -410,6 +414,7 @@ model TipoValor {
   porRegras Boolean        @default(false) // forma de utilização: ilimitada ou através de regras
   padrao    Boolean        @default(false) // o valor padrão vai para Produto.precoVenda
   lojas     String[]
+  uso       String         @default("") // "" geral | AVISTA (Pix, débito e dinheiro) | PARCELADO (cartão parcelado e financiamento)
   valores   ProdutoValor[]
 }
 
@@ -583,6 +588,8 @@ model Produto {
   cstPis               String?
   cstCofins            String?
   cClassTrib           String? // IBS/CBS (reforma tributária)
+  /// CST 20 (regime normal): % de redução da base do ICMS (ex.: 95 = base de 5% na revenda de veículo usado em SP)
+  reducaoBcIcms        Decimal?      @db.Decimal(7, 4)
   /// ICMS-ST retido na última compra, por unidade do produto (vBCSTRet, pST, vICMSSubstituto, vICMSSTRet, data, chave); vai na NF-e com CSOSN 500/CST 60
   stRetido             Json?
   ativo                Boolean       @default(true)
@@ -607,6 +614,8 @@ model Produto {
   fornecedores        ItemFornecedor[]
   historico           HistoricoValor[]
   anunciosMarketplace AnuncioMarketplace[]
+  veiculo             Veiculo?
+  negociacoes         Negociacao[]
 
   @@index([nome])
   @@index([paiId])
@@ -3097,4 +3106,178 @@ model TentativaLogin {
   chave String   @id
   n     Int
   ate   DateTime
+}
+
+/// Veículo da loja de veículos (Empresa.segmento = "VEICULOS"): cada veículo é um produto de estoque unitário (quantidade 1).
+/// Os campos tpOp…tpRest são os do grupo veicProd da NF-e (só veículo novo); no usado, chassi/RENAVAM/placa vão nas informações do item.
+model Veiculo {
+  id            String    @id @default(cuid())
+  produtoId     String    @unique
+  produto       Produto   @relation(fields: [produtoId], references: [id], onDelete: Cascade)
+  condicao      String    @default("USADO") // NOVO | SEMINOVO | USADO
+  tipo          String    @default("AUTOMOVEL") // AUTOMOVEL | MOTOCICLETA | CAMINHONETE | UTILITARIO | CAMINHAO | OUTRO
+  marca         String?
+  modelo        String?
+  versao        String?
+  anoFabricacao Int?
+  anoModelo     Int?
+  placa         String?
+  chassi        String?
+  renavam       String?
+  cor           String?
+  corDenatran   String? // 01 Amarela … 16 Fantasia (tabela do DENATRAN)
+  combustivel   String? // tpComb da NF-e (01 álcool, 02 gasolina, 03 diesel, 16 flex…)
+  km            Int?
+  cambio        String? // MANUAL | AUTOMATICO | AUTOMATIZADO | CVT
+  portas        Int?
+  numeroMotor   String?
+  potencia      String? // CV
+  cilindradas   String? // cc
+  lotacao       Int?
+  opcionais     String[]  @default([])
+  observacoes   String?
+  codigoFipe    String?
+  valorFipe     Decimal?  @db.Decimal(14, 2)
+  dataEntrada   DateTime?
+  // grupo veicProd (veículo novo)
+  tpOp          String    @default("0") // 1 concessionária, 2 faturamento direto, 3 venda direta, 0 outros
+  codigoCor     String? // cCor: código da cor na montadora
+  tpPint        String? // tipo de pintura (S sólida, M metálica, P perolizada, F fosca…)
+  tpVeic        String? // tipo de veículo (tabela RENAVAM)
+  espVeic       String? // espécie (tabela RENAVAM)
+  condVin       String    @default("N") // VIN: R remarcado, N normal
+  condVeic      String    @default("1") // 1 acabado, 2 inacabado, 3 semiacabado
+  cMod          String? // código marca/modelo (tabela RENAVAM)
+  cmt           Decimal?  @db.Decimal(10, 4) // capacidade máxima de tração (t)
+  distEixos     String? // distância entre eixos
+  numeroSerie   String?
+  tpRest        String    @default("0") // restrição: 0 não há, 1 alienação fiduciária, 2 arrendamento, 3 reserva de domínio, 4 penhor, 9 outras
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+
+  @@index([placa])
+  @@index([chassi])
+}
+
+/// Financeira (banco) parceira da loja de veículos. Cada uma tem a sua tabela: os retornos (R0, R1…: quanto a loja
+/// recebe de comissão sobre o valor financiado), os prazos e o coeficiente da parcela de cada retorno em cada prazo.
+model Financeira {
+  id           String                @id @default(cuid())
+  empresaId    String? // loja (CNPJ) dona do registro; ver src/lib/empresa/loja.ts
+  nome         String
+  cnpj         String?
+  contato      String?
+  telefone     String?
+  email        String?
+  ativo        Boolean               @default(true)
+  retornos     Json                  @default("[]") // [{ codigo: "R0", percentual: 0 }]
+  prazos       Int[]                 @default([]) // meses: 12, 24, 36…
+  coeficientes Json                  @default("{}") // { "R0|12": 0.09456 }: parcela = valor financiado × coeficiente
+  observacoes  String?
+  createdAt    DateTime              @default(now())
+  updatedAt    DateTime              @updatedAt
+  pagamentos   NegociacaoPagamento[]
+
+  @@index([empresaId])
+}
+
+/// Vistoria (avaliação) do veículo usado que entra na troca.
+model Vistoria {
+  id              String                @id @default(cuid())
+  empresaId       String? // loja (CNPJ) dona do registro
+  numero          Int
+  data            DateTime              @default(now())
+  situacao        String                @default("ABERTA") // ABERTA | CONCLUIDA | CANCELADA
+  clienteId       String?
+  cliente         Pessoa?               @relation("VistoriaCliente", fields: [clienteId], references: [id])
+  proprietario    String? // nome de quem trouxe o veículo, quando ainda não tem cadastro
+  telefone        String?
+  avaliadorId     String?
+  avaliadorNome   String?
+  tipo            String                @default("AUTOMOVEL")
+  marca           String?
+  modelo          String?
+  versao          String?
+  anoFabricacao   Int?
+  anoModelo       Int?
+  placa           String?
+  chassi          String?
+  renavam         String?
+  cor             String?
+  combustivel     String?
+  cambio          String?
+  km              Int?
+  itens           Json                  @default("[]") // [{ chave, estado: OK | ATENCAO | PROBLEMA | NA, obs, custo }]
+  codigoFipe      String?
+  valorFipe       Decimal?              @db.Decimal(14, 2)
+  valorPretendido Decimal?              @db.Decimal(14, 2) // quanto o cliente pede
+  custoReparos    Decimal               @default(0) @db.Decimal(14, 2) // soma dos reparos estimados nos itens
+  valorAvaliado   Decimal?              @db.Decimal(14, 2) // quanto a loja paga na troca
+  observacoes     String?
+  produtoId       String? // veículo cadastrado no estoque a partir desta vistoria
+  createdAt       DateTime              @default(now())
+  updatedAt       DateTime              @updatedAt
+  pagamentos      NegociacaoPagamento[]
+
+  @@unique([empresaId, numero])
+  @@index([empresaId])
+  @@index([placa])
+}
+
+/// Negociação: proposta de um cliente por um veículo, para análise do gerente.
+model Negociacao {
+  id                  String                @id @default(cuid())
+  empresaId           String? // loja (CNPJ) dona do registro
+  numero              Int
+  data                DateTime              @default(now())
+  situacao            String                @default("ANALISE") // RASCUNHO | ANALISE | CONTRAPROPOSTA | APROVADA | RECUSADA | VENDIDA | CANCELADA
+  produtoId           String
+  produto             Produto               @relation(fields: [produtoId], references: [id])
+  clienteId           String?
+  cliente             Pessoa?               @relation("NegociacaoCliente", fields: [clienteId], references: [id])
+  interessado         String? // nome do interessado sem cadastro
+  telefone            String?
+  vendedorId          String?
+  vendedorNome        String?
+  tabela              String                @default("AVISTA") // AVISTA | PARCELADO: de qual tabela saiu o valor
+  valorTabela         Decimal               @db.Decimal(14, 2)
+  valorProposta       Decimal               @db.Decimal(14, 2) // quanto o cliente oferece pelo veículo
+  validade            DateTime?             @db.Date
+  observacoes         String?
+  analisadoPorId      String?
+  analisadoPorNome    String?
+  analisadoEm         DateTime?
+  parecer             String?
+  valorContraproposta Decimal?              @db.Decimal(14, 2)
+  vendaRef            String? // venda gerada a partir da proposta
+  createdAt           DateTime              @default(now())
+  updatedAt           DateTime              @updatedAt
+  pagamentos          NegociacaoPagamento[]
+
+  @@unique([empresaId, numero])
+  @@index([empresaId])
+  @@index([produtoId])
+}
+
+model NegociacaoPagamento {
+  id           String      @id @default(cuid())
+  negociacaoId String
+  negociacao   Negociacao  @relation(fields: [negociacaoId], references: [id], onDelete: Cascade)
+  ordem        Int         @default(0)
+  tipo         String // TROCA | FINANCIAMENTO | DINHEIRO | PIX | TRANSFERENCIA | CARTAO_DEBITO | CARTAO_CREDITO | CONSORCIO | CHEQUE | OUTRO
+  valor        Decimal     @db.Decimal(14, 2)
+  vistoriaId   String?
+  vistoria     Vistoria?   @relation(fields: [vistoriaId], references: [id])
+  financeiraId String?
+  financeira   Financeira? @relation(fields: [financeiraId], references: [id])
+  retorno      String? // R0, R1…
+  retornoPerc  Decimal?    @db.Decimal(7, 4) // % que a loja recebe sobre o valor financiado
+  prazo        Int? // meses
+  coeficiente  Decimal?    @db.Decimal(12, 8)
+  parcela      Decimal?    @db.Decimal(14, 2)
+  valorRetorno Decimal?    @db.Decimal(14, 2) // quanto entra para a loja de retorno
+  vezes        Int? // parcelas no cartão de crédito
+  observacao   String?
+
+  @@index([negociacaoId])
 }

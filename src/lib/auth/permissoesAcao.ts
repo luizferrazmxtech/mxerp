@@ -37,6 +37,7 @@ export const ACOES = {
   "pessoa.excluir": { grupo: "Cadastros", rotulo: "Excluir clientes e fornecedores", padrao: TODOS },
   "produto.excluir": { grupo: "Cadastros", rotulo: "Excluir produtos e serviços", padrao: ["ADMIN", "GERENTE", "OPERADOR", "TECNICO"] as PapelUsuario[] },
   "produto.precos": { grupo: "Cadastros", rotulo: "Reajustar preços em massa", padrao: GER },
+  "negociacao.analisar": { grupo: "Loja de veículos", rotulo: "Analisar as propostas das negociações (aprovar, recusar, contraproposta) e ver custo, margem e retorno da financeira", padrao: GER },
   "nota.cancelar": { grupo: "Fiscal", rotulo: "Cancelar notas fiscais", padrao: GER },
   "nota.cce": { grupo: "Fiscal", rotulo: "Emitir carta de correção", padrao: GER },
   "nota.inutilizar": { grupo: "Fiscal", rotulo: "Inutilizar numeração", padrao: GER },

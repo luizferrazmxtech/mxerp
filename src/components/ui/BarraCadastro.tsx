@@ -27,7 +27,7 @@ export default function BarraCadastro({ base, params, adicionar, maisAcoes, colu
           {maisAcoes}
         </Suspenso>
       )}
-      <div className="ml-auto flex items-center gap-2">
+      <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
         {filtros}
         {colunas}
         <form action={base} className="flex">

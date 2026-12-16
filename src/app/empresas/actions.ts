@@ -1,5 +1,6 @@
 "use server";
 
+import { SEGMENTOS } from "@/lib/veiculos/tipos";
 import { espelharEstrutura } from "@/lib/empresa/estrutura";
 import { conferirLimiteEmpresas } from "@/lib/licenca/licenca";
 import { cookies } from "next/headers";
@@ -77,6 +78,7 @@ export async function salvarEmpresa(_: Res, form: FormData): Promise<Res> {
       ativa: form.get("ativa") !== null || !id,
       vendaBalcao: form.get("vendaBalcao") !== null,
       vendeProdutos: form.get("vendeProdutos") !== null,
+      segmento: SEGMENTOS.some((x) => x.valor === s(form.get("segmento"))) ? s(form.get("segmento")) : "",
       ambienteFiscal: (s(form.get("ambiente")) || "HOMOLOGACAO") as AmbienteFiscal,
       ambienteNfse: (s(form.get("ambienteNfse")) || "HOMOLOGACAO") as AmbienteFiscal,
       serieNfe: inteiro(form.get("serieNfe")) || 1, serieNfce: inteiro(form.get("serieNfce")) || 1, serieDps: inteiro(form.get("serieDps")) || 1,
