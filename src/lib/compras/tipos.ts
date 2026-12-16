@@ -49,6 +49,12 @@ export type DadosCompra = {
 /** CST/CSOSN do ICMS que indicam ST (cobrada na operação ou retida anteriormente). */
 export const CST_COM_ST = ["10", "30", "60", "70", "201", "202", "203", "500"];
 
+/** Texto do cadastro pela nota em caixa alta (com acento: "ç" vira "Ç"). */
+export const maiusculas = (v: string) => v.trim().toLocaleUpperCase("pt-BR");
+
+/** Tabela de valor que o cadastro pela nota preenche: a padrão e as de valor à vista e parcelado da empresa. */
+export type TabelaDaNota = { id: string; nome: string; lucro: number; uso: string; padrao: boolean };
+
 /**
  * Sugestão fiscal para o produto novo que nasce da nota: com ST na entrada, a revenda sai com
  * CSOSN 500 / CST 60 e CFOP 5405/6404; sem ST, CSOSN 102 / CST 00 e CFOP 5102/6102.

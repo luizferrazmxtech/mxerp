@@ -4,29 +4,35 @@ import { useState } from "react";
 import Icone from "@/components/Icone";
 import { cadastrarProdutoDaNotaAcao } from "@/lib/compras/acoes";
 import type { ProdutoCriado, ProdutoDaNota } from "@/lib/compras/produtoDaNota";
-import { fiscalSugerido, type ItemNota } from "@/lib/compras/tipos";
+import { fiscalSugerido, maiusculas, type ItemNota, type TabelaDaNota } from "@/lib/compras/tipos";
 import { lerNumero, ORIGENS } from "@/lib/itens/tipos";
 import { fatorPeloNome, mesmaUnidade, unidadeBase } from "@/lib/itens/unidades";
 
 const num = (v: number, c = 4) => v.toLocaleString("pt-BR", { maximumFractionDigits: c });
 const virgula = (v: number) => String(v).replace(".", ",");
 
-/** Valores iniciais do cadastro: descrição, códigos e fiscal da nota; caixa/rolo com metragem no nome já vem convertido para metro. */
+/** " (à vista)" / " (parcelado)" depois do nome da tabela, quando o próprio nome já não diz isso. */
+function rotuloUso(t: TabelaDaNota) {
+  const uso = t.uso === "AVISTA" ? "à vista" : t.uso === "PARCELADO" ? "parcelado" : "";
+  return uso && !t.nome.toLowerCase().includes(uso) ? ` (${uso})` : "";
+}
+
+/** Valores iniciais do cadastro: descrição (em MAIÚSCULAS), códigos e fiscal da nota; caixa/rolo com metragem no nome já vem convertido para metro. */
 function inicialDaNota(nota: ItemNota, fornecedorId: string): ProdutoDaNota {
   const palpite = fatorPeloNome(nota.nome, "MT");
   const emMetro = !!palpite && !mesmaUnidade(nota.unidade, "MT");
   const f = fiscalSugerido(nota.st);
   return {
-    fornecedorId, codigoFornecedor: nota.codigo, codigo: "", nome: nota.nome.trim(), gtin: nota.ean,
-    unidade: emMetro ? "MT" : unidadeBase(nota.unidade) === "M" ? "MT" : nota.unidade || "UN",
-    converte: emMetro, unidadeCompra: emMetro ? nota.unidade : "", fatorConversao: emMetro ? virgula(palpite!) : "",
-    custoNota: virgula(nota.valorUnit), precoVenda: "",
+    fornecedorId, codigoFornecedor: nota.codigo, codigo: "", nome: maiusculas(nota.nome), gtin: nota.ean,
+    unidade: emMetro ? "MT" : unidadeBase(nota.unidade) === "M" ? "MT" : maiusculas(nota.unidade) || "UN",
+    converte: emMetro, unidadeCompra: emMetro ? maiusculas(nota.unidade) : "", fatorConversao: emMetro ? virgula(palpite!) : "",
+    custoNota: virgula(nota.valorUnit), precoVenda: "", precos: {},
     ncm: nota.ncm, cest: nota.cest, origem: /^[0-8]$/.test(nota.origem) ? nota.origem : "0", ...f,
   };
 }
 
 /** Botão "Cadastrar produto da nota" de uma linha da compra que não se ligou a nenhum produto. */
-export default function CadastrarProdutoNota({ nota, fornecedorId, onCriado }: { nota: ItemNota; fornecedorId: string; onCriado: (p: ProdutoCriado) => void }) {
+export default function CadastrarProdutoNota({ nota, fornecedorId, tabelas, onCriado }: { nota: ItemNota; fornecedorId: string; tabelas: TabelaDaNota[]; onCriado: (p: ProdutoCriado) => void }) {
   const [aberto, setAberto] = useState(false);
   const [d, setD] = useState<ProdutoDaNota>(() => inicialDaNota(nota, fornecedorId));
   const [erro, setErro] = useState("");
@@ -59,15 +65,30 @@ export default function CadastrarProdutoNota({ nota, fornecedorId, onCriado }: {
                 {nota.ncm && <> · NCM {nota.ncm}</>}{nota.cfop && <> · CFOP {nota.cfop}</>}{nota.cst && <> · CST/CSOSN {nota.cst}</>}{nota.st && <b className="text-amber-700"> · com ST</b>}</p>
 
               <div className="grid gap-3 sm:grid-cols-4">
-                <label className="sm:col-span-3"><span className="rotulo obrig">Nome do produto</span><input className="campo" value={d.nome} onChange={(e) => set("nome", e.target.value)} /></label>
-                <label><span className="rotulo">Código interno</span><input className="campo" value={d.codigo} placeholder="gerado ao salvar" onChange={(e) => set("codigo", e.target.value)} /></label>
+                <label className="sm:col-span-3"><span className="rotulo obrig">Nome do produto</span><input className="campo uppercase" value={d.nome} onChange={(e) => set("nome", e.target.value.toLocaleUpperCase("pt-BR"))} /></label>
+                <label><span className="rotulo">Código interno</span><input className="campo uppercase placeholder:normal-case" value={d.codigo} placeholder="gerado ao salvar" onChange={(e) => set("codigo", e.target.value.toLocaleUpperCase("pt-BR"))} /></label>
                 <label><span className="rotulo">Código de barras</span><input className="campo" value={d.gtin} onChange={(e) => set("gtin", e.target.value)} /></label>
                 <label><span className="rotulo obrig">Vende / estoca em</span><input className="campo uppercase" value={d.unidade} onChange={(e) => set("unidade", e.target.value.toUpperCase())} /></label>
-                <label><span className="rotulo">Valor de venda</span><input className="campo text-right" value={d.precoVenda} placeholder="margem padrão" onChange={(e) => set("precoVenda", e.target.value)} /></label>
+                {tabelas.length <= 1 && <label><span className="rotulo">Valor de venda</span><input className="campo text-right" value={d.precoVenda} placeholder="margem padrão" onChange={(e) => set("precoVenda", e.target.value)} /></label>}
               </div>
 
+              {tabelas.length > 1 && (
+                <div>
+                  <b className="text-[12px] uppercase text-slate-500">Valores de venda</b>
+                  <div className="mt-1 grid gap-3 sm:grid-cols-4">
+                    {tabelas.map((t) => (
+                      <label key={t.id}>
+                        <span className="rotulo">{t.nome}{rotuloUso(t)}</span>
+                        <input className="campo text-right" value={d.precos?.[t.id] ?? ""} placeholder={custo > 0 ? num(Math.round(custo * (1 + t.lucro / 100) * 100) / 100, 2) : `margem ${num(t.lucro, 2)}%`} onChange={(e) => set("precos", { ...d.precos, [t.id]: e.target.value })} />
+                      </label>
+                    ))}
+                  </div>
+                  <p className="mt-1 text-[11px] text-slate-500">Em branco, cada tabela usa a margem dela sobre o custo (o valor em cinza).</p>
+                </div>
+              )}
+
               <div className="rounded border border-slate-200 p-3">
-                <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={d.converte} onChange={(e) => setD((x) => ({ ...x, converte: e.target.checked, unidadeCompra: x.unidadeCompra || nota.unidade, fatorConversao: x.fatorConversao || virgula(fatorPeloNome(nota.nome, x.unidade) ?? 1) }))} />
+                <label className="flex items-center gap-2 font-semibold"><input type="checkbox" checked={d.converte} onChange={(e) => setD((x) => ({ ...x, converte: e.target.checked, unidadeCompra: x.unidadeCompra || maiusculas(nota.unidade), fatorConversao: x.fatorConversao || virgula(fatorPeloNome(nota.nome, x.unidade) ?? 1) }))} />
                   Compro numa unidade e vendo em outra (ex.: caixa de 305 metros)</label>
                 {d.converte && (
                   <div className="mt-2 flex flex-wrap items-center gap-2">
