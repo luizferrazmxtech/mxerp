@@ -8,6 +8,7 @@ import { Bloco, Campo } from "@/components/ui/Pagina";
 import { salvarEtiquetaAcao, salvarGradeAcao, salvarGrupoAcao, salvarTipoValorAcao, salvarUnidadeAcao, type Resultado } from "@/lib/itens/auxiliares";
 import { PADROES_ETIQUETA, PAGINAS, paginaDe, tamanhoPagina, type MedidasEtiqueta } from "@/lib/itens/etiquetas";
 import { lerNumero } from "@/lib/itens/tipos";
+import { USOS_VALOR } from "@/lib/veiculos/negocio";
 
 function Rodape({ r, pendente, voltar, editando }: { r: Resultado; pendente: boolean; voltar: string; editando: boolean }) {
   return (
@@ -45,7 +46,7 @@ export function FormUnidade({ u }: { u?: { id: string; nome: string; sigla: stri
   );
 }
 
-export function FormTipoValor({ t, lojas }: { t?: { id: string; nome: string; lucro: number; porRegras: boolean; padrao: boolean; lojas: string[] }; lojas: { id: string; nome: string }[] }) {
+export function FormTipoValor({ t, lojas }: { t?: { id: string; nome: string; lucro: number; porRegras: boolean; padrao: boolean; lojas: string[]; uso: string }; lojas: { id: string; nome: string }[] }) {
   const [r, , pendente, formAcao] = useFormAcao<Resultado>(salvarTipoValorAcao, null);
   const marcadas = t?.lojas.length ? t.lojas : lojas.map((l) => l.id);
   return (
@@ -61,6 +62,10 @@ export function FormTipoValor({ t, lojas }: { t?: { id: string; nome: string; lu
           <Campo rotulo="Padrão">
             <select name="padrao" defaultValue={t?.padrao ? "1" : "0"} className="campo"><option value="0">Não</option><option value="1">Sim: é o preço usado nas vendas, OS e PDV</option></select>
           </Campo>
+          <Campo rotulo="Usar como tabela de" className="lg:col-span-2">
+            <select name="uso" defaultValue={t?.uso ?? ""} className="campo">{USOS_VALOR.map((u) => <option key={u.valor} value={u.valor}>{u.nome}</option>)}</select>
+          </Campo>
+          <p className="self-end text-[12px] text-slate-500 lg:col-span-2">Com uma tabela à vista e outra parcelada, a lista de produtos mostra os dois preços lado a lado.</p>
         </div>
       </Bloco>
       <Bloco icone="lojas" titulo={<>Selecione as <b>lojas</b></>} subtitulo="Selecione ao menos uma loja">

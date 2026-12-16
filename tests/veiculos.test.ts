@@ -157,8 +157,8 @@ describe("veículo é só da empresa em que foi cadastrado", () => {
 
 describe("menu da loja de veículos", () => {
   it("Veículos só aparece na empresa marcada como loja de veículos", () => {
-    const itens = (o?: { veiculos?: boolean }) => menuDoPapel("ADMIN", undefined, o).find((g) => g.rotulo === "Itens")!.filhos!.map((f) => f.rotulo);
-    expect(itens()).not.toContain("Veículos");
-    expect(itens({ veiculos: true })[0]).toBe("Veículos");
+    const grupos = (o?: { veiculos?: boolean }) => menuDoPapel("ADMIN", undefined, o).map((g) => g.rotulo);
+    expect(grupos()).not.toContain("Veículos");
+    expect(grupos({ veiculos: true })).toContain("Veículos");
   });
 });

@@ -19,7 +19,7 @@ import { nomeSugerido } from "@/lib/veiculos/tipos";
 export type InicialProduto = DadosProduto & { id?: string; fotos: string[] };
 type Opcoes = {
   grupos: { id: string; nome: string }[]; unidades: { sigla: string; nome: string }[];
-  tiposValor: { id: string; nome: string; lucro: number }[]; locais: { id: string; codigo: string; deposito: string }[];
+  tiposValor: { id: string; nome: string; lucro: number; uso?: string }[]; locais: { id: string; codigo: string; deposito: string }[];
   depositos: { id: string; nome: string; quantidade: number }[]; lojas: { id: string; nome: string; cnpj: string }[];
   campos: { id: string; nome: string }[];
   grades: { id: string; nome: string; variacoes: string[] }[];
@@ -40,8 +40,15 @@ const ABAS = [
 ];
 const n2 = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export default function FormProduto({ inicial, op, abaInicial, voltar }: {
+function SeloUso({ uso }: { uso?: string }) {
+  if (uso !== "AVISTA" && uso !== "PARCELADO") return null;
+  return <span className={`ml-2 rounded border px-1.5 text-[10px] font-semibold ${uso === "AVISTA" ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-violet-300 bg-violet-50 text-violet-700"}`} title={uso === "AVISTA" ? "Pix, débito e dinheiro" : "Cartão parcelado e financiamento"}>{uso === "AVISTA" ? "À vista" : "Parcelado"}</span>;
+}
+
+export default function FormProduto({ inicial, op, abaInicial, voltar, vistoria }: {
   inicial: InicialProduto; op: Opcoes;
+  /** vistoria do usado que está dando entrada no estoque (fica ligada ao veículo ao salvar) */
+  vistoria?: string;
   /** aba aberta ao entrar (ex.: "fiscal", vindo da nota sem NCM) */
   abaInicial?: string;
   /** depois de salvar (ou cancelar), volta para esta tela em vez da ficha do produto */
@@ -62,6 +69,7 @@ export default function FormProduto({ inicial, op, abaInicial, voltar }: {
     <form {...formAcao}>
       <input type="hidden" name="dados" value={JSON.stringify(d)} />
       {voltar && <input type="hidden" name="voltar" value={voltar} />}
+      {vistoria && <input type="hidden" name="vistoria" value={vistoria} />}
       <input type="hidden" name="ordemFotos" value={d.fotos.join(",")} />
       {removidas.map((r) => <input key={r} type="hidden" name="removerFoto" value={r} />)}
       <div className="grid gap-4 lg:grid-cols-[230px_1fr]">
@@ -198,7 +206,7 @@ export default function FormProduto({ inicial, op, abaInicial, voltar }: {
                       return (
                         <tr key={i}>
                           <td>
-                            {v.tipoValorId ? v.nome : (
+                            {v.tipoValorId ? <>{v.nome}<SeloUso uso={op.tiposValor.find((x) => x.id === v.tipoValorId)?.uso} /></> : (
                               <select className="campo" value="" onChange={(e) => { const t = op.tiposValor.find((x) => x.id === e.target.value); if (t) setValor(i, { tipoValorId: t.id, nome: t.nome, lucroSugerido: String(t.lucro) }); }}>
                                 <option value="">Selecione</option>{op.tiposValor.filter((t) => !d.valores.some((x) => x.tipoValorId === t.id)).map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}
                               </select>

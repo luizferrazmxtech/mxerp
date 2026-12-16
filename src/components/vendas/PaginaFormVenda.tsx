@@ -11,6 +11,9 @@ import FormOrcamento, { type InicialOrcamento } from "@/components/orcamentos/Fo
 import { canalLista } from "@/components/orcamentos/PaginaFormOrcamento";
 import { CAMPOS_VENDA, COLUNAS_ITENS } from "@/lib/orcamentos/tipos";
 import { avisoSituacao, baseVendas, tituloVendas } from "./ListaVendas";
+import { negociacaoCompleta } from "@/lib/veiculos/negociacoes";
+import { nomePagamento } from "@/lib/veiculos/negocio";
+import { tabelasDeUso } from "@/lib/veiculos/precos";
 
 const n2 = (v: unknown) => Number(v ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qt = (v: unknown) => Number(v ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 4 });
@@ -19,7 +22,11 @@ const isoSP = (d: Date) => d.toLocaleDateString("en-CA", { timeZone: "America/Sa
 const hoje = () => isoSP(new Date());
 
 /** Formulário "Adicionar/Editar venda": o mesmo do orçamento, com situação e sem os campos da proposta. */
-export default async function PaginaFormVenda({ tipo, id, clienteId }: { tipo?: "PRODUTO" | "SERVICO"; id?: string; clienteId?: string }) {
+export default async function PaginaFormVenda({ tipo, id, clienteId, negociacaoId }: {
+  tipo?: "PRODUTO" | "SERVICO"; id?: string; clienteId?: string;
+  /** loja de veículos: venda gerada de uma proposta aprovada (cliente, veículo e valor já preenchidos) */
+  negociacaoId?: string;
+}) {
   const u = await usuarioAtual();
   const [vendedores, situacoes, formas, tiposValor, campos, centros, proximo, cfg, canais, padrao] = await Promise.all([
     prisma.usuario.findMany({ where: { ativo: true }, select: { id: true, nome: true }, orderBy: { nome: "asc" } }),
@@ -43,6 +50,21 @@ export default async function PaginaFormVenda({ tipo, id, clienteId }: { tipo?: 
   if (!id && clienteId) {
     const c = await prisma.pessoa.findUnique({ where: { id: clienteId }, select: { id: true, nome: true } });
     if (c) inicial = { ...inicial, clienteId: c.id, clienteNome: c.nome };
+  }
+  if (!id && negociacaoId) {
+    const n = await negociacaoCompleta(negociacaoId);
+    if (n && n.situacao === "APROVADA") {
+      const valores = await prisma.produtoValor.findMany({ where: { produtoId: n.produtoId, ativo: true }, select: { tipoValorId: true, valor: true } });
+      const tabelas = await tabelasDeUso();
+      const tipoValorId = (n.tabela === "PARCELADO" ? tabelas.parcelado?.id : tabelas.avista?.id) ?? tiposValor[0]?.id ?? "";
+      const linhas = n.pagamentos.map((p) => `${nomePagamento(p.tipo)}${p.tipo === "FINANCIAMENTO" ? ` ${p.financeira?.nome ?? ""} ${p.retorno ?? ""} ${p.prazo ?? ""}x` : ""}${p.tipo === "TROCA" && p.vistoria ? ` (vistoria nº ${p.vistoria.numero})` : ""}: R$ ${n2(p.valor)}`);
+      inicial = {
+        ...inicial, clienteId: n.cliente?.id ?? "", clienteNome: n.cliente?.nome ?? "", vendedorId: n.vendedorId ?? inicial.vendedorId,
+        produtos: [{ produtoId: n.produto.id, nome: n.produto.nome, codigo: n.produto.codigo, unidade: "UN", detalhes: "", quantidade: "1", tipoValorId, valorUnit: n2(n.valorProposta), desconto: "", descontoPct: false,
+          valores: valores.map((x) => ({ tipoValorId: x.tipoValorId, valor: Number(x.valor) })) }],
+        observacaoInterna: [`Proposta nº ${n.numero} aprovada por ${n.analisadoPorNome ?? "gerente"}.`, ...linhas].join("\n"),
+      };
+    }
   }
   if (id) {
     const v = await prisma.venda.findUnique({

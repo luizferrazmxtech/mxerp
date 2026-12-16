@@ -30,7 +30,7 @@ const ICONES = {
   email: Mail, ok: Check, auxiliares: Megaphone, colunas: ListChecks, telefone: Phone, pessoa: UserRound, eventos: CalendarDays,
   cima: ChevronUp, arrastar: GripVertical, planilha: FileSpreadsheet, chave: KeyRound, endereco: MapPin, lojas: Store, transportadoras: Truck, leitor: ScanBarcode, inventario: ClipboardCheck, transferir: ArrowLeftRight, cotacao: Scale, contratos: Repeat, atendimento: Headset,
   boleto: Barcode, pix: Diamond, confirmado: CircleCheck, hoje: Clock, atrasado: TriangleAlert, total: Sigma, celular: Smartphone, equipe: UsersRound,
-  mercadolivre: Handshake, shopee: ShoppingBag, tiktok: Music2, amazon: Package2, magalu: Store, veiculo: Car, subindo: TrendingUp, caindo: TrendingDown,
+  mercadolivre: Handshake, shopee: ShoppingBag, tiktok: Music2, amazon: Package2, magalu: Store, veiculo: Car, negociacao: Handshake, vistoria: ClipboardCheck, subindo: TrendingUp, caindo: TrendingDown,
 } as const;
 
 export type NomeIcone = keyof typeof ICONES;

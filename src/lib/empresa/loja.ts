@@ -22,6 +22,8 @@ export const MODELOS_POR_LOJA = new Set([
   "Venda", "OrdemServico", "Orcamento", "Compra", "Lancamento", "CaixaPdv", "NotaFiscal", "NotaRecebida",
   "InutilizacaoNumeracao", "Contrato", "Deposito", "AjusteEstoque", "Inventario", "Devolucao", "Cotacao", "Chamado",
   "TransferenciaEstoque", "MensagemWhatsapp", "PedidoMarketplace", "CarteiraFechamento",
+  // loja de veículos
+  "Financeira", "Vistoria", "Negociacao",
 ]);
 
 /**
@@ -30,7 +32,7 @@ export const MODELOS_POR_LOJA = new Set([
  */
 export const MODELOS_NUMERADOS = new Set([
   "Venda", "OrdemServico", "Orcamento", "Compra", "Devolucao", "AjusteEstoque", "TransferenciaEstoque", "Inventario",
-  "Cotacao", "Contrato", "Chamado",
+  "Cotacao", "Contrato", "Chamado", "Vistoria", "Negociacao",
 ]);
 
 /** Campos que apontam para um registro específico: com eles a consulta não é filtrada pela loja. */

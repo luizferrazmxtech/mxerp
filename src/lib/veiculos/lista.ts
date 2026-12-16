@@ -2,6 +2,8 @@ import { Prisma } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { estoquesDe } from "@/lib/itens/produtos";
 import { normalizarPlaca } from "./tipos";
+import { doisPrecos, precosDosProdutos, tabelasDeUso } from "./precos";
+import { propostasPorVeiculo } from "./negociacoes";
 
 export type ParamsVeiculos = Record<string, string | undefined>;
 export type SituacaoVeiculo = "estoque" | "reservado" | "vendido" | "sem";
@@ -11,6 +13,10 @@ export type LinhaVeiculo = {
   condicao: string; tipo: string; marca: string | null; modelo: string | null; versao: string | null; anoFabricacao: number | null; anoModelo: number | null;
   placa: string | null; chassi: string | null; cor: string | null; combustivel: string | null; cambio: string | null; km: number | null;
   opcionais: string[]; valorFipe: number | null; entrada: Date; dias: number; situacao: SituacaoVeiculo;
+  /** preço à vista (tabela "à vista" ou, sem ela, o preço padrão) e parcelado (null = sem tabela/valor parcelado) */
+  avista: number; parcelado: number | null;
+  /** propostas em análise, com contraproposta ou aprovadas */
+  propostas: number;
 };
 
 const DIA = 86_400_000;
@@ -47,8 +53,9 @@ export async function listarVeiculos(sp: ParamsVeiculos) {
     select: { id: true, codigo: true, nome: true, precoVenda: true, custo: true, ativo: true, createdAt: true, veiculo: true },
   });
   const ids = produtos.map((p) => p.id);
-  const [est, fotos, vendidos] = await Promise.all([
-    estoquesDe(ids),
+  const tabelas = await tabelasDeUso();
+  const [est, precos, propostas, fotos, vendidos] = await Promise.all([
+    estoquesDe(ids), precosDosProdutos(ids, tabelas), propostasPorVeiculo(ids),
     ids.length ? prisma.anexo.findMany({ where: { entidade: "FOTO_PRODUTO", entidadeId: { in: ids } }, orderBy: [{ ordem: "asc" }, { createdAt: "asc" }], select: { id: true, entidadeId: true } }) : [],
     ids.length ? prisma.movimentoEstoque.groupBy({ by: ["produtoId"], where: { produtoId: { in: ids }, origemTipo: "VENDA", tipo: "SAIDA" }, _max: { createdAt: true } }) : [],
   ]);
@@ -68,6 +75,7 @@ export async function listarVeiculos(sp: ParamsVeiculos) {
       condicao: v.condicao, tipo: v.tipo, marca: v.marca, modelo: v.modelo, versao: v.versao, anoFabricacao: v.anoFabricacao, anoModelo: v.anoModelo,
       placa: v.placa, chassi: v.chassi, cor: v.cor, combustivel: v.combustivel, cambio: v.cambio, km: v.km, opcionais: v.opcionais,
       valorFipe: v.valorFipe == null ? null : Number(v.valorFipe), entrada, dias: Math.max(0, Math.floor((fim - entrada.getTime()) / DIA)), situacao,
+      ...doisPrecos(Number(p.precoVenda), precos.get(p.id), tabelas), propostas: propostas.get(p.id) ?? 0,
     };
   });
 
@@ -87,8 +95,8 @@ export async function listarVeiculos(sp: ParamsVeiculos) {
   const cmp: Record<string, (a: LinhaVeiculo, b: LinhaVeiculo) => number> = {
     recentes: (a, b) => b.entrada.getTime() - a.entrada.getTime(),
     antigos: (a, b) => a.entrada.getTime() - b.entrada.getTime(),
-    preco: (a, b) => a.preco - b.preco,
-    "-preco": (a, b) => b.preco - a.preco,
+    preco: (a, b) => a.avista - b.avista,
+    "-preco": (a, b) => b.avista - a.avista,
     ano: (a, b) => (b.anoModelo ?? 0) - (a.anoModelo ?? 0),
     km: (a, b) => (a.km ?? 0) - (b.km ?? 0),
     nome: (a, b) => a.nome.localeCompare(b.nome, "pt-BR"),

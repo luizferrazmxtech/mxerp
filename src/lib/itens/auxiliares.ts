@@ -76,14 +76,21 @@ export async function salvarTipoValorAcao(_: Resultado, f: FormData): Promise<Re
   await exigirUsuario([...GER]);
   const id = txt(f, "id"), nome = txt(f, "nome"), lucro = lerNumero(txt(f, "lucro")) ?? 0;
   const padrao = f.get("padrao") === "1", porRegras = f.get("porRegras") === "1", lojas = f.getAll("lojas").map(String);
+  const uso = ["AVISTA", "PARCELADO"].includes(txt(f, "uso")) ? txt(f, "uso") : "";
   if (!nome) return { ok: false, mensagem: "Informe o nome" };
+  if (uso) {
+    // uma tabela à vista e uma parcelada por loja: é por esse uso que a lista de produtos e as propostas acham o preço
+    const outra = (await prisma.tipoValor.findMany({ where: { uso }, select: { id: true, nome: true, lojas: true } }))
+      .find((t) => t.id !== id && (!t.lojas.length || !lojas.length || t.lojas.some((l) => lojas.includes(l))));
+    if (outra) return { ok: false, mensagem: `A tabela ${outra.nome} já é a de valor ${uso === "AVISTA" ? "à vista" : "parcelado"} nessas lojas. Tire o uso dela antes.` };
+  }
   if (!lojas.length && (await prisma.empresa.count())) return { ok: false, mensagem: "Selecione ao menos uma loja" }; // sem empresa: vazio = todas
   if (!padrao && !(await prisma.tipoValor.count({ where: { padrao: true, NOT: id ? { id } : undefined } })))
     return { ok: false, mensagem: "Deixe ao menos um valor de venda como padrão" };
   try {
     await prisma.$transaction(async (tx) => {
       if (padrao) await tx.tipoValor.updateMany({ where: { padrao: true, NOT: id ? { id } : undefined }, data: { padrao: false } });
-      const t = id ? await tx.tipoValor.update({ where: { id }, data: { nome, lucro, padrao, porRegras, lojas } }) : await tx.tipoValor.create({ data: { nome, lucro, padrao, porRegras, lojas } });
+      const t = id ? await tx.tipoValor.update({ where: { id }, data: { nome, lucro, padrao, porRegras, lojas, uso } }) : await tx.tipoValor.create({ data: { nome, lucro, padrao, porRegras, lojas, uso } });
       if (padrao) {
         // o valor padrão é o preço que vai para vendas, OS e PDV
         await tx.$executeRaw`UPDATE "Produto" p SET "precoVenda" = v.valor FROM "ProdutoValor" v WHERE v."produtoId" = p.id AND v."tipoValorId" = ${t.id}`;

@@ -47,6 +47,17 @@ function Foto({ l, classe }: { l: LinhaVeiculo; classe: string }) {
     : <div className={`${classe} flex items-center justify-center bg-slate-100 text-slate-300`}><Icone nome="veiculo" size={40} /></div>;
 }
 
+/** Preço do card: à vista em destaque e, quando a loja tem tabela parcelada com outro valor, o parcelado embaixo. */
+function Precos({ l }: { l: LinhaVeiculo }) {
+  const dois = l.parcelado != null && l.parcelado !== l.avista;
+  return (
+    <>
+      <div className="text-[18px] font-bold leading-tight text-tinta">{brl(l.avista)}{dois && <span className="ml-1 text-[11px] font-normal text-slate-500">à vista</span>}</div>
+      {dois && <div className="text-[12px] text-slate-600">{brl(l.parcelado!)} <span className="text-[11px] text-slate-500">parcelado</span></div>}
+    </>
+  );
+}
+
 export default async function Veiculos({ searchParams }: { searchParams: Promise<Record<string, string | undefined>> }) {
   const sp = await searchParams;
   const [u, loja] = await Promise.all([usuarioAtual(), lojaAtual()]);
@@ -56,7 +67,7 @@ export default async function Veiculos({ searchParams }: { searchParams: Promise
   const { linhas, resumo, marcas } = await listarVeiculos(sp);
   const cards = sp.ver !== "lista";
   const { pagina, porPagina, linhas: visiveis } = paginar(linhas, sp, cards ? POR_PAGINA_CARDS : POR_PAGINA);
-  const soma = (ls: LinhaVeiculo[]) => ls.reduce((s, l) => s + l.preco, 0);
+  const soma = (ls: LinhaVeiculo[]) => ls.reduce((s, l) => s + l.avista, 0);
   const patio = resumo.estoque.length + resumo.reservado.length;
   const pct = (n: number) => (patio ? (n / patio) * 100 : 0);
   const sit = sp.sit ?? "patio";
@@ -125,6 +136,7 @@ export default async function Veiculos({ searchParams }: { searchParams: Promise
                 <Link href={`/produtos/${l.produtoId}`} className="relative block">
                   <Foto l={l} classe="aspect-[4/3] w-full" />
                   <span className="absolute left-2 top-2"><Selo s={l.situacao} /></span>
+                  {l.propostas > 0 && <span className="absolute bottom-2 left-2 rounded bg-violet-700 px-1.5 py-px text-[11px] font-semibold text-white">{l.propostas} proposta{l.propostas > 1 ? "s" : ""}</span>}
                   {l.condicao === "NOVO" && <span className="absolute right-2 top-2 rounded bg-tinta px-1.5 py-px text-[11px] font-semibold text-white">0 km</span>}
                 </Link>
                 <div className="flex flex-1 flex-col p-3">
@@ -140,10 +152,11 @@ export default async function Veiculos({ searchParams }: { searchParams: Promise
                   </div>
                   <div className="mt-auto flex items-end justify-between pt-3">
                     <div>
-                      <div className="text-[18px] font-bold text-tinta">{brl(l.preco)}</div>
+                      <Precos l={l} />
                       <div className="text-[11px] text-slate-500">{l.situacao === "vendido" ? `vendido após ${l.dias} dias` : `${l.dias} dias no pátio`}{l.valorFipe ? ` · FIPE ${brl(l.valorFipe)}` : ""}</div>
                     </div>
                     <div className="flex gap-1">
+                      {(l.situacao === "estoque" || l.situacao === "reservado") && <Link href={`/veiculos/negociacoes/adicionar?veiculo=${l.produtoId}`} className="btn-icone" title="Nova proposta"><Icone nome="negociacao" size={13} /></Link>}
                       <Link href={`/produtos/${l.produtoId}/editar`} className="btn-icone" title="Editar"><Icone nome="editar" size={13} /></Link>
                       <MenuProduto id={l.produtoId} nome={l.nome} />
                     </div>
@@ -160,7 +173,7 @@ export default async function Veiculos({ searchParams }: { searchParams: Promise
           <table className="tabela">
             <thead><tr>
               <th className="w-20"></th><th>Veículo</th><th className="w-24">Placa</th><th className="w-24">Ano</th><th className="w-28 text-right">Km</th>
-              <th className="w-28">Combustível</th><th className="w-24">Cor</th><th className="w-32 text-right">Valor</th><th className="w-24 text-right">Dias</th><th className="w-28">Situação</th><th className="w-24 text-right">Ações</th>
+              <th className="w-28">Combustível</th><th className="w-24">Cor</th><th className="w-36 text-right">Valor à vista</th><th className="w-24 text-right">Dias</th><th className="w-28">Situação</th><th className="w-24 text-right">Ações</th>
             </tr></thead>
             <tbody>
               {visiveis.map((l) => (
@@ -169,6 +182,7 @@ export default async function Veiculos({ searchParams }: { searchParams: Promise
                   <td>
                     <Link href={`/produtos/${l.produtoId}`} className="font-semibold hover:underline">{titulo(l)}</Link>
                     {l.condicao === "NOVO" && <span className="ml-1.5 rounded bg-tinta px-1 text-[10px] text-white">0 km</span>}
+                    {l.propostas > 0 && <Link href={`/veiculos/negociacoes?veiculo=${l.produtoId}`} className="ml-1.5 rounded bg-violet-700 px-1 text-[10px] text-white">{l.propostas} proposta{l.propostas > 1 ? "s" : ""}</Link>}
                     <div className="text-[11px] text-slate-500">{[l.versao, l.chassi && `Chassi ${l.chassi}`, `Cód. ${l.codigo}`].filter(Boolean).join(" · ")}</div>
                   </td>
                   <td className="font-mono">{placaFmt(l.placa) || "—"}</td>
@@ -176,11 +190,12 @@ export default async function Veiculos({ searchParams }: { searchParams: Promise
                   <td className="text-right">{l.km == null ? "—" : l.km.toLocaleString("pt-BR")}</td>
                   <td>{nomeCombustivel(l.combustivel) || "—"}</td>
                   <td>{l.cor || "—"}</td>
-                  <td className="text-right font-semibold">{brl(l.preco)}</td>
+                  <td className="text-right font-semibold">{brl(l.avista)}{l.parcelado != null && l.parcelado !== l.avista && <div className="text-[11px] font-normal text-slate-500">parcelado {brl(l.parcelado)}</div>}</td>
                   <td className="text-right" title={`Entrada em ${dataSP(l.entrada)}`}>{l.dias}</td>
                   <td><Selo s={l.situacao} /></td>
                   <td>
                     <div className="flex justify-end gap-1">
+                      {(l.situacao === "estoque" || l.situacao === "reservado") && <Link href={`/veiculos/negociacoes/adicionar?veiculo=${l.produtoId}`} className="btn-icone" title="Nova proposta"><Icone nome="negociacao" size={13} /></Link>}
                       <Link href={`/produtos/${l.produtoId}/editar`} className="btn-icone" title="Editar"><Icone nome="editar" size={13} /></Link>
                       <MenuProduto id={l.produtoId} nome={l.nome} />
                     </div>

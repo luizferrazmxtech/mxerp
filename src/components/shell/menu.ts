@@ -24,7 +24,6 @@ export const MENU: ItemMenu[] = [
   },
   {
     rotulo: "Itens", icone: "itens", filhos: [
-      { rotulo: "Veículos", href: "/veiculos", icone: "veiculo" },
       { rotulo: "Produtos", href: "/produtos", icone: "produtos" },
       { rotulo: "Serviços", href: "/servicos", icone: "servicos" },
       {
@@ -37,6 +36,15 @@ export const MENU: ItemMenu[] = [
           { rotulo: "Campos extras", href: "/campos-extras?entidade=PRODUTO", icone: "ajustes" },
         ],
       },
+    ],
+  },
+  {
+    // loja de veículos (Empresa.segmento): o grupo inteiro some nas outras empresas
+    rotulo: "Veículos", icone: "veiculo", filhos: [
+      { rotulo: "Estoque de veículos", href: "/veiculos", icone: "veiculo" },
+      { rotulo: "Negociações", href: "/veiculos/negociacoes", icone: "negociacao" },
+      { rotulo: "Vistorias do usado", href: "/veiculos/vistorias", icone: "vistoria" },
+      { rotulo: "Financeiras", href: "/veiculos/financeiras", icone: "financeiro" },
     ],
   },
   {
@@ -252,7 +260,7 @@ export const MODULOS: { prefixo: string; rotulo: string; cor: string; icone: str
   { prefixo: "/fornecedores", rotulo: "Cadastros", cor: "#5b6573", icone: "cadastros" },
   { prefixo: "/servicos", rotulo: "Itens", cor: "#5b6573", icone: "itens" },
   { prefixo: "/produtos", rotulo: "Itens", cor: "#5b6573", icone: "itens" },
-  { prefixo: "/veiculos", rotulo: "Itens", cor: "#5b6573", icone: "itens" },
+  { prefixo: "/veiculos", rotulo: "Veículos", cor: "#1f5f8b", icone: "veiculo" },
   { prefixo: "/etiquetas", rotulo: "Itens", cor: "#5b6573", icone: "itens" },
   { prefixo: "/valores-venda", rotulo: "Itens", cor: "#5b6573", icone: "itens" },
   { prefixo: "/grupos-produtos", rotulo: "Itens", cor: "#5b6573", icone: "itens" },
@@ -270,7 +278,7 @@ export const MODULOS: { prefixo: string; rotulo: string; cor: string; icone: str
 const SO_BALCAO = new Set(["/vendas/balcao", "/vendas/caixas"]);
 
 /** Telas do segmento loja de veículos: só aparecem com a empresa (CNPJ) marcada com esse segmento. */
-const SO_VEICULOS = new Set(["/veiculos"]);
+const SO_VEICULOS = new Set(["/veiculos", "/veiculos/negociacoes", "/veiculos/vistorias", "/veiculos/financeiras"]);
 
 export function menuDoPapel(papel: PapelUsuario, acoes?: ReadonlySet<string>, opcoes?: { balcao?: boolean; caixaAberto?: boolean; veiculos?: boolean }): ItemMenu[] {
   const semBalcao = opcoes?.balcao === false;
