@@ -14,6 +14,8 @@ const { montarNfe } = await import("@/lib/fiscal/nfe");
 const { assinarXml } = await import("@/lib/fiscal/assinatura");
 const { lerCertificado } = await import("@/lib/fiscal/certificado");
 const { listarVeiculos } = await import("@/lib/veiculos/lista");
+const { whereProdutos } = await import("@/lib/itens/filtros");
+const { naLoja } = await import("@/lib/empresa/loja");
 const { veicProdDe, infAdProdVeiculo } = await import("@/lib/veiculos/veiculos");
 const { VEICULO_VAZIO, renavamValido, placaValida, chassiValido, nomeSugerido, placaFmt } = await import("@/lib/veiculos/tipos");
 const { menuDoPapel } = await import("@/components/shell/menu");
@@ -138,6 +140,18 @@ describe("NF-e de veículo", () => {
     expect(totais.vNF).toBe(52900);
     expect(validarXsd(assinarXml(xml, cert, { tag: "infNFe", pai: "NFe" }))).toBe("ok");
     expect(() => montarNfe(nota([{ ...item, csosn: null, cstIcms: "20", aliquotaIcms: 18 }], 3))).toThrow(/redução/);
+  });
+});
+
+describe("veículo é só da empresa em que foi cadastrado", () => {
+  it("não aparece na lista de produtos nem na de veículos de outra empresa do grupo", async () => {
+    await prod.salvarProduto(dados({ lojas: ["loja-veiculos"] }), null);
+    await prod.salvarProduto(dados({ codigo: "P1", nome: "Filtro de óleo", veiculo: undefined, quantidadeInicial: "", lojas: ["loja-pecas"] }), null);
+    const nomes = async (loja: string) => naLoja(loja, async () => (await prisma.produto.findMany({ where: await whereProdutos({}), orderBy: { codigo: "asc" } })).map((p) => p.codigo));
+    expect(await nomes("loja-pecas")).toEqual(["P1"]);
+    expect(await nomes("loja-veiculos")).toEqual(["V1"]);
+    expect((await naLoja("loja-pecas", () => listarVeiculos({ sit: "todos" }))).linhas).toHaveLength(0);
+    expect((await naLoja("loja-veiculos", () => listarVeiculos({ sit: "todos" }))).linhas).toHaveLength(1);
   });
 });
 

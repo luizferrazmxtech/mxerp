@@ -65,7 +65,7 @@ export default async function Veiculos({ searchParams }: { searchParams: Promise
   return (
     <Pagina titulo="Veículos" icone="veiculo" trilha={[{ rotulo: "Veículos", href: "/veiculos" }, { rotulo: "Listar" }]}>
       {verResumo && (
-        <Resumo cartoes={[
+        <Resumo compacto cartoes={[
           { rotulo: "No pátio", valor: String(patio), legenda: <>Valor de venda {brl(soma([...resumo.estoque, ...resumo.reservado]))}</>, icone: "veiculo", cor: "tinta", href: urlCom("/veiculos", sp, { sit: undefined, p: undefined }), ativo: sit === "patio" },
           { rotulo: "Disponíveis", valor: String(resumo.estoque.length), legenda: brl(soma(resumo.estoque)), icone: "confirmado", cor: "verde", pct: pct(resumo.estoque.length), href: urlCom("/veiculos", sp, { sit: "estoque", p: undefined }), ativo: sit === "estoque" },
           { rotulo: "Reservados", valor: String(resumo.reservado.length), legenda: brl(soma(resumo.reservado)), icone: "hoje", cor: "amarelo", pct: pct(resumo.reservado.length), href: urlCom("/veiculos", sp, { sit: "reservado", p: undefined }), ativo: sit === "reservado" },
@@ -80,7 +80,7 @@ export default async function Veiculos({ searchParams }: { searchParams: Promise
             <Link href={urlCom("/veiculos", sp, { ver: undefined, p: undefined, pp: undefined })} className={`flex items-center gap-1 px-2.5 py-[6px] text-[13px] ${cards ? "bg-tinta text-white" : "bg-white hover:bg-slate-50"}`} title="Ver em cards"><Icone nome="cards" size={14} /> Cards</Link>
             <Link href={urlCom("/veiculos", sp, { ver: "lista", p: undefined, pp: undefined })} className={`flex items-center gap-1 border-l border-slate-300 px-2.5 py-[6px] text-[13px] ${!cards ? "bg-tinta text-white" : "bg-white hover:bg-slate-50"}`} title="Ver em lista"><Icone nome="lista" size={14} /> Lista</Link>
           </div>
-          <Suspenso direita botao={<><Icone nome="filtro" size={14} /> {ORDENS.find((x) => x.valor === (sp.o ?? "recentes"))?.nome ?? "Ordenar"} <Icone nome="abaixo" size={12} /></>}>
+          <Suspenso direita classe="btn-sec whitespace-nowrap" botao={<><Icone nome="filtro" size={14} /> {ORDENS.find((x) => x.valor === (sp.o ?? "recentes"))?.nome ?? "Ordenar"} <Icone nome="abaixo" size={12} /></>}>
             {ORDENS.map((x) => <LinkSuspenso key={x.valor} href={urlCom("/veiculos", sp, { o: x.valor === "recentes" ? undefined : x.valor, p: undefined })}>{x.nome}</LinkSuspenso>)}
           </Suspenso>
         </>} />
