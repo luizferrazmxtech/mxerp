@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/db";
 import { lojaAtualId } from "@/lib/empresa/loja";
+import { tabelasPorForma, type TabelasPorForma } from "@/lib/itens/precoForma";
 import { SEGMENTO_VEICULOS } from "./tipos";
 
 /**
@@ -27,6 +28,12 @@ export async function tabelasDeUso() {
   const tipos = await prisma.tipoValor.findMany({ where: { uso: { in: ["AVISTA", "PARCELADO"] } }, orderBy: [{ padrao: "desc" }, { nome: "asc" }], select: { id: true, nome: true, uso: true, lojas: true } });
   const vale = tipos.filter((t) => !loja || !t.lojas.length || t.lojas.includes(loja));
   return { avista: vale.find((t) => t.uso === "AVISTA") ?? null, parcelado: vale.find((t) => t.uso === "PARCELADO") ?? null };
+}
+
+/** As tabelas "à vista" e "parcelado" que a forma de pagamento escolhe na loja atual (null = a loja não usa isso). */
+export async function tabelasDaForma(): Promise<TabelasPorForma | null> {
+  const [uso, padrao] = await Promise.all([tabelasDeUso(), prisma.tipoValor.findFirst({ orderBy: [{ padrao: "desc" }, { nome: "asc" }], select: { id: true } })]);
+  return tabelasPorForma({ avista: uso.avista?.id ?? null, parcelado: uso.parcelado?.id ?? null }, padrao?.id ?? null);
 }
 
 export type PrecosProduto = { avista: number | null; parcelado: number | null };

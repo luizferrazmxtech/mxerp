@@ -13,7 +13,7 @@ import { CAMPOS_VENDA, COLUNAS_ITENS } from "@/lib/orcamentos/tipos";
 import { avisoSituacao, baseVendas, tituloVendas } from "./ListaVendas";
 import { negociacaoCompleta } from "@/lib/veiculos/negociacoes";
 import { nomePagamento } from "@/lib/veiculos/negocio";
-import { tabelasDeUso } from "@/lib/veiculos/precos";
+import { tabelasDeUso, tabelasDaForma } from "@/lib/veiculos/precos";
 import { garantirFormasDaProposta, parcelasDaProposta } from "@/lib/veiculos/troca";
 
 const n2 = (v: unknown) => Number(v ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -35,7 +35,7 @@ export default async function PaginaFormVenda({ tipo, id, clienteId, negociacaoI
   const [vendedores, situacoes, formas, tiposValor, campos, centros, proximo, cfg, canais, padrao] = await Promise.all([
     prisma.usuario.findMany({ where: { ativo: true }, select: { id: true, nome: true }, orderBy: { nome: "asc" } }),
     prisma.situacaoVendaConfig.findMany({ orderBy: { ordem: "asc" } }),
-    prisma.formaPagamento.findMany({ where: { ativa: true }, select: { id: true, nome: true, tPag: true, taxa: true, taxas: true }, orderBy: { nome: "asc" } }).then((fs) => fs.map((f) => ({ ...f, taxa: Number(f.taxa) }))),
+    prisma.formaPagamento.findMany({ where: { ativa: true }, select: { id: true, nome: true, tPag: true, taxa: true, taxas: true, precoAVista: true }, orderBy: { nome: "asc" } }).then((fs) => fs.map((f) => ({ ...f, taxa: Number(f.taxa) }))),
     prisma.tipoValor.findMany({ orderBy: [{ padrao: "desc" }, { nome: "asc" }], select: { id: true, nome: true, padrao: true } }),
     prisma.campoExtra.findMany({ where: { entidade: "VENDA" }, orderBy: [{ ordem: "asc" }, { nome: "asc" }], select: { id: true, nome: true } }),
     centrosDeCustoUsados("venda"),
@@ -111,7 +111,7 @@ export default async function PaginaFormVenda({ tipo, id, clienteId, negociacaoI
   return (
     <Pagina titulo={`${acao} venda`} trilha={[{ rotulo: tituloVendas(tl), href: baseVendas(tl) }, { rotulo: acao }]}>
       <FormOrcamento inicial={inicial} modo="venda"
-        op={{ vendedores, situacoes: situacoes.map((s) => ({ id: s.id, nome: `${s.nome} (${avisoSituacao(s)})` })), formas, tiposValor, campos, centros: centros, canais: canalLista(canais.map((c) => c.nome), inicial.canal), freteMelhorEnvio: await freteAtivo() }}
+        op={{ vendedores, situacoes: situacoes.map((s) => ({ id: s.id, nome: `${s.nome} (${avisoSituacao(s)})` })), formas, tiposValor, campos, centros: centros, canais: canalLista(canais.map((c) => c.nome), inicial.canal), freteMelhorEnvio: await freteAtivo(), tabelasForma: await tabelasDaForma() }}
         vis={{
           dados: colunasVisiveis(u?.preferencias, "venda-campos", CAMPOS_VENDA, CAMPOS_VENDA.map((c) => c.chave)),
           itens: colunasVisiveis(u?.preferencias, "venda-itens", COLUNAS_ITENS, COLUNAS_ITENS.map((c) => c.chave)),

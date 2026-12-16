@@ -4,7 +4,8 @@ import { useEffect, useState } from "react";
 import { BANDEIRAS, calcularTaxa, maxVezes, pct, temTabela, tipoCartao } from "@/lib/financeiro/taxasCartao";
 
 export type Forma = { id: string; nome: string; diasPrazo: number; /** PIX do PagSeguro: mostra o QR antes de fechar */ pix?: boolean; /** PIX do Banco Inter (sem taxa): mostra o QR antes de fechar */ pixInter?: boolean;
-  /** para calcular a taxa (cartão: tabela por bandeira e vezes) */ tPag?: string; taxa?: number; taxas?: unknown };
+  /** para calcular a taxa (cartão: tabela por bandeira e vezes) */ tPag?: string; taxa?: number; taxas?: unknown;
+  /** com esta forma vale o preço da tabela à vista (src/lib/itens/precoForma.ts) */ precoAVista?: boolean };
 export type LinhaPag = { formaPagamentoId: string; valor: number; parcelas: number; bandeira?: string };
 
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });

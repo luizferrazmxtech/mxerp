@@ -3,9 +3,10 @@ import { LOJA_ATUAL } from "@/lib/empresa/loja";
 
 /** Cadastros financeiros mínimos para o sistema funcionar (idempotente). */
 export const FORMAS_PADRAO = [
-  { nome: "Dinheiro", tPag: "01", diasPrazo: 0 },
-  { nome: "PIX", tPag: "17", diasPrazo: 0 },
-  { nome: "Cartão de débito", tPag: "04", diasPrazo: 1 },
+  // dinheiro, Pix e débito: as formas em que vale o preço à vista (src/lib/itens/precoForma.ts)
+  { nome: "Dinheiro", tPag: "01", diasPrazo: 0, precoAVista: true },
+  { nome: "PIX", tPag: "17", diasPrazo: 0, precoAVista: true },
+  { nome: "Cartão de débito", tPag: "04", diasPrazo: 1, precoAVista: true },
   { nome: "Cartão de crédito", tPag: "03", diasPrazo: 30 },
   { nome: "Boleto", tPag: "15", diasPrazo: 30, boletoInter: true },
   { nome: "Crediário / a prazo", tPag: "05", diasPrazo: 30 },

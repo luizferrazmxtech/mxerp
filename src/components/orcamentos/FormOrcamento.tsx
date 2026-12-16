@@ -19,6 +19,7 @@ import { salvarPedidoForm } from "@/lib/vendas/acoes";
 import { salvarOsForm } from "@/lib/os/acoes";
 import { CAMPOS_OS, DURACOES_AGENDA, PRIORIDADES, TIPOS_ATENDIMENTO, equipamentoVazio, totaisOs, type DadosOs, type EquipamentoForm } from "@/lib/os/tipos";
 import { BANDEIRAS, calcularTaxa, maxVezes, pct, temTabela, tipoCartao } from "@/lib/financeiro/taxasCartao";
+import { ajustarPrecos, tabelaDoItem, valeAVista, type TabelasPorForma } from "@/lib/itens/precoForma";
 import { CAMPOS_DADOS, CAMPOS_VENDA, COLUNAS_ITENS, gerarParcelas, lerNumero, redistribuirParcelas, subtotalProduto, subtotalServico, totais, type DadosOrcamento, type LinhaProduto, type LinhaServico } from "@/lib/orcamentos/tipos";
 
 export type InicialOrcamento = DadosOrcamento & Partial<Omit<DadosOs, keyof DadosOrcamento>> & { id?: string; proximoNumero: number; anexos: { id: string; nome: string }[];
@@ -34,6 +35,8 @@ type Opcoes = {
   carros?: { equipeId: string; localId: string; nome: string }[];
   /** frete pelo Melhor Envio ligado: mostra "Cotar frete" no transporte */
   freteMelhorEnvio?: boolean;
+  /** tabelas "à vista" e "parcelado" da empresa: a forma de pagamento escolhe em qual os itens entram */
+  tabelasForma?: TabelasPorForma | null;
   /** só OS, com mais de uma empresa: quem fatura os serviços (a primeira é a empresa da OS) */
   empresas?: { id: string; nome: string }[];
   /** só OS: obras já usadas (sugestões do campo Obra) */
@@ -41,7 +44,7 @@ type Opcoes = {
 };
 
 /** forma de pagamento com o que precisa para calcular a taxa do cartão */
-type FormaOp = { id: string; nome: string; tPag?: string; taxa?: number; taxas?: unknown };
+type FormaOp = { id: string; nome: string; tPag?: string; taxa?: number; taxas?: unknown; /** com esta forma vale o preço da tabela à vista */ precoAVista?: boolean };
 
 const ehCartao = (f?: FormaOp) => (f && tipoCartao(f.tPag) && temTabela(f.taxas) ? tipoCartao(f.tPag) : null);
 
@@ -112,6 +115,35 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
   const ve = (c: string) => vis.dados.includes(c);
   const vi = (c: string) => vis.itens.includes(c);
   const padrao = op.tiposValor.find((t) => t.padrao)?.id ?? op.tiposValor[0]?.id ?? "";
+  // preço à vista só com as formas marcadas (dinheiro, débito, Pix); com qualquer outra, os itens vão para a tabela parcelada
+  const tabelasForma = op.tabelasForma ?? null;
+  const formasDoDoc = !tabelasForma || !(venda || d.gerarCondicoes) ? []
+    : (d.condicao === "PARCELADO" && d.parcelas.length ? d.parcelas.map((p) => p.formaPagamentoId || d.formaPagamentoId) : [d.formaPagamentoId]).filter(Boolean).map((id) => op.formas.find((f) => f.id === id));
+  const aVista = valeAVista(formasDoDoc);
+  const aVistaAntes = useRef(aVista);
+  const [avisoPreco, setAvisoPreco] = useState("");
+  const nomeTabela = (id: string) => op.tiposValor.find((t) => t.id === id)?.nome ?? "";
+  useEffect(() => {
+    // só quando a forma muda na tela: documento antigo aberto para editar não é reprecificado sozinho
+    if (aVistaAntes.current === aVista) return;
+    aVistaAntes.current = aVista;
+    if (!tabelasForma || aVista === null) return;
+    const r = ajustarPrecos(d.produtos, tabelasForma, aVista, n2);
+    if (r.trocados) setD((x) => ({ ...x, produtos: ajustarPrecos(x.produtos, tabelasForma, aVista, n2).linhas }));
+    const partes = [
+      r.trocados ? `${r.trocados} item(ns) ${aVista ? "voltaram para" : "passaram para"} a tabela ${nomeTabela(aVista ? tabelasForma.avista : tabelasForma.parcelado)}` : "",
+      !aVista && r.semPreco ? `${r.semPreco} item(ns) sem valor na tabela ${nomeTabela(tabelasForma.parcelado)} ficaram com o preço à vista` : "",
+      r.manuais ? `${r.manuais} item(ns) com valor digitado à mão não foram alterados` : "",
+    ].filter(Boolean);
+    setAvisoPreco(partes.length ? `${aVista ? "Todas as formas de pagamento aceitam o preço à vista" : "Há forma de pagamento sem preço à vista"}: ${partes.join("; ")}.` : "");
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [aVista]);
+  /** tabela e valor com que um produto escolhido entra na linha, já pela forma de pagamento */
+  const precoDeEntrada = (p: ProdutoBusca) => {
+    const pedida = tabelaDoItem(padrao, tabelasForma, aVista);
+    const v = p.valores.find((x) => x.tipoValorId === pedida);
+    return v && v.valor > 0 ? { tipoValorId: pedida, valor: v.valor } : { tipoValorId: padrao, valor: p.valores.find((x) => x.tipoValorId === padrao)?.valor ?? p.preco };
+  };
   // faturamento por etapas (só OS): cada item escolhe a etapa; item de etapa já faturada fica travado
   const faturadas = inicial.etapasFaturadas ?? [];
   const [porEtapas, setPorEtapas] = useState(faturadas.length > 0 || [...inicial.produtos, ...inicial.servicos].some((l) => l.etapa));
@@ -180,9 +212,9 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
                       )}</div>
                   ) : (<>
                     <Busca<ProdutoBusca> url={(q) => `/api/itens/busca?tipo=produto&q=${encodeURIComponent(q)}`} valor={null} rotulo={(p) => p.nome} autoFocus larguraMin={560} classeLinha={(p) => fundoEstoque(p.situacao)}
-                      linha={(p) => <LinhaItemBusca codigo={p.codigo} nome={p.nome} unidade={p.unidade} valor={p.valores.find((v) => v.tipoValorId === padrao)?.valor ?? p.preco} disponivel={p.disponivel} situacao={p.situacao} minimo={p.minimo} nosCarros={p.fisicoCarros} />}
-                      onEscolher={(p) => p && setProd(i, { produtoId: p.id, nome: p.nome, codigo: p.codigo, unidade: p.unidade, valores: p.valores, disponivel: p.disponivel, nosCarros: p.fisicoCarros, tipoValorId: padrao,
-                        valorUnit: n2(p.valores.find((v) => v.tipoValorId === padrao)?.valor ?? p.preco), eraAvulso: undefined })} />
+                      linha={(p) => <LinhaItemBusca codigo={p.codigo} nome={p.nome} unidade={p.unidade} valor={precoDeEntrada(p).valor} disponivel={p.disponivel} situacao={p.situacao} minimo={p.minimo} nosCarros={p.fisicoCarros} />}
+                      onEscolher={(p) => p && setProd(i, { produtoId: p.id, nome: p.nome, codigo: p.codigo, unidade: p.unidade, valores: p.valores, disponivel: p.disponivel, nosCarros: p.fisicoCarros, tipoValorId: precoDeEntrada(p).tipoValorId,
+                        valorUnit: n2(precoDeEntrada(p).valor), eraAvulso: undefined })} />
                     {l.eraAvulso && <span className="text-[11px] text-amber-700">No lugar do item avulso: {l.eraAvulso} · <button type="button" className="hover:underline" onClick={() => setProd(i, { avulso: true, nome: l.eraAvulso ?? "", eraAvulso: undefined })}>voltar</button></span>}
                   </>)}
                 </td>
@@ -192,7 +224,7 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
                   <select className="campo" value={l.tipoValorId} onChange={(e) => {
                     const v = l.valores?.find((x) => x.tipoValorId === e.target.value);
                     setProd(i, { tipoValorId: e.target.value, ...(v ? { valorUnit: n2(v.valor) } : {}) });
-                  }}>{op.tiposValor.map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}</select>
+                  }}>{op.tiposValor.map((t) => <option key={t.id} value={t.id} disabled={aVista === false && t.id === tabelasForma?.avista && t.id !== l.tipoValorId}>{t.nome}</option>)}</select>
                 </td>
                 <td><input className="campo text-right" value={l.valorUnit} onChange={(e) => setProd(i, { valorUnit: e.target.value })} /></td>
                 {vi("desconto") && <td><Desconto valor={l.desconto} pct={l.descontoPct} onValor={(v) => setProd(i, { desconto: v })} onPct={(v) => setProd(i, { descontoPct: v })} /></td>}
@@ -207,6 +239,7 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
       </div>
       <div className="flex flex-wrap gap-2 p-3"><button type="button" className="btn-sec" onClick={() => set("produtos", [...d.produtos, novoProduto()])}><Icone nome="mais" size={14} /> Adicionar produto</button>
         <button type="button" className="btn-sec" title="Item digitado na hora, sem cadastro de produto e sem movimentar estoque" onClick={() => set("produtos", [...d.produtos, { ...novoProduto(), avulso: true, unidade: "UN" }])}><Icone nome="mais" size={14} /> Adicionar item avulso</button></div>
+      {avisoPreco && <p className="mx-3 mb-3 rounded border border-sky-300 bg-sky-50 px-3 py-2 text-[12px] text-sky-900">{avisoPreco}</p>}
       {os && d.produtos.some((l) => l.avulso) && <p className="mx-3 mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-[12px] text-amber-800">Esta OS tem item avulso: conclui e fatura normalmente, sem mexer no estoque. Só a NF-e das peças pede trocar o item avulso pelo produto cadastrado (a NFS-e dos serviços sai normal).</p>}
     </Bloco>
   );
@@ -442,6 +475,7 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
                 </label>
               ))}
             </div>
+            {tabelasForma && <p className="mb-3 text-[12px] text-slate-600">O preço da tabela <b>{nomeTabela(tabelasForma.avista)}</b> vale só com {op.formas.filter((f) => f.precoAVista).map((f) => f.nome).join(", ") || "as formas marcadas com preço à vista"}. Com qualquer outra forma, os produtos passam para a tabela <b>{nomeTabela(tabelasForma.parcelado)}</b>.</p>}
             <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <Campo rotulo="Forma de pagamento"><select className="campo" value={d.formaPagamentoId} onChange={(e) => set("formaPagamentoId", e.target.value)}><option value="">Selecione</option>{op.formas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}</select></Campo>
               {d.condicao === "AVISTA" ? (
