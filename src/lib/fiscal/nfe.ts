@@ -66,7 +66,39 @@ export type ItemNota = {
   vTotTrib?: number; // Lei da transparência (IBPT)
   /** ICMS-ST retido anteriormente (CSOSN 500 / CST 60), já para a quantidade do item. Sem isso a SEFAZ rejeita (938). */
   stRetido?: StRetidoItem | null;
+  /** CST 20: % de redução da base de cálculo do ICMS */
+  reducaoBcIcms?: number | null;
+  /** veículo novo: grupo veicProd (só NF-e modelo 55) */
+  veicProd?: VeicProdNota | null;
+  /** informações adicionais do item (ex.: chassi, placa e RENAVAM do veículo usado) */
+  infAdProd?: string | null;
 };
+
+/** Grupo veicProd (detalhamento de veículo novo), na ordem do schema. */
+export type VeicProdNota = {
+  tpOp: string; chassi: string; cCor: string; xCor: string; pot: string; cilin: string; pesoL?: number | null; pesoB?: number | null;
+  nSerie: string; tpComb: string; nMotor: string; CMT: number; dist: string; anoMod: number; anoFab: number; tpPint: string;
+  tpVeic: string; espVeic: string; VIN: string; condVeic: string; cMod: string; cCorDENATRAN: string; lota: number; tpRest: string;
+};
+
+function veicProdXml(v: VeicProdNota) {
+  return g("veicProd", [
+    t("tpOp", v.tpOp), t("chassi", v.chassi), t("cCor", v.cCor.slice(0, 4)), t("xCor", v.xCor.slice(0, 40)), t("pot", v.pot.slice(0, 4)),
+    t("cilin", v.cilin.slice(0, 4)), t("pesoL", dec(v.pesoL ?? 0, 4)), t("pesoB", dec(v.pesoB ?? 0, 4)), t("nSerie", v.nSerie.slice(0, 9)),
+    t("tpComb", v.tpComb), t("nMotor", v.nMotor.slice(0, 21)), t("CMT", dec(v.CMT, 4)), t("dist", v.dist.slice(0, 4)),
+    t("anoMod", v.anoMod), t("anoFab", v.anoFab), t("tpPint", v.tpPint.slice(0, 1)), t("tpVeic", v.tpVeic), t("espVeic", v.espVeic),
+    t("VIN", v.VIN), t("condVeic", v.condVeic), t("cMod", v.cMod), t("cCorDENATRAN", v.cCorDENATRAN), t("lota", v.lota), t("tpRest", v.tpRest),
+  ]);
+}
+
+/** Base e valor do ICMS próprio do item (regime normal: CST 00 e CST 20 com redução da base). */
+export function icmsProprio(item: ItemNota) {
+  const cst = item.cstIcms ?? "00";
+  if (cst !== "00" && cst !== "20") return { vBC: 0, vICMS: 0 };
+  const vProd = Math.round((item.quantidade * item.valorUnit - (item.desconto ?? 0)) * 100) / 100;
+  const vBC = cst === "20" ? Math.round(vProd * (1 - (item.reducaoBcIcms ?? 0) / 100) * 100) / 100 : vProd;
+  return { vBC, vICMS: Math.round(vBC * (item.aliquotaIcms ?? 0)) / 100 };
+}
 
 /** Valores do ST retido na entrada (vêm da nota de compra), proporcionais à quantidade vendida. */
 export type StRetidoItem = { vBCSTRet: number; pST: number; vICMSSubstituto: number; vICMSSTRet: number; vBCFCPSTRet?: number; pFCPSTRet?: number; vFCPSTRet?: number };
@@ -151,10 +183,17 @@ function icms(item: ItemNota, crt: number) {
     throw new Error(`CSOSN ${csosn} ainda não suportado (item ${item.codigo})`);
   }
   const cst = item.cstIcms ?? "00";
-  const vProd = item.quantidade * item.valorUnit - (item.desconto ?? 0);
   if (cst === "00") {
     const p = item.aliquotaIcms ?? 0;
-    return g("ICMS", g("ICMS00", [t("orig", orig), t("CST", "00"), t("modBC", 3), t("vBC", dec(vProd)), t("pICMS", dec(p, 4)), t("vICMS", dec((vProd * p) / 100))]));
+    const v = icmsProprio(item);
+    return g("ICMS", g("ICMS00", [t("orig", orig), t("CST", "00"), t("modBC", 3), t("vBC", dec(v.vBC)), t("pICMS", dec(p, 4)), t("vICMS", dec(v.vICMS))]));
+  }
+  if (cst === "20") {
+    const p = item.aliquotaIcms ?? 0;
+    const red = item.reducaoBcIcms ?? 0;
+    if (!(red > 0 && red < 100)) throw new Error(`CST 20 sem o % de redução da base do ICMS (item ${item.codigo}): informe no Fiscal do produto`);
+    const v = icmsProprio(item);
+    return g("ICMS", g("ICMS20", [t("orig", orig), t("CST", "20"), t("modBC", 3), t("pRedBC", dec(red, 4)), t("vBC", dec(v.vBC)), t("pICMS", dec(p, 4)), t("vICMS", dec(v.vICMS))]));
   }
   if (["40", "41", "50"].includes(cst)) return g("ICMS", g("ICMS40", [t("orig", orig), t("CST", cst)]));
   if (cst === "60") return g("ICMS", g("ICMS60", [t("orig", orig), t("CST", "60"), ...stRetidoTags(item.stRetido)]));
@@ -178,6 +217,7 @@ export type NotaMontada = { chave: string; xml: string; totais: { vProd: number;
 /** Monta o <NFe> sem assinatura. */
 export function montarNfe(d: DadosNota): NotaMontada {
   if (!d.itens.length) throw new Error("Nota sem itens");
+  if (d.modelo === 65 && d.itens.some((i) => i.veicProd)) throw new Error("Veículo novo não pode sair em NFC-e (rejeição 736): emita NF-e");
   const uf = d.emitente.endereco.uf;
   const cUF = codigoUf(uf);
   const { chave, cDV, cNF } = gerarChave({
@@ -220,6 +260,7 @@ export function montarNfe(d: DadosNota): NotaMontada {
         t("vUnTrib", dec(it.valorUnit, 10)),
         desc > 0 && t("vDesc", dec(desc)),
         t("indTot", 1),
+        it.veicProd ? veicProdXml(it.veicProd) : "",
       ]),
       g("imposto", [
         it.vTotTrib ? t("vTotTrib", dec(it.vTotTrib)) : "",
@@ -227,12 +268,13 @@ export function montarNfe(d: DadosNota): NotaMontada {
         pis.xml,
         cofins.xml,
       ]),
+      t("infAdProd", it.infAdProd ? it.infAdProd.slice(0, 500) : undefined),
     ], { nItem: i + 1 });
   });
 
   // ICMS próprio só no regime normal
-  const vBC = d.emitente.crt === 3 ? d.itens.filter((i) => (i.cstIcms ?? "00") === "00").reduce((s, i) => s + i.quantidade * i.valorUnit - (i.desconto ?? 0), 0) : 0;
-  const vICMS = d.emitente.crt === 3 ? d.itens.filter((i) => (i.cstIcms ?? "00") === "00").reduce((s, i) => s + Math.round((i.quantidade * i.valorUnit - (i.desconto ?? 0)) * (i.aliquotaIcms ?? 0)) / 100, 0) : 0;
+  const vBC = d.emitente.crt === 3 ? d.itens.reduce((s, i) => s + icmsProprio(i).vBC, 0) : 0;
+  const vICMS = d.emitente.crt === 3 ? d.itens.reduce((s, i) => s + icmsProprio(i).vICMS, 0) : 0;
   const frete = d.frete ?? 0;
   const vNF = Math.round((vProd - vDesc + frete) * 100) / 100;
   const somaPag = d.pagamentos.reduce((s, p) => s + p.valor, 0);

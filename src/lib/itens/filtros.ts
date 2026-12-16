@@ -3,6 +3,7 @@ import { prisma } from "@/lib/db";
 import { palavras, wherePalavras } from "@/lib/busca/palavras";
 import { CODIGO_AVULSO } from "./avulso";
 import { situacaoAtivo } from "./ativos";
+import { lojaAtualId } from "@/lib/empresa/loja";
 
 export type ParamsLista = Record<string, string | undefined>;
 
@@ -25,6 +26,10 @@ export async function whereProdutos(sp: ParamsLista, opts: { variacoes?: "agrupa
   const agrupar = opts.variacoes !== "separadas";
   const porIds = (ids: string[]): Prisma.ProdutoWhereInput => (agrupar ? { OR: [{ id: { in: ids } }, { filhos: { some: { id: { in: ids } } } }] } : { id: { in: ids } });
   and.push(agrupar ? { paiId: null } : { filhos: { none: {} } });
+  // só os produtos marcados para a empresa atual (ou para todas). O filtro automático do Prisma é pulado quando o
+  // where tem código ou id (como o "código ≠ item avulso" acima), e a lista mostrava produtos só de outra empresa.
+  const lojaAtual = await lojaAtualId();
+  if (lojaAtual) and.push({ OR: [{ lojas: { has: lojaAtual } }, { lojas: { isEmpty: true } }] });
   if (sp.q?.trim()) and.push(porIds(await idsPorPalavras("Produto", sp.q, ["nome", "codigo", "gtin"], "gtin")));
   if (sp.nome?.trim()) and.push(porIds(await idsPorPalavras("Produto", sp.nome, ["nome"])));
   if (sp.codigo) {

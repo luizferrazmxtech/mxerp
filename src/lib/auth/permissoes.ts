@@ -9,6 +9,10 @@ const REGRAS: { prefixo: string; papeis: PapelUsuario[] }[] = [
   { prefixo: "/funcionarios", papeis: ["ADMIN", "GERENTE"] },
   { prefixo: "/campos-extras", papeis: ["ADMIN", "GERENTE"] },
   { prefixo: "/valores-venda", papeis: ["ADMIN", "GERENTE"] },
+  // loja de veículos: a tabela das financeiras (retornos e coeficientes) é da gerência; vistorias e negociações são de quem vende
+  { prefixo: "/veiculos/financeiras", papeis: ["ADMIN", "GERENTE"] },
+  { prefixo: "/veiculos/vistorias", papeis: ["ADMIN", "GERENTE", "OPERADOR", "CAIXA"] },
+  { prefixo: "/veiculos/negociacoes", papeis: ["ADMIN", "GERENTE", "OPERADOR", "CAIXA"] },
   { prefixo: "/grupos-produtos", papeis: ["ADMIN", "GERENTE"] },
   { prefixo: "/unidades", papeis: ["ADMIN", "GERENTE"] },
   { prefixo: "/grades", papeis: ["ADMIN", "GERENTE"] },

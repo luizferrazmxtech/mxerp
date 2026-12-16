@@ -4,11 +4,21 @@ import { whereLocaisDaLoja } from "@/lib/estoque/locais";
 import { Pagina } from "@/components/ui/Pagina";
 import { destinoSeguro } from "@/lib/empresa/abrirNaEmpresa";
 import FormProduto, { type InicialProduto } from "./FormProduto";
+import { lojaAtual } from "@/lib/empresa/atual";
+import { SEGMENTO_VEICULOS, VEICULO_VAZIO, nomeSugerido } from "@/lib/veiculos/tipos";
+import { daLojaAtual } from "@/lib/veiculos/precos";
+import { veiculoParaForm } from "@/lib/veiculos/veiculos";
 
 const cnpjFmt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/, "$1.$2.$3/$4-$5");
 const n = (v: unknown, casas = 2) => (v == null ? "" : Number(v).toLocaleString("pt-BR", { minimumFractionDigits: casas, maximumFractionDigits: 4 }));
 
-export default async function PaginaFormProduto({ id, aba, voltar }: { id?: string; aba?: string; voltar?: string }) {
+export default async function PaginaFormProduto({ id, aba, voltar, veiculo, vistoriaId }: {
+  id?: string; aba?: string; voltar?: string;
+  /** cadastro novo vindo da tela Veículos: já começa como veículo, só na loja atual, com 1 unidade */
+  veiculo?: boolean;
+  /** entrada no estoque do usado avaliado: os dados do veículo e o custo vêm da vistoria */
+  vistoriaId?: string;
+}) {
   if (id) {
     // variação se edita pelo produto principal (código, código de barras, preço e estoque de cada uma ficam lá)
     const v = await prisma.produto.findUnique({ where: { id }, select: { paiId: true } });
@@ -24,6 +34,8 @@ export default async function PaginaFormProduto({ id, aba, voltar }: { id?: stri
     prisma.campoExtra.findMany({ where: { entidade: "PRODUTO" }, orderBy: [{ ordem: "asc" }, { nome: "asc" }] }),
     prisma.grade.findMany({ orderBy: { nome: "asc" } }),
   ]);
+  const loja = await lojaAtual();
+  const segVeiculos = loja?.segmento === SEGMENTO_VEICULOS;
   const saldos = id ? await prisma.saldo.findMany({ where: { produtoId: id }, include: { local: { select: { depositoId: true } } } }) : [];
   const padrao = tipos.find((t) => t.padrao) ?? tipos[0];
   let inicial: InicialProduto = {
@@ -31,16 +43,34 @@ export default async function PaginaFormProduto({ id, aba, voltar }: { id?: stri
     unidade: unidades.find((u) => u.padrao)?.sigla ?? "UN", converte: false, unidadeCompra: "", fatorConversao: "1",
     ativo: true, vendidoSeparadamente: true, vendePdv: true, comissao: "", camposExtras: {}, peso: "", largura: "", altura: "", comprimento: "", descricao: "",
     custo: "0,00", despesasAcessorias: "0,00", outrasDespesas: "0,00",
-    valores: padrao ? [{ tipoValorId: padrao.id, nome: padrao.nome, lucroSugerido: String(Number(padrao.lucro)), lucroUtilizado: n(padrao.lucro), valor: "0,00", ativo: true }] : [],
+    // produto novo já vem com a linha da tabela padrão e das tabelas à vista e parcelado desta loja
+    valores: tipos.filter((t) => t.id === padrao?.id || (t.uso && (!loja || !t.lojas.length || t.lojas.includes(loja.id))))
+      .map((t) => ({ tipoValorId: t.id, nome: t.nome, lucroSugerido: String(Number(t.lucro)), lucroUtilizado: n(t.lucro), valor: "0,00", ativo: true })),
     estoqueMinimo: "", estoqueMaximo: "", quantidadeInicial: "", localId: "",
     ncm: "", cest: "", origem: "0", codigoBeneficio: "", pesoLiquido: "", pesoBruto: "", numeroFci: "", produtoEspecifico: "Não usar",
     cfopInterno: "", cfopExterno: "", csosn: "", cstIcms: "", aliquotaIcms: "", cstPis: "", cstCofins: "", cClassTrib: "",
-    fornecedores: [], lojas: empresas.map((e) => e.id), gradeIds: [], variacoes: [], componentes: [], fotos: [],
+    fornecedores: [], lojas: empresas.map((e) => e.id), gradeIds: [], variacoes: [], componentes: [], fotos: [], reducaoBcIcms: "",
+    ...(veiculo && segVeiculos ? {
+      // veículo é da loja de veículos (não aparece nas outras empresas) e entra com 1 unidade no estoque padrão
+      veiculo: { ...VEICULO_VAZIO, dataEntrada: new Date().toISOString().slice(0, 10) }, lojas: loja ? [loja.id] : empresas.map((e) => e.id),
+      unidade: "UN", quantidadeInicial: "1", vendePdv: false, ncm: "87032310",
+    } : {}),
   };
+  // usado que entrou na troca: dados do veículo e custo (valor avaliado + reparos estimados) vêm da vistoria
+  const vistoria = !id && veiculo && segVeiculos && vistoriaId ? await daLojaAtual(await prisma.vistoria.findUnique({ where: { id: vistoriaId } })) : null;
+  if (vistoria && vistoria.situacao !== "CANCELADA" && !vistoria.produtoId && inicial.veiculo) {
+    const dv = {
+      ...inicial.veiculo, tipo: vistoria.tipo, marca: vistoria.marca ?? "", modelo: vistoria.modelo ?? "", versao: vistoria.versao ?? "",
+      anoFabricacao: vistoria.anoFabricacao ? String(vistoria.anoFabricacao) : "", anoModelo: vistoria.anoModelo ? String(vistoria.anoModelo) : "", placa: vistoria.placa ?? "", chassi: vistoria.chassi ?? "",
+      renavam: vistoria.renavam ?? "", cor: vistoria.cor ?? "", combustivel: vistoria.combustivel ?? inicial.veiculo.combustivel, cambio: vistoria.cambio ?? "", km: vistoria.km != null ? String(vistoria.km) : "",
+      codigoFipe: vistoria.codigoFipe ?? "", valorFipe: vistoria.valorFipe ? n(vistoria.valorFipe) : "",
+    };
+    inicial = { ...inicial, veiculo: dv, nome: nomeSugerido(dv), custo: n(vistoria.valorAvaliado ?? 0), outrasDespesas: n(vistoria.custoReparos) };
+  }
   if (id) {
     const p = await prisma.produto.findUnique({
       where: { id },
-      include: { valores: { include: { tipoValor: true } }, fornecedores: { include: { fornecedor: { select: { nome: true } } } }, variacoes: { orderBy: { ordem: "asc" } }, componentes: { include: { componente: { select: { nome: true } } } },
+      include: { veiculo: true, valores: { include: { tipoValor: true } }, fornecedores: { include: { fornecedor: { select: { nome: true } } } }, variacoes: { orderBy: { ordem: "asc" } }, componentes: { include: { componente: { select: { nome: true } } } },
         filhos: { orderBy: { codigo: "asc" }, select: { id: true, codigo: true, gtin: true, ativo: true, atributos: true, variacaoNome: true, precoProprio: true, precoVenda: true } } },
     });
     if (!p) notFound();
@@ -62,7 +92,8 @@ export default async function PaginaFormProduto({ id, aba, voltar }: { id?: stri
       ncm: s(p.ncm), cest: s(p.cest), origem: String(p.origem), codigoBeneficio: s(p.codigoBeneficio), pesoLiquido: n(p.pesoLiquido, 0), pesoBruto: n(p.pesoBruto, 0),
       numeroFci: s(p.numeroFci), produtoEspecifico: p.produtoEspecifico ?? "Não usar",
       cfopInterno: s(p.cfopInterno), cfopExterno: s(p.cfopExterno), csosn: s(p.csosn), cstIcms: s(p.cstIcms), aliquotaIcms: n(p.aliquotaIcms),
-      cstPis: s(p.cstPis), cstCofins: s(p.cstCofins), cClassTrib: s(p.cClassTrib),
+      cstPis: s(p.cstPis), cstCofins: s(p.cstCofins), cClassTrib: s(p.cClassTrib), reducaoBcIcms: n(p.reducaoBcIcms),
+      veiculo: p.veiculo ? veiculoParaForm(p.veiculo) : segVeiculos ? null : undefined,
       fornecedores: p.fornecedores.map((f) => ({ fornecedorId: f.fornecedorId, nome: f.fornecedor.nome, codigo: s(f.codigo) })),
       lojas: p.lojas.length ? p.lojas : empresas.map((e) => e.id),
       gradeIds: p.gradeIds,
@@ -76,18 +107,21 @@ export default async function PaginaFormProduto({ id, aba, voltar }: { id?: stri
     };
   }
   const acao = id ? "Editar" : "Adicionar";
+  const ehVeiculo = !!inicial.veiculo;
   return (
-    <Pagina titulo={`${acao} produto`} trilha={[{ rotulo: "Produtos", href: "/produtos" }, { rotulo: acao }]}>
+    <Pagina titulo={`${acao} ${ehVeiculo ? "veículo" : "produto"}`} trilha={[ehVeiculo ? { rotulo: "Veículos", href: "/veiculos" } : { rotulo: "Produtos", href: "/produtos" }, { rotulo: acao }]}>
       <FormProduto inicial={inicial} op={{
         grupos: grupos.map((g) => ({ id: g.id, nome: g.pai ? `${g.pai.nome} › ${g.nome}` : g.nome })),
         unidades: unidades.map((u) => ({ sigla: u.sigla, nome: u.nome })),
-        tiposValor: tipos.map((t) => ({ id: t.id, nome: t.nome, lucro: Number(t.lucro) })),
+        tiposValor: tipos.map((t) => ({ id: t.id, nome: t.nome, lucro: Number(t.lucro), uso: t.uso })),
         locais: locais.map((l) => ({ id: l.id, codigo: l.codigo, deposito: l.deposito.nome })),
         depositos: depositos.map((dp) => ({ id: dp.id, nome: dp.nome, quantidade: saldos.filter((s) => s.local.depositoId === dp.id).reduce((a, s) => a + Number(s.quantidade), 0) })),
         lojas: empresas.map((e) => ({ id: e.id, nome: e.nomeFantasia || e.razaoSocial, cnpj: cnpjFmt(e.cnpj) })),
         campos: campos.map((c) => ({ id: c.id, nome: c.nome })),
         grades: grades.map((g) => ({ id: g.id, nome: g.nome, variacoes: g.variacoes })),
-      }} abaInicial={aba} voltar={voltar ? destinoSeguro(voltar) : undefined} />
+        veiculos: segVeiculos,
+      }} abaInicial={aba ?? (ehVeiculo && !id ? "veiculo" : undefined)} voltar={voltar ? destinoSeguro(voltar) : undefined}
+        vistoria={vistoria && vistoria.situacao !== "CANCELADA" && !vistoria.produtoId ? vistoria.id : undefined} />
     </Pagina>
   );
 }

@@ -47,7 +47,7 @@ export default async function RootLayout({ children }: { children: React.ReactNo
           <main>{children}</main>
         ) : (
           <AppShell
-            menu={menuDoPapel(usuario.papel, acoes, { balcao, caixaAberto })}
+            menu={menuDoPapel(usuario.papel, acoes, { balcao, caixaAberto, veiculos: empresa?.segmento === "VEICULOS" })}
             usuario={{ nome: usuario.nome, papel: PAPEL[usuario.papel] ?? usuario.papel }}
             empresa={{ nome: empresa ? nomeLoja(empresa) : "MXTECH", cnpj: empresa ? cnpjFmt(empresa.cnpj) : null }}
             lojas={lojas.map((l) => ({ id: l.id, nome: nomeLoja(l), cnpj: cnpjFmt(l.cnpj), atual: l.id === empresa?.id }))}

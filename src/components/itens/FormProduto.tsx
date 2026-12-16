@@ -13,16 +13,21 @@ import type { LinhaEstoque } from "@/lib/estoque/consultas";
 import AbasVerticais, { Ajuda, Fotos, LinhaToggle, SimNao } from "./AbasVerticais";
 import BuscaFornecedor from "./BuscaFornecedor";
 import VariacoesProduto from "./VariacoesProduto";
+import AbaVeiculo from "@/components/veiculos/AbaVeiculo";
+import { nomeSugerido } from "@/lib/veiculos/tipos";
 
 export type InicialProduto = DadosProduto & { id?: string; fotos: string[] };
 type Opcoes = {
   grupos: { id: string; nome: string }[]; unidades: { sigla: string; nome: string }[];
-  tiposValor: { id: string; nome: string; lucro: number }[]; locais: { id: string; codigo: string; deposito: string }[];
+  tiposValor: { id: string; nome: string; lucro: number; uso?: string }[]; locais: { id: string; codigo: string; deposito: string }[];
   depositos: { id: string; nome: string; quantidade: number }[]; lojas: { id: string; nome: string; cnpj: string }[];
   campos: { id: string; nome: string }[];
   grades: { id: string; nome: string; variacoes: string[] }[];
+  /** loja de veículos (segmento da empresa atual): mostra a aba Veículo */
+  veiculos?: boolean;
 };
 
+const ABA_VEICULO = { chave: "veiculo", titulo: "Veículo", sub: "Placa, chassi, ano, km e opcionais", icone: "veiculo" };
 const ABAS = [
   { chave: "dados", titulo: "Dados", sub: "Nome, códigos e configurações", icone: "editar" },
   { chave: "detalhes", titulo: "Detalhes", sub: "Pesos, dimensões e campos extras", icone: "detalhes" },
@@ -35,15 +40,24 @@ const ABAS = [
 ];
 const n2 = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
-export default function FormProduto({ inicial, op, abaInicial, voltar }: {
+function SeloUso({ uso }: { uso?: string }) {
+  if (uso !== "AVISTA" && uso !== "PARCELADO") return null;
+  return <span className={`ml-2 rounded border px-1.5 text-[10px] font-semibold ${uso === "AVISTA" ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-violet-300 bg-violet-50 text-violet-700"}`} title={uso === "AVISTA" ? "Pix, débito e dinheiro" : "Cartão parcelado e financiamento"}>{uso === "AVISTA" ? "À vista" : "Parcelado"}</span>;
+}
+
+export default function FormProduto({ inicial, op, abaInicial, voltar, vistoria }: {
   inicial: InicialProduto; op: Opcoes;
+  /** vistoria do usado que está dando entrada no estoque (fica ligada ao veículo ao salvar) */
+  vistoria?: string;
   /** aba aberta ao entrar (ex.: "fiscal", vindo da nota sem NCM) */
   abaInicial?: string;
   /** depois de salvar (ou cancelar), volta para esta tela em vez da ficha do produto */
   voltar?: string;
 }) {
   const [d, setD] = useState(inicial);
-  const [aba, setAba] = useState(abaInicial && ABAS.some((a) => a.chave === abaInicial) ? abaInicial : "dados");
+  // loja de veículos (ou produto que já é veículo): aba Veículo logo depois de Dados
+  const abas = op.veiculos || inicial.veiculo ? [ABAS[0], ABA_VEICULO, ...ABAS.slice(1)] : ABAS;
+  const [aba, setAba] = useState(abaInicial && abas.some((a) => a.chave === abaInicial) ? abaInicial : "dados");
   const [estado, , pendente, formAcao] = useFormAcao<Resultado>(salvarProdutoForm, null);
   const [removidas, setRemovidas] = useState<string[]>([]);
   const set = <K extends keyof InicialProduto>(k: K, v: InicialProduto[K]) => setD((x) => ({ ...x, [k]: v }));
@@ -55,10 +69,11 @@ export default function FormProduto({ inicial, op, abaInicial, voltar }: {
     <form {...formAcao}>
       <input type="hidden" name="dados" value={JSON.stringify(d)} />
       {voltar && <input type="hidden" name="voltar" value={voltar} />}
+      {vistoria && <input type="hidden" name="vistoria" value={vistoria} />}
       <input type="hidden" name="ordemFotos" value={d.fotos.join(",")} />
       {removidas.map((r) => <input key={r} type="hidden" name="removerFoto" value={r} />)}
       <div className="grid gap-4 lg:grid-cols-[230px_1fr]">
-        <div><AbasVerticais abas={ABAS} ativa={aba} onTrocar={setAba} /></div>
+        <div><AbasVerticais abas={abas} ativa={aba} onTrocar={setAba} /></div>
         <div>
           {/* ------------------------------ Dados */}
           <div hidden={aba !== "dados"}>
@@ -128,6 +143,19 @@ export default function FormProduto({ inicial, op, abaInicial, voltar }: {
             </Bloco>
           </div>
 
+          {/* ------------------------------ Veículo (loja de veículos) */}
+          {abas.includes(ABA_VEICULO) && (
+            <div hidden={aba !== "veiculo"}>
+              <AbaVeiculo valor={d.veiculo} nome={d.nome} onNome={(n) => set("nome", n)}
+                onChange={(v) => setD((x) => ({
+                  ...x, veiculo: v,
+                  // nome em branco (ou ainda o sugerido): acompanha marca, modelo, ano, cor e placa
+                  ...(v && (!x.nome.trim() || (x.veiculo && x.nome === nomeSugerido(x.veiculo))) ? { nome: nomeSugerido(v) } : {}),
+                  ...(v ? { controlaEstoque: true, possuiVariacoes: false, possuiComposicao: false, unidade: x.unidade || "UN" } : {}),
+                }))} />
+            </div>
+          )}
+
           {/* ------------------------------ Detalhes */}
           <div hidden={aba !== "detalhes"}>
             <Bloco icone="ajustes" titulo={<>Defina as <b>regras de venda</b> do produto</>}>
@@ -178,7 +206,7 @@ export default function FormProduto({ inicial, op, abaInicial, voltar }: {
                       return (
                         <tr key={i}>
                           <td>
-                            {v.tipoValorId ? v.nome : (
+                            {v.tipoValorId ? <>{v.nome}<SeloUso uso={op.tiposValor.find((x) => x.id === v.tipoValorId)?.uso} /></> : (
                               <select className="campo" value="" onChange={(e) => { const t = op.tiposValor.find((x) => x.id === e.target.value); if (t) setValor(i, { tipoValorId: t.id, nome: t.nome, lucroSugerido: String(t.lucro) }); }}>
                                 <option value="">Selecione</option>{op.tiposValor.filter((t) => !d.valores.some((x) => x.tipoValorId === t.id)).map((t) => <option key={t.id} value={t.id}>{t.nome}</option>)}
                               </select>
@@ -255,6 +283,9 @@ export default function FormProduto({ inicial, op, abaInicial, voltar }: {
                 <Campo rotulo="CSOSN (Simples)"><input className="campo" value={d.csosn} onChange={(e) => set("csosn", e.target.value)} placeholder="102" /></Campo>
                 <Campo rotulo="CST ICMS"><input className="campo" value={d.cstIcms} onChange={(e) => set("cstIcms", e.target.value)} /></Campo>
                 <Campo rotulo="Alíquota ICMS (%)"><input className="campo text-right" value={d.aliquotaIcms} onChange={(e) => set("aliquotaIcms", e.target.value)} /></Campo>
+                {(d.cstIcms.trim() === "20" || !!d.reducaoBcIcms) && (
+                  <Campo rotulo="Redução da base do ICMS (%)"><input className="campo text-right" value={d.reducaoBcIcms ?? ""} onChange={(e) => set("reducaoBcIcms", e.target.value)} placeholder="Ex.: 95" /></Campo>
+                )}
                 <Campo rotulo="CST PIS"><input className="campo" value={d.cstPis} onChange={(e) => set("cstPis", e.target.value)} /></Campo>
                 <Campo rotulo="CST COFINS"><input className="campo" value={d.cstCofins} onChange={(e) => set("cstCofins", e.target.value)} /></Campo>
                 <Campo rotulo="cClassTrib (IBS/CBS)"><input className="campo" value={d.cClassTrib} onChange={(e) => set("cClassTrib", e.target.value)} /></Campo>

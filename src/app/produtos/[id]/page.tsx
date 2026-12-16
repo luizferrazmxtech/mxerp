@@ -1,4 +1,7 @@
 import Link from "@/components/Link";
+import { lojaAtual } from "@/lib/empresa/atual";
+import PropostasDoVeiculo from "@/components/veiculos/PropostasDoVeiculo";
+import DadosVeiculo from "@/components/veiculos/DadosVeiculo";
 import { notFound } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { ORIGENS } from "@/lib/itens/tipos";
@@ -38,10 +41,12 @@ export default async function VerProduto({ params, searchParams }: { params: Pro
     where: { id },
     include: { grupo: { include: { pai: true } }, valores: { include: { tipoValor: true } }, fornecedores: { include: { fornecedor: { select: { id: true, nome: true } } } },
       variacoes: { orderBy: { ordem: "asc" } }, componentes: { include: { componente: { select: { id: true, nome: true, codigo: true } } } }, localPadrao: true,
-      pai: { select: { id: true, nome: true, codigo: true } },
+      pai: { select: { id: true, nome: true, codigo: true } }, veiculo: true,
       filhos: { orderBy: { codigo: "asc" }, select: { id: true, codigo: true, gtin: true, variacaoNome: true, atributos: true, precoVenda: true, ativo: true } } },
   });
   if (!p) notFound();
+  // propostas só na empresa que é loja de veículos (o veículo pode ser aberto por link em outra empresa)
+  const lojaVeiculos = !!p.veiculo && (await lojaAtual())?.segmento === "VEICULOS";
   const aba = ABAS.some((a) => a.chave === sp.aba) ? sp.aba! : "valores";
   const [foto, criador, campos, saldos, reservado, empresas, depositos, reservadoCarros] = await Promise.all([
     prisma.anexo.findFirst({ where: { entidade: "FOTO_PRODUTO", entidadeId: id }, orderBy: [{ ordem: "asc" }, { createdAt: "asc" }], select: { id: true } }),
@@ -68,10 +73,11 @@ export default async function VerProduto({ params, searchParams }: { params: Pro
   const resLoja = Number(reservado._sum.quantidade ?? 0) - resCarros;
 
   return (
-    <Pagina voltar="/produtos" titulo="Visualizar produto" trilha={[{ rotulo: "Produtos", href: "/produtos" }, { rotulo: "Visualizar" }]}>
+    <Pagina voltar={p.veiculo ? "/veiculos" : "/produtos"} titulo={p.veiculo ? "Visualizar veículo" : "Visualizar produto"}
+      trilha={[p.veiculo ? { rotulo: "Veículos", href: "/veiculos" } : { rotulo: "Produtos", href: "/produtos" }, { rotulo: "Visualizar" }]}>
       <div className="mb-3 flex flex-wrap items-start gap-3">
         <div>
-          <h2 className="flex items-center gap-2 text-[18px]"><Icone nome="produtos" size={18} /> Produto #{p.codigo}
+          <h2 className="flex items-center gap-2 text-[18px]"><Icone nome={p.veiculo ? "veiculo" : "produtos"} size={18} /> {p.veiculo ? "Veículo" : "Produto"} #{p.codigo}
             {p.ativo ? <Pilula rotulo="Ativo" cor="border-emerald-300 bg-emerald-50 text-emerald-700" /> : <Pilula rotulo="Inativo" cor="border-red-300 bg-red-50 text-red-700" />}</h2>
           <p className="text-[12px] text-slate-500">Criado em {p.createdAt.toLocaleDateString("pt-BR", { day: "numeric", month: "long", year: "numeric", timeZone: "America/Sao_Paulo" })}{criador ? ` por ${criador.nome.toUpperCase()}` : ""}</p>
         </div>
@@ -102,6 +108,8 @@ export default async function VerProduto({ params, searchParams }: { params: Pro
             <div><b>Tipo:</b> {p.possuiComposicao ? "Kit (composição)" : temVariacoes ? `Produto com ${p.filhos.length} variações` : p.pai ? "Variação" : "Produto"}</div>
             {p.pai && <div><b>Variação de:</b> <Link href={`/produtos/${p.pai.id}`} className="text-marca hover:underline">{p.pai.codigo} {p.pai.nome}</Link> ({p.variacaoNome})</div>}
           </dl>
+          {p.veiculo && <DadosVeiculo v={p.veiculo} editar={`${base}/editar?aba=veiculo`} />}
+          {p.veiculo && lojaVeiculos && <PropostasDoVeiculo produtoId={p.id} />}
           <div className="mt-3 space-y-1 border-t pt-3">
             <Selo ok={p.controlaEstoque}>Movimenta estoque</Selo>
             <Selo ok={p.vendidoSeparadamente}>Vendido separadamente</Selo>
@@ -131,7 +139,7 @@ export default async function VerProduto({ params, searchParams }: { params: Pro
                 <h3 className="mb-3 font-semibold">Valores de venda</h3>
                 {p.valores.map((v) => (
                   <div key={v.id} className="mb-2 grid items-center gap-3 rounded border border-slate-200 p-3 text-[13px] sm:grid-cols-5">
-                    <div><b>{v.tipoValor.nome}</b>{v.tipoValor.padrao && <span className="ml-1 rounded bg-slate-100 px-1 text-[10px]">Padrão</span>}{!v.ativo && <span className="ml-1 text-red-600">(inativo)</span>}</div>
+                    <div><b>{v.tipoValor.nome}</b>{v.tipoValor.padrao && <span className="ml-1 rounded bg-slate-100 px-1 text-[10px]">Padrão</span>}{v.tipoValor.uso && <span className={`ml-1 rounded border px-1 text-[10px] font-semibold ${v.tipoValor.uso === "AVISTA" ? "border-emerald-300 bg-emerald-50 text-emerald-700" : "border-violet-300 bg-violet-50 text-violet-700"}`}>{v.tipoValor.uso === "AVISTA" ? "À vista" : "Parcelado"}</span>}{!v.ativo && <span className="ml-1 text-red-600">(inativo)</span>}</div>
                     <div><div className="text-slate-500">Lucro sugerido</div>{num2(v.tipoValor.lucro)}%</div>
                     <div><div className="text-slate-500">Lucro utilizado</div>{num2(v.lucroUtilizado)}%</div>
                     <div><div className="text-slate-500">Valor sugerido</div>{brl(custoFinal * (1 + Number(v.tipoValor.lucro) / 100))}</div>

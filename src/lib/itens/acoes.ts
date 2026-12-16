@@ -9,6 +9,7 @@ import { ajustarValoresEmMassa, clonarProduto, excluirProduto, gerarCodigoProdut
 import { salvarServico, excluirServico, gerarCodigoServico } from "./servicos";
 import { whereProdutos } from "./filtros";
 import { destinoSeguro } from "@/lib/empresa/abrirNaEmpresa";
+import { daLojaAtual } from "@/lib/veiculos/precos";
 import { lerNumero, type DadosProduto, type DadosServico } from "./tipos";
 
 export type Resultado = { ok: boolean; mensagem: string } | null;
@@ -38,6 +39,12 @@ export async function salvarProdutoForm(_: Resultado, form: FormData): Promise<R
     const d = JSON.parse(String(form.get("dados"))) as DadosProduto & { id?: string };
     const p = await salvarProduto(d, u.id, d.id);
     await gravarFotos("FOTO_PRODUTO", p.id, form, u.id);
+    // entrada no estoque do usado avaliado (loja de veículos): a vistoria passa a apontar para o veículo
+    const vistoria = String(form.get("vistoria") ?? "");
+    if (vistoria && !d.id && d.veiculo) {
+      const v = await daLojaAtual(await prisma.vistoria.findUnique({ where: { id: vistoria }, select: { empresaId: true, produtoId: true, situacao: true } }));
+      if (v && !v.produtoId && v.situacao !== "CANCELADA") await prisma.vistoria.update({ where: { id: vistoria }, data: { produtoId: p.id } });
+    }
     revalidatePath("/produtos");
     // vindo de outra tela (ex.: nota da venda com produto sem NCM): volta para ela
     const voltar = String(form.get("voltar") ?? "");

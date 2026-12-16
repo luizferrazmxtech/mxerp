@@ -5,6 +5,7 @@ import { whereProdutos, ordemProdutos, type ParamsLista } from "@/lib/itens/filt
 import { situacaoAtivo } from "@/lib/itens/ativos";
 import { estoquesDe } from "@/lib/itens/produtos";
 import { ajustarProdutosAcao, ajustarValoresAcao, excluirProdutosAcao } from "@/lib/itens/acoes";
+import { doisPrecos, precosDosProdutos, tabelasDeUso } from "@/lib/veiculos/precos";
 import { colunasVisiveis } from "@/lib/ui/colunas";
 import { dataSP, num2 } from "@/lib/ui/format";
 import { Pagina } from "@/components/ui/Pagina";
@@ -39,6 +40,10 @@ export default async function Produtos({ searchParams }: { searchParams: Promise
     sp.forn ? prisma.pessoa.findUnique({ where: { id: sp.forn }, select: { id: true, nome: true } }) : null,
   ]);
   const est = await estoquesDe(lista.map((p) => p.id));
+  // com tabela de valor "à vista" ou "parcelado" (Valores de venda), a coluna Valor vira duas
+  const tabelas = await tabelasDeUso();
+  const doisValores = !!(tabelas.avista || tabelas.parcelado);
+  const precos = doisValores ? await precosDosProdutos(lista.map((p) => p.id), tabelas) : null;
   const vis = colunasVisiveis(u?.preferencias, "/produtos", COLUNAS, ["codigo", "nome", "valor", "estoque"]);
   const tem = (c: string) => vis.includes(c);
   const modo = sp.acao;
@@ -53,7 +58,8 @@ export default async function Produtos({ searchParams }: { searchParams: Promise
           {selecao && <th className="w-8"></th>}
           {tem("codigo") && <Ordenar base="/produtos" params={sp} campo="codigo" className="w-36">Código</Ordenar>}
           {tem("nome") && <Ordenar base="/produtos" params={sp} campo="nome">Nome</Ordenar>}
-          {tem("valor") && <Ordenar base="/produtos" params={sp} campo="valor" className="w-32 text-right">Valor</Ordenar>}
+          {tem("valor") && <Ordenar base="/produtos" params={sp} campo="valor" className="w-32 text-right">{doisValores ? <span title="Pix, débito e dinheiro">À vista</span> : "Valor"}</Ordenar>}
+          {tem("valor") && doisValores && <th className="w-32 text-right" title="Cartão parcelado e financiamento">Parcelado</th>}
           {tem("estoque") && <th className="w-28 text-right">Estoque</th>}
           {tem("cadastrado") && <Ordenar base="/produtos" params={sp} campo="cadastrado" className="w-32">Cadastrado em</Ordenar>}
           <th className="w-28 text-right">Ações</th>
@@ -66,7 +72,11 @@ export default async function Produtos({ searchParams }: { searchParams: Promise
                 {selecao && <td><input type="checkbox" name="ids" value={p.id} /></td>}
                 {tem("codigo") && <td>{p.codigo}</td>}
                 {tem("nome") && <td><Link href={`/produtos/${p.id}`} className="hover:underline">{p.nome}</Link>{p._count.filhos > 0 && <Link href={`/produtos/${p.id}?aba=estoque`} className="ml-2 rounded border border-slate-300 px-1 text-[11px] text-slate-600 hover:bg-slate-100" title="Ver estoque por variação">{p._count.filhos} variações</Link>}{!p.ativo && <span className="ml-2 text-[11px]">(inativo)</span>}</td>}
-                {tem("valor") && <td className="text-right">{num2(p.precoVenda)}</td>}
+                {tem("valor") && !precos && <td className="text-right">{num2(p.precoVenda)}</td>}
+                {tem("valor") && precos && (() => {
+                  const v = doisPrecos(Number(p.precoVenda), precos.get(p.id), tabelas);
+                  return <><td className="text-right font-semibold text-emerald-700">{num2(v.avista)}</td><td className="text-right">{v.parcelado == null ? <span className="text-slate-400" title="Sem valor na tabela parcelado">—</span> : num2(v.parcelado)}</td></>;
+                })()}
                 {tem("estoque") && <td className="text-right"><CelulaEstoque controla={p.controlaEstoque} fisico={e.fisico} reservado={e.reservado} fisicoCarros={e.fisicoCarros} livreCarros={e.carros} minimo={p.estoqueMinimo} maximo={p.estoqueMaximo} /></td>}
                 {tem("cadastrado") && <td>{dataSP(p.createdAt)}</td>}
                 <td>
