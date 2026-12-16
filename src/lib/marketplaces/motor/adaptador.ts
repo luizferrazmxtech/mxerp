@@ -82,8 +82,8 @@ export type AdaptadorMarketplace = {
 
   anuncios(c: Conexao): Promise<AnuncioNorm[]>;
   alterarPreco(c: Conexao, a: { anuncioId: string; variacaoId: string }, preco: number): Promise<void>;
-  /** `preco` = preço salvo do anúncio (a Amazon precisa dele para reativar a oferta) */
-  pausar(c: Conexao, anuncioId: string, pausar: boolean, preco?: number): Promise<void>;
+  /** `preco` = preço salvo do anúncio (a Amazon precisa dele para reativar a oferta); `variacaoId` = o que a Shein pausa (SKC) */
+  pausar(c: Conexao, anuncioId: string, pausar: boolean, preco?: number, variacaoId?: string): Promise<void>;
   enviarEstoque(c: Conexao, a: { anuncioId: string; variacaoId: string }, qtd: number): Promise<void>;
 
   /** visitas por dia de cada anúncio (dia = AAAA-MM-DD), para a análise ganhando/perdendo */
