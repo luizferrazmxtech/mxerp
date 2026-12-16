@@ -4,6 +4,7 @@ import { garantirPadroes } from "./padroes";
 import { diaSP, somarDias } from "@/lib/datas";
 import { LOJA_ATUAL, sqlDaEstrutura } from "@/lib/empresa/loja";
 import { baixarTaxas, calculoDaForma, estornarTaxas, lancarTaxa, trocarFormaDaConta, usaTabela } from "./taxas";
+import { compensarPermuta, desfazerPermuta, formaDePermuta } from "./permuta";
 
 /** `parcelas`: nº de vezes; `bandeira`: só cartão (calcula a taxa pela tabela da forma). */
 export type Pagamento = { formaPagamentoId: string; valor: number; parcelas?: number; bandeira?: string | null };
@@ -67,7 +68,8 @@ export async function gerarRecebimentos(
     const valores = dividirParcelas(p.valor, n);
     for (let i = 0; i < n; i++) {
       const vencimento = somarDias(data, forma.diasPrazo * (i + 1));
-      const aVista = forma.diasPrazo === 0;
+      // troca / permuta não entra em caixa nem banco: fica em aberto e é compensada logo abaixo
+      const aVista = forma.diasPrazo === 0 && !forma.permuta;
       // à vista cai na conta da forma (ex.: PIX do PagSeguro cai na conta PagSeguro); sem conta, no Caixa
       const conta = aVista && forma.contaBancariaId ? forma.contaBancariaId : caixa.id;
       const l = await tx.lancamento.create({
@@ -89,6 +91,7 @@ export async function gerarRecebimentos(
           origemId: args.origemId,
         },
       });
+      if (forma.permuta) { await compensarPermuta(tx, l, forma, { data }); continue; }
       // taxa fixa da forma (ex.: PIX com taxa): sem taxa (0), nada é lançado
       if (Number(forma.taxa) > 0) await lancarTaxa(tx, l, forma, calculoDaForma(forma, valores[i]));
     }
@@ -114,7 +117,8 @@ export async function cancelarRecebimentos(tx: Tx, origemTipo: OrigemDocumento, 
   // a conta foi agrupada com outras num título: só dá para mexer depois de desagrupar (senão o título fica errado)
   const agrupada = await tx.lancamentoAgrupado.findFirst({ where: { origemTipo, origemId, ...filtro }, select: { lancamento: { select: { descricao: true } } } });
   if (agrupada) throw new Error(`A conta a receber deste documento foi agrupada no título "${agrupada.lancamento.descricao}" do financeiro: desagrupe o título antes (Financeiro › abra o título › Desagrupar)`);
-  const pagos = await tx.lancamento.count({ where: { origemTipo, origemId, ...filtro, pagoEm: { not: null } } });
+  // compensada por troca / permuta não é dinheiro recebido: sai junto com a conta a pagar do bem (cascade)
+  const pagos = await tx.lancamento.count({ where: { origemTipo, origemId, ...filtro, pagoEm: { not: null }, compensado: false } });
   if (pagos && !forcar) throw new Error("Há parcelas já recebidas. Estorne o recebimento antes de cancelar (menu ⋮ › Ver financeiro › ⋮ da conta › Estornar baixa).");
   await tx.lancamento.deleteMany({ where: { origemTipo, origemId, ...filtro } });
 }
@@ -188,6 +192,12 @@ export async function baixarLancamento(
 ) {
   let l = await tx.lancamento.findUniqueOrThrow({ where: { id } });
   if (l.pagoEm) throw new Error("Lançamento já baixado");
+  // baixa escolhendo troca / permuta: em vez de entrar numa conta bancária, compensa com a conta a pagar do bem recebido
+  const permuta = l.tipo === "RECEBER" ? await formaDePermuta(tx, args.formaPagamentoId) : null;
+  if (permuta) {
+    await tx.lancamento.deleteMany({ where: { taxaDeId: id, transacaoId: null } });
+    return compensarPermuta(tx, l, permuta, { data: args.data });
+  }
   if (args.formaPagamentoId !== undefined) l = await trocarFormaDaConta(tx, id, args.formaPagamentoId, { bandeira: args.bandeira, vezes: args.vezes });
   const juros = args.juros ?? 0;
   const desconto = args.desconto ?? 0;
@@ -201,8 +211,10 @@ export async function baixarLancamento(
 }
 
 export async function estornarLancamento(tx: Tx, id: string) {
-  const l = await tx.lancamento.findUniqueOrThrow({ where: { id }, select: { transferenciaId: true } });
+  const l = await tx.lancamento.findUniqueOrThrow({ where: { id }, select: { transferenciaId: true, compensado: true, permutaDeId: true } });
   if (l.transferenciaId) throw new Error("Isto é uma transferência entre contas: exclua a transferência em vez de estornar");
+  if (l.permutaDeId) throw new Error("Esta conta a pagar é o bem recebido numa troca / permuta: estorne a conta a receber que ela compensou");
+  if (l.compensado) return desfazerPermuta(tx, id);
   const r = await tx.lancamento.update({ where: { id }, data: { pagoEm: null, valorPago: null, juros: D(0), desconto: D(0) } });
   await estornarTaxas(tx, id);
   return r;

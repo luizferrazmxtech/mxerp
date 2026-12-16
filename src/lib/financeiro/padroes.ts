@@ -11,6 +11,8 @@ export const FORMAS_PADRAO = [
   { nome: "Crediário / a prazo", tPag: "05", diasPrazo: 30 },
   // compras: o valor vai para a carteira do fornecedor (sem conta a pagar) até o acordo do parcelamento
   { nome: "Carteira do fornecedor", tPag: "99", diasPrazo: 30, carteiraFornecedor: true },
+  // o cliente paga com um bem: gera a conta a pagar do bem e compensa com a conta a receber (src/lib/financeiro/permuta.ts)
+  { nome: "Troca / Permuta", tPag: "99", diasPrazo: 0, permuta: true },
 ];
 
 // `codigo` é a classificação inicial no plano de contas (1 = receitas, 2 = saídas); dá para mudar na tela

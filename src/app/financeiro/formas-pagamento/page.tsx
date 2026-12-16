@@ -62,6 +62,11 @@ export default async function FormasPagamento({ searchParams }: { searchParams: 
               <label><span className="rotulo">Situação</span><select name="ativa" defaultValue={editando?.ativa === false ? "0" : "1"} className="campo"><option value="1">Ativa</option><option value="0">Inativa</option></select></label>
               <label className="md:col-span-2"><span className="rotulo">Boleto pelo Banco Inter</span><select name="boletoInter" defaultValue={editando?.boletoInter ? "1" : "0"} className="campo"><option value="0">Não</option><option value="1">Sim, as parcelas viram boleto registrado</option></select></label>
               <label className="md:col-span-3"><span className="rotulo">Carteira do fornecedor (compras)</span><select name="carteiraFornecedor" defaultValue={editando?.carteiraFornecedor ? "1" : "0"} className="campo"><option value="0">Não</option><option value="1">Sim, a compra não gera conta a pagar: o valor vai para a carteira do fornecedor</option></select></label>
+              <label className="md:col-span-3"><span className="rotulo">Troca / permuta (vendas e OS)</span><select name="permuta" defaultValue={editando?.permuta ? "1" : "0"} className="campo"><option value="0">Não</option><option value="1">Sim, o cliente paga com um bem: gera a conta a pagar do bem e compensa as duas</option></select>
+                <span className="text-[11px] text-slate-500">Não entra dinheiro: a conta a receber é quitada contra a conta a pagar ao cliente, sem passar por caixa nem banco e fora do fluxo de caixa.</span></label>
+              <label className="md:col-span-3"><span className="rotulo">Plano de contas do bem recebido na troca</span>
+                <select name="categoriaPermutaId" defaultValue={editando?.categoriaPermutaId ?? ""} className="campo"><option value="">Padrão: Compra de mercadorias (estoque)</option>{categorias.map((c) => <option key={c.id} value={c.id}>{" ".repeat(c.nivel * 2)}{c.codigo ? `${c.codigo} ` : ""}{c.nome}</option>)}</select>
+                <span className="text-[11px] text-slate-500">Só vale quando a forma é troca / permuta.</span></label>
             </div>
           </Bloco>
           {ex && ex.taxa > 0 && <p className="mb-2 text-[12px] text-slate-500">Hoje: R$ 100,00 à vista paga {pct(ex.percentual)} de taxa.</p>}
@@ -75,9 +80,9 @@ export default async function FormasPagamento({ searchParams }: { searchParams: 
           <thead><tr><th>Forma</th><th>Tipo</th><th>Conta de destino</th><th>Taxa</th><th>Plano de contas da taxa</th><th className="text-right">Contas</th><th className="w-16 text-right">Ações</th></tr></thead>
           <tbody>{formas.map((f) => (
             <tr key={f.id} className={f.ativa ? "" : "opacity-50"}>
-              <td className="font-medium"><Link href={`/financeiro/formas-pagamento?editar=${f.id}`} className="hover:underline">{f.nome}</Link>{!f.ativa && <span className="ml-2 text-[11px] text-slate-500">(inativa)</span>}</td>
+              <td className="font-medium"><Link href={`/financeiro/formas-pagamento?editar=${f.id}`} className="hover:underline">{f.nome}</Link>{!f.ativa && <span className="ml-2 text-[11px] text-slate-500">(inativa)</span>}{f.permuta && <span className="ml-2 rounded border border-violet-300 bg-violet-50 px-1.5 py-px text-[11px] font-medium text-violet-700">troca / permuta</span>}</td>
               <td>{TIPO[f.tPag] ?? f.tPag}</td>
-              <td>{f.diasPrazo > 0 && !usaTabela(f) ? <span className="text-slate-500">fica em aberto ({f.diasPrazo} dias)</span> : f.contaBancariaId ? contaNome.get(f.contaBancariaId) ?? "—" : "Caixa"}</td>
+              <td>{f.permuta ? <span className="text-slate-500">compensa com a conta a pagar do bem</span> : f.diasPrazo > 0 && !usaTabela(f) ? <span className="text-slate-500">fica em aberto ({f.diasPrazo} dias)</span> : f.contaBancariaId ? contaNome.get(f.contaBancariaId) ?? "—" : "Caixa"}</td>
               <td>{resumoTaxa({ tPag: f.tPag, taxa: Number(f.taxa), taxas: f.taxas })}</td>
               <td className="text-[12px]">{f.categoriaTaxaId ? catNome.get(f.categoriaTaxaId) ?? "—" : <span className="text-slate-400">automático</span>}</td>
               <td className="text-right">{f._count.lancamentos}</td>

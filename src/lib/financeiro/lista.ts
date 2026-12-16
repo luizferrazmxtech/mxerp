@@ -4,7 +4,9 @@ import { cadaPalavra, contem } from "@/lib/busca/palavras";
 import { daPessoa, type PessoasDaBusca } from "@/lib/busca/pessoas";
 
 /** Situação de uma conta como nas listas do Gestão Click (Confirmado, Atrasado, Vence hoje, Em aberto). */
-export function situacaoConta(l: { pagoEm: Date | null; vencimento: Date }, hoje = diaSP()) {
+export function situacaoConta(l: { pagoEm: Date | null; vencimento: Date; compensado?: boolean }, hoje = diaSP()) {
+  // troca / permuta: quitada sem dinheiro, uma conta contra a outra
+  if (l.pagoEm && l.compensado) return { chave: "pagos", rotulo: "Compensada", pilula: "border-violet-300 bg-violet-50 text-violet-700" };
   if (l.pagoEm) return { chave: "pagos", rotulo: "Confirmado", pilula: "border-emerald-300 bg-emerald-50 text-emerald-700" };
   if (l.vencimento < hoje) return { chave: "vencidos", rotulo: "Atrasado", pilula: "border-red-300 bg-red-50 text-red-700" };
   if (l.vencimento.getTime() === hoje.getTime()) return { chave: "hoje", rotulo: "Vence hoje", pilula: "border-amber-300 bg-amber-50 text-amber-800" };

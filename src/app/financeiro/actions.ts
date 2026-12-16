@@ -109,9 +109,11 @@ export async function baixarContaAcao(_: Resultado, form: FormData): Promise<Res
   return tentar(async () => {
     await exigirAcao("financeiro.baixar");
     const conta = str(form.get("contaBancariaId"));
-    if (!conta) throw new Error("Escolha a conta bancária");
     const forma = str(form.get("formaPagamentoId"));
     if (!forma) throw new Error("Escolha a forma de pagamento");
+    // troca / permuta não passa por conta bancária: compensa com a conta a pagar do bem recebido
+    const permuta = !!(await prisma.formaPagamento.findUnique({ where: { id: forma }, select: { permuta: true } }))?.permuta;
+    if (!conta && !permuta) throw new Error("Escolha a conta bancária");
     const valorPago = str(form.get("valorPago")) ? num(form.get("valorPago")) : undefined;
     const c = cartao(str(form.get("bandeira")), str(form.get("vezes")));
     await prisma.$transaction((tx) =>

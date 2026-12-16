@@ -38,6 +38,8 @@ export default async function Proposta({ params }: { params: Promise<{ id: strin
     prisma.negociacao.findMany({ where: { produtoId: n.produtoId, situacao: { not: "CANCELADA" } }, orderBy: { valorProposta: "desc" }, select: { id: true, numero: true, situacao: true, valorProposta: true, data: true, vendedorNome: true, interessado: true, cliente: { select: { nome: true } } } }),
     n.vendaRef ? prisma.venda.findUnique({ where: { id: n.vendaRef }, select: { id: true, numero: true } }) : null,
   ]);
+  // usado na troca: as contas a pagar ao cliente que a venda lançou e compensou
+  const contasTroca = venda ? await prisma.lancamento.findMany({ where: { tipo: "PAGAR", compensado: true, permutaDe: { is: { origemTipo: "VENDA", origemId: venda.id } } }, select: { id: true, descricao: true } }) : [];
   const sit = situacaoNegociacao(n.situacao);
   const v = n.produto.veiculo;
   const proposta = Number(n.valorProposta), tabela = Number(n.valorTabela), dif = proposta - tabela;
@@ -149,6 +151,17 @@ export default async function Proposta({ params }: { params: Promise<{ id: strin
                             {vis.situacao !== "CONCLUIDA" && <span className="text-amber-700"> · vistoria não concluída</span>}
                           </div>
                           {vis.valorAvaliado != null && Number(p.valor) > Number(vis.valorAvaliado) && <div className="text-[12px] text-red-700">Entra {brl(Number(p.valor) - Number(vis.valorAvaliado))} acima do avaliado.</div>}
+                          {venda && (
+                            <div className="text-[12px]">
+                              {contasTroca.find((c) => c.descricao.includes(`(vistoria nº ${vis.numero})`))
+                                ? <Link href={`/financeiro/lancamentos/${contasTroca.find((c) => c.descricao.includes(`(vistoria nº ${vis.numero})`))!.id}`} className="text-violet-700 hover:underline">Conta a pagar ao cliente compensada com a venda</Link>
+                                : <span className="text-slate-500">Conta a pagar ainda não lançada (a venda precisa gerar o financeiro com a forma Troca / Permuta)</span>}
+                              {" · "}
+                              {vis.produtoId
+                                ? <Link href={`/produtos/${vis.produtoId}`} className="text-emerald-700 hover:underline">já está no estoque</Link>
+                                : <Link href={`/veiculos/adicionar?vistoria=${vis.id}`} className="font-semibold text-amber-700 hover:underline">dar entrada no estoque</Link>}
+                            </div>
+                          )}
                         </>}
                         {p.tipo === "FINANCIAMENTO" && <>
                           <b>{p.financeira?.nome ?? "Financeira"}</b> · retorno {p.retorno} ({n2(p.retornoPerc)}%) · {p.prazo} meses

@@ -43,6 +43,8 @@ export default async function VerConta({ params }: { params: Promise<{ id: strin
       pessoa: true, categoria: true, centroCusto: true, contaBancaria: true, formaPagamento: true,
       boletos: { orderBy: { createdAt: "desc" } }, transacao: { select: { id: true, data: true, descricao: true } },
       agrupados: { orderBy: [{ vencimento: "asc" }, { createdAt: "asc" }] },
+      permutas: { orderBy: { createdAt: "asc" }, select: { id: true, descricao: true, valor: true } },
+      permutaDe: { select: { id: true, descricao: true, valor: true } },
     },
   });
   if (!l) notFound();
@@ -71,7 +73,7 @@ export default async function VerConta({ params }: { params: Promise<{ id: strin
         <Link href={`/financeiro/adicionar?tipo=${l.tipo}&copia=${l.id}`} className="btn-sec"><Icone nome="copiar" size={14} /> Duplicar</Link>
         {orig && <Link href={orig.href} className="btn-sec"><Icone nome={orig.icone} size={14} /> {orig.rotulo}</Link>}
         {!pagar && pdf && <a href={pdf} target="_blank" rel="noreferrer" className="btn-sec"><Icone nome="boleto" size={14} /> Abrir boleto</a>}
-        {l.pagoEm && !l.transferenciaId && (
+        {l.pagoEm && !l.transferenciaId && !l.permutaDeId && (
           <BotaoAcao acao={estornarContaAcao.bind(null, l.id)} icone="atualizar" className="btn-sec" confirmar="Estornar esta baixa? A conta volta a ficar em aberto.">Estornar baixa</BotaoAcao>
         )}
         {podeDesagrupar && (
@@ -134,8 +136,20 @@ export default async function VerConta({ params }: { params: Promise<{ id: strin
                 <Linha rotulo="Valor pago"><b className="text-[#1d7a34]">{brl(l.valorPago)}</b></Linha>
                 {Number(l.juros) > 0 && <Linha rotulo="Juros / multa">{brl(l.juros)}</Linha>}
                 {Number(l.desconto) > 0 && <Linha rotulo="Desconto">{brl(l.desconto)}</Linha>}
-                <Linha rotulo="Conta bancária">{l.contaBancaria?.nome ?? "—"}</Linha>
+                <Linha rotulo="Conta bancária">{l.compensado ? <span className="text-[#6c757d]">não passa por conta (compensação)</span> : l.contaBancaria?.nome ?? "—"}</Linha>
                 <Linha rotulo="Forma de pagamento">{l.formaPagamento?.nome ?? <span className="text-[#a8323e]">não informada</span>}</Linha>
+                {l.compensado && (
+                  <div className="mt-2 rounded border border-violet-200 bg-violet-50 px-3 py-2 text-[13px] text-violet-900">
+                    <b>Troca / permuta.</b> {pagar ? "Esta conta a pagar é o bem recebido do cliente e foi compensada com a conta a receber:" : "Não entrou dinheiro: esta conta foi compensada com a conta a pagar do bem recebido:"}
+                    <ul className="mt-1 space-y-0.5">
+                      {(pagar ? (l.permutaDe ? [l.permutaDe] : []) : l.permutas).map((c) => (
+                        <li key={c.id}><Link href={`/financeiro/lancamentos/${c.id}`} className="sublinhado">{c.descricao}</Link> <span className="whitespace-nowrap">({brl(c.valor)})</span></li>
+                      ))}
+                    </ul>
+                    <span className="mt-1 block text-[12px] text-violet-800">Fica fora do fluxo de caixa. {pagar ? "Para desfazer, estorne a conta a receber." : "Estornar a baixa reabre esta conta e exclui a conta a pagar do bem."}</span>
+                  </div>
+                )}
+                {!l.compensado && (
                 <details className="mt-2 text-[13px]" open={!l.formaPagamentoId}>
                   <summary className="cursor-pointer text-[#6c757d]">{l.formaPagamentoId ? "Trocar a forma de pagamento" : "Informar a forma de pagamento"}</summary>
                   <FormAcao acao={formaDaContaPagaAcao} limpar={false} className="mt-2 grid gap-3" botao="Salvar forma" classeBotao="btn">
@@ -143,6 +157,7 @@ export default async function VerConta({ params }: { params: Promise<{ id: strin
                     <CampoFormaBaixa formas={formas} inicial={l.formaPagamentoId} />
                   </FormAcao>
                 </details>
+                )}
                 {l.transacao && <Linha rotulo="Conciliação">baixada pelo extrato ({dia(l.transacao.data)} · {l.transacao.descricao})</Linha>}
                 {l.transferenciaId && <Linha rotulo="Origem"><Link href="/financeiro/transferencias" className="sublinhado">Transferência entre contas</Link></Linha>}
               </div>
@@ -152,12 +167,12 @@ export default async function VerConta({ params }: { params: Promise<{ id: strin
                   <input type="hidden" name="id" value={l.id} />
                   <Campo rotulo="Data" obrigatorio><input type="date" name="data" defaultValue={iso(hoje)} required className="campo" /></Campo>
                   <Campo rotulo="Conta bancária" obrigatorio>
-                    <select name="contaBancariaId" required defaultValue={l.contaBancariaId ?? ""} className="campo"><option value="">Escolha</option>{contas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select>
+                    <select name="contaBancariaId" defaultValue={l.contaBancariaId ?? ""} className="campo"><option value="">Escolha</option>{contas.map((c) => <option key={c.id} value={c.id}>{c.nome}</option>)}</select>
                   </Campo>
                   <div className="grid gap-3 sm:col-span-2"><CampoFormaBaixa formas={formas} inicial={l.formaPagamentoId} /></div>
                   <Campo rotulo="Juros / multa"><input name="juros" inputMode="decimal" placeholder="0,00" className="campo" /></Campo>
                   <Campo rotulo="Desconto"><input name="desconto" inputMode="decimal" placeholder="0,00" className="campo" /></Campo>
-                  <p className="text-[12px] text-[#6c757d] sm:col-span-2">Valor da conta: <b>{brl(l.valor)}</b>. O valor pago é o valor + juros − desconto.</p>
+                  <p className="text-[12px] text-[#6c757d] sm:col-span-2">Valor da conta: <b>{brl(l.valor)}</b>. O valor pago é o valor + juros − desconto.{!pagar && formas.some((f) => f.permuta) && <> Na forma <b>troca / permuta</b> não entra dinheiro: o sistema lança a conta a pagar do bem recebido e compensa as duas (a conta bancária é ignorada).</>}</p>
                 </FormAcao>
               </div>
             )}

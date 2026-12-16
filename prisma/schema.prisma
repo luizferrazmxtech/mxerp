@@ -1888,6 +1888,10 @@ model FormaPagamento {
   /// cartão: taxas por grupo de bandeiras e nº de vezes (src/lib/financeiro/taxasCartao.ts); {} = sem tabela, usa `taxa`
   taxas              Json               @default("{}")
   categoriaTaxaId    String? // plano de contas da despesa com a taxa (vazio = "<conta de destino> taxas")
+  /// troca / permuta: a conta a receber não passa por caixa nem banco; gera uma conta a pagar ao cliente pelo bem
+  /// recebido e as duas são compensadas uma com a outra (src/lib/financeiro/permuta.ts)
+  permuta            Boolean            @default(false)
+  categoriaPermutaId String? // plano de contas da conta a pagar do bem recebido (vazio = "Compra de mercadorias (estoque)")
   pagamentos         VendaPagamento[]
   lancamentos        Lancamento[]
   orcamentos         Orcamento[]
@@ -1988,9 +1992,16 @@ model Lancamento {
   taxaDeId         String?
   taxaDe           Lancamento?          @relation("TaxaDoRecebimento", fields: [taxaDeId], references: [id], onDelete: Cascade)
   taxas            Lancamento[]         @relation("TaxaDoRecebimento")
+  /// baixa por compensação (troca / permuta): sem conta bancária e fora do fluxo de caixa
+  compensado       Boolean              @default(false)
+  /// conta a pagar do bem recebido em troca: aponta para a conta a receber que ela compensou e some junto com ela
+  permutaDeId      String?
+  permutaDe        Lancamento?          @relation("PermutaDoRecebimento", fields: [permutaDeId], references: [id], onDelete: Cascade)
+  permutas         Lancamento[]         @relation("PermutaDoRecebimento")
 
   @@index([tipo, vencimento])
   @@index([taxaDeId])
+  @@index([permutaDeId])
   @@index([competencia])
   @@index([origemTipo, origemId])
   @@index([transferenciaId])

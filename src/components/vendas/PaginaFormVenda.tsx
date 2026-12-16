@@ -14,6 +14,7 @@ import { avisoSituacao, baseVendas, tituloVendas } from "./ListaVendas";
 import { negociacaoCompleta } from "@/lib/veiculos/negociacoes";
 import { nomePagamento } from "@/lib/veiculos/negocio";
 import { tabelasDeUso } from "@/lib/veiculos/precos";
+import { garantirFormasDaProposta, parcelasDaProposta } from "@/lib/veiculos/troca";
 
 const n2 = (v: unknown) => Number(v ?? 0).toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const qt = (v: unknown) => Number(v ?? 0).toLocaleString("pt-BR", { maximumFractionDigits: 4 });
@@ -28,6 +29,9 @@ export default async function PaginaFormVenda({ tipo, id, clienteId, negociacaoI
   negociacaoId?: string;
 }) {
   const u = await usuarioAtual();
+  // venda de proposta: as formas dos pagamentos combinados (troca / permuta, financiamento) precisam existir antes de listar
+  const proposta = !id && negociacaoId ? await negociacaoCompleta(negociacaoId) : null;
+  if (proposta?.situacao === "APROVADA") await garantirFormasDaProposta(proposta.pagamentos.some((p) => p.tipo === "FINANCIAMENTO"));
   const [vendedores, situacoes, formas, tiposValor, campos, centros, proximo, cfg, canais, padrao] = await Promise.all([
     prisma.usuario.findMany({ where: { ativo: true }, select: { id: true, nome: true }, orderBy: { nome: "asc" } }),
     prisma.situacaoVendaConfig.findMany({ orderBy: { ordem: "asc" } }),
@@ -51,9 +55,9 @@ export default async function PaginaFormVenda({ tipo, id, clienteId, negociacaoI
     const c = await prisma.pessoa.findUnique({ where: { id: clienteId }, select: { id: true, nome: true } });
     if (c) inicial = { ...inicial, clienteId: c.id, clienteNome: c.nome };
   }
-  if (!id && negociacaoId) {
-    const n = await negociacaoCompleta(negociacaoId);
-    if (n && n.situacao === "APROVADA") {
+  if (proposta) {
+    const n = proposta;
+    if (n.situacao === "APROVADA") {
       const valores = await prisma.produtoValor.findMany({ where: { produtoId: n.produtoId, ativo: true }, select: { tipoValorId: true, valor: true } });
       const tabelas = await tabelasDeUso();
       const tipoValorId = (n.tabela === "PARCELADO" ? tabelas.parcelado?.id : tabelas.avista?.id) ?? tiposValor[0]?.id ?? "";
@@ -64,6 +68,10 @@ export default async function PaginaFormVenda({ tipo, id, clienteId, negociacaoI
           valores: valores.map((x) => ({ tipoValorId: x.tipoValorId, valor: Number(x.valor) })) }],
         observacaoInterna: [`Proposta nº ${n.numero} aprovada por ${n.analisadoPorNome ?? "gerente"}.`, ...linhas].join("\n"),
       };
+      // os pagamentos combinados viram as parcelas da venda (o usado na troca entra na forma de troca / permuta)
+      const parcelas = await parcelasDaProposta(n.pagamentos, hoje());
+      if (parcelas.length === 1) inicial = { ...inicial, condicao: "AVISTA", formaPagamentoId: parcelas[0].formaPagamentoId, vencimento: parcelas[0].vencimento, vezes: parcelas[0].vezes };
+      else if (parcelas.length > 1) inicial = { ...inicial, condicao: "PARCELADO", numParcelas: String(parcelas.length), parcelas };
     }
   }
   if (id) {

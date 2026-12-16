@@ -3,6 +3,7 @@ import { prisma, type Tx } from "@/lib/db";
 import { LOJA_ATUAL } from "@/lib/empresa/loja";
 import { categoria } from "./padroes";
 import { calcularTaxa, pct, tipoCartao, temTabela, type CalculoTaxa } from "./taxasCartao";
+import { compensarPermuta } from "./permuta";
 
 const D = (v: number) => new Prisma.Decimal(v.toFixed(2));
 const TARIFAS = "Tarifas bancárias e taxas de cartão";
@@ -81,6 +82,8 @@ export async function estornarTaxas(tx: Tx, recebId: string) {
 export async function taxaDaParcela(tx: Tx, receb: Lancamento, p: { bandeira?: string | null; vezes?: number | null }) {
   if (!receb.formaPagamentoId) return;
   const forma = await tx.formaPagamento.findUnique({ where: { id: receb.formaPagamentoId } });
+  // troca / permuta: não entra dinheiro; a conta nasce compensada com a conta a pagar do bem recebido
+  if (forma?.permuta) { await compensarPermuta(tx, receb, forma); return; }
   if (!forma || !cobraTaxa(forma)) return;
   const calc = calculoDaForma(forma, Number(receb.valor), p.bandeira, p.vezes);
   let l = receb;
@@ -98,6 +101,9 @@ export async function taxaDaParcela(tx: Tx, receb: Lancamento, p: { bandeira?: s
 export async function trocarFormaDaConta(tx: Tx, id: string, formaPagamentoId: string | null, cartaoInfo: { bandeira?: string | null; vezes?: number | null } = {}) {
   const l = await tx.lancamento.findUniqueOrThrow({ where: { id } });
   if ((l.formaPagamentoId ?? null) === (formaPagamentoId ?? null)) return l;
+  if (l.compensado) throw new Error("Esta conta foi compensada por troca / permuta: estorne a baixa para mudar a forma de pagamento");
+  if (l.pagoEm && formaPagamentoId && (await tx.formaPagamento.findUnique({ where: { id: formaPagamentoId }, select: { permuta: true } }))?.permuta)
+    throw new Error("Para compensar por troca / permuta, estorne a baixa e baixe de novo escolhendo esta forma");
   const r = await tx.lancamento.update({ where: { id }, data: { formaPagamentoId } });
   if (r.tipo !== "RECEBER") return r;
   await tx.lancamento.deleteMany({ where: { taxaDeId: id, transacaoId: null } });
@@ -111,7 +117,7 @@ export async function trocarFormaDaConta(tx: Tx, id: string, formaPagamentoId: s
 export async function opcoesFormaBaixa(atual?: string | null) {
   const formas = await prisma.formaPagamento.findMany({
     where: atual ? { OR: [{ ativa: true }, { id: atual }] } : { ativa: true }, orderBy: { nome: "asc" },
-    select: { id: true, nome: true, tPag: true, taxas: true },
+    select: { id: true, nome: true, tPag: true, taxas: true, permuta: true },
   });
-  return formas.map((f) => ({ id: f.id, nome: f.nome, cartao: usaTabela(f) ? tipoCartao(f.tPag) : null }));
+  return formas.map((f) => ({ id: f.id, nome: f.nome, cartao: usaTabela(f) ? tipoCartao(f.tPag) : null, permuta: f.permuta }));
 }
