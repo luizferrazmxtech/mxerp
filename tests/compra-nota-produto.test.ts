@@ -93,6 +93,44 @@ describe("lançar compra da nota recebida", () => {
     expect(Number(saldo?.quantidade)).toBe(610);
   });
 
+  it("cadastra o produto da nota em MAIÚSCULAS, sem mexer no código do fornecedor", async () => {
+    const p = await criarProdutoDaNota({
+      fornecedorId: forn, codigoFornecedor: "f-9a", codigo: " ab-12 ", nome: "  Fechadura eletrônica de embutir – aço inox ", unidade: "pç", gtin: "",
+      converte: false, unidadeCompra: "", fatorConversao: "", custoNota: "100", precoVenda: "",
+      ncm: "83014000", cest: "", origem: "0", cfopInterno: "5102", cfopExterno: "6102", csosn: "102", cstIcms: "00",
+    }, u.id);
+    const cad = await prisma.produto.findUniqueOrThrow({ where: { id: p.id }, include: { fornecedores: true } });
+    expect(cad).toMatchObject({ nome: "FECHADURA ELETRÔNICA DE EMBUTIR – AÇO INOX", codigo: "AB-12", unidade: "PÇ" });
+    expect(cad.fornecedores[0].codigo).toBe("f-9a");
+  });
+
+  it("preenche a tabela padrão e as de valor à vista e parcelado, pela margem de cada uma ou pelo valor digitado", async () => {
+    const avista = await prisma.tipoValor.create({ data: { nome: "Teste à vista", lucro: 20, uso: "AVISTA" } });
+    const prazo = await prisma.tipoValor.create({ data: { nome: "Teste parcelado", lucro: 35, uso: "PARCELADO" } });
+    const semUso = await prisma.tipoValor.create({ data: { nome: "Teste atacado", lucro: 10 } });
+    try {
+      const base = {
+        fornecedorId: forn, codigoFornecedor: "F-7", codigo: "", unidade: "UN", gtin: "", converte: false, unidadeCompra: "", fatorConversao: "", custoNota: "100", precoVenda: "",
+        ncm: "85444900", cest: "", origem: "0", cfopInterno: "5102", cfopExterno: "6102", csosn: "102", cstIcms: "00",
+      };
+      const a = await criarProdutoDaNota({ ...base, nome: "Produto pela margem" }, u.id);
+      const va = await prisma.produtoValor.findMany({ where: { produtoId: a.id } });
+      expect(Number(va.find((v) => v.tipoValorId === avista.id)?.valor)).toBe(120);
+      expect(Number(va.find((v) => v.tipoValorId === prazo.id)?.valor)).toBe(135);
+      // tabela comum que não é a padrão continua fora, como no cadastro normal do produto
+      expect(va.some((v) => v.tipoValorId === semUso.id)).toBe(false);
+
+      const b = await criarProdutoDaNota({ ...base, codigoFornecedor: "F-8", nome: "Produto com valor digitado", precos: { [avista.id]: "150", [prazo.id]: "" } }, u.id);
+      const vb = await prisma.produtoValor.findMany({ where: { produtoId: b.id } });
+      expect(Number(vb.find((v) => v.tipoValorId === avista.id)?.valor)).toBe(150);
+      expect(Number(vb.find((v) => v.tipoValorId === avista.id)?.lucroUtilizado)).toBe(50);
+      expect(Number(vb.find((v) => v.tipoValorId === prazo.id)?.valor)).toBe(135);
+    } finally {
+      await prisma.produtoValor.deleteMany({ where: { tipoValorId: { in: [avista.id, prazo.id, semUso.id] } } });
+      await prisma.tipoValor.deleteMany({ where: { id: { in: [avista.id, prazo.id, semUso.id] } } });
+    }
+  });
+
   it("completa NCM, CEST e código de barras vazios do produto ligado, sem mexer no que já está preenchido", async () => {
     await prisma.produto.update({ where: { id: conector }, data: { cest: "9999999" } });
     const { dados: d } = await compraDoXml(xmlNfe([{ cProd: "RJ45", xProd: "CONECTOR RJ45 CAT6 MACHO", uCom: "UN", qCom: 100, vUnCom: 0.9, ean: "7890000000017", cest: "1200100" }]));

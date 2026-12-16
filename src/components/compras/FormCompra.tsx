@@ -13,13 +13,13 @@ import type { PessoaBusca } from "@/lib/cadastros/tipos";
 import { ResumoConversao, SeletorUnidade } from "@/components/itens/CelulaConversao";
 import { fatorPeloNome, mesmaUnidade } from "@/lib/itens/unidades";
 import { salvarCompraForm, type Resultado } from "@/lib/compras/acoes";
-import { subtotalCompra, totaisCompra, type DadosCompra, type ItemNota, type LinhaCompra } from "@/lib/compras/tipos";
+import { subtotalCompra, totaisCompra, type DadosCompra, type ItemNota, type LinhaCompra, type TabelaDaNota } from "@/lib/compras/tipos";
 import CadastrarProdutoNota from "./CadastrarProdutoNota";
 import type { EstoqueEntrada } from "@/lib/estoque/entrada";
 import { gerarParcelas, lerNumero, redistribuirParcelas, type LinhaServico } from "@/lib/orcamentos/tipos";
 
 export type InicialCompra = DadosCompra & { id?: string; proximoNumero: number; anexos: { id: string; nome: string }[] };
-type Opcoes = { situacoes: { id: string; nome: string }[]; formas: { id: string; nome: string }[]; campos: { id: string; nome: string }[]; centros: string[]; estoques?: EstoqueEntrada[] };
+type Opcoes = { situacoes: { id: string; nome: string }[]; formas: { id: string; nome: string }[]; campos: { id: string; nome: string }[]; centros: string[]; estoques?: EstoqueEntrada[]; tabelas?: TabelaDaNota[] };
 type ProdutoBusca = { id: string; codigo: string; nome: string; unidade: string; custo: number; fisico: number | null; disponivel?: number | null; situacao?: SituacaoEstoque; minimo?: number; unidadeCompra: string | null; fatorConversao: number };
 type ProdutoLigavel = Pick<ProdutoBusca, "id" | "codigo" | "nome" | "unidade" | "custo" | "unidadeCompra" | "fatorConversao">;
 type ServicoBusca = { id: string; codigo: string; nome: string; preco: number };
@@ -106,7 +106,7 @@ export default function FormCompra({ inicial, op }: { inicial: InicialCompra; op
                     <div className="mt-1 space-y-1">
                       {!!l.sugestoes?.length && <div className="flex flex-wrap items-center gap-1 text-[11px]"><span className="text-slate-500">Parecidos:</span>
                         {l.sugestoes.map((p) => <button key={p.id} type="button" title={p.motivo} className="rounded border border-sky-200 bg-sky-50 px-1.5 py-0.5 text-sky-800 hover:bg-sky-100" onClick={() => ligar(i, l, p)}>{p.nome} <span className="text-sky-600">({p.motivo})</span></button>)}</div>}
-                      <CadastrarProdutoNota nota={l.nota} fornecedorId={d.fornecedorId} onCriado={(p) => ligar(i, l, { ...p, custo: 0 })} />
+                      <CadastrarProdutoNota nota={l.nota} fornecedorId={d.fornecedorId} tabelas={op.tabelas ?? []} onCriado={(p) => ligar(i, l, { ...p, custo: 0 })} />
                     </div>
                   )}
                 </td>
