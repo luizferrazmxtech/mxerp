@@ -80,3 +80,14 @@ export function ajustarPrecos<L extends Linha>(linhas: L[], tabelas: TabelasPorF
 export function precoPelaForma(p: { avista: number; parcelado: number | null }, vale: boolean | null): number {
   return vale === false && p.parcelado && p.parcelado > 0 ? p.parcelado : p.avista;
 }
+
+/** Tabela que o operador escolhe no PDV (padrão: parcelado). */
+export type TabelaPdv = "AVISTA" | "PARCELADO";
+
+/**
+ * PDV: vale o preço à vista? Só quando o operador escolheu a tabela à vista E nenhuma forma escolhida recusa o preço
+ * à vista (cartão de crédito, boleto…). Com a tabela parcelado, fica o parcelado mesmo pagando em Pix ou dinheiro.
+ */
+export function aVistaNoPdv(tabela: TabelaPdv, vale: boolean | null): boolean {
+  return tabela === "AVISTA" && vale !== false;
+}
