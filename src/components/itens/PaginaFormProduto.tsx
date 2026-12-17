@@ -109,6 +109,11 @@ export default async function PaginaFormProduto({ id, aba, voltar, veiculo, vist
       fotos: fotos.map((f) => f.id),
     };
   }
+  if (id) {
+    // tabela à vista ou parcelado criada depois do produto: a linha aparece (sem valor) para dar o preço aqui mesmo
+    const faltam = tipos.filter((t) => t.uso && (!loja || !t.lojas.length || t.lojas.includes(loja.id)) && !inicial.valores.some((v) => v.tipoValorId === t.id));
+    inicial = { ...inicial, valores: [...inicial.valores, ...faltam.map((t) => ({ tipoValorId: t.id, nome: t.nome, lucroSugerido: String(Number(t.lucro)), lucroUtilizado: "0,00", valor: "0,00", ativo: true }))] };
+  }
   const acao = id ? "Editar" : "Adicionar";
   const ehVeiculo = !!inicial.veiculo;
   return (
@@ -116,7 +121,8 @@ export default async function PaginaFormProduto({ id, aba, voltar, veiculo, vist
       <FormProduto inicial={inicial} op={{
         grupos: grupos.map((g) => ({ id: g.id, nome: g.pai ? `${g.pai.nome} › ${g.nome}` : g.nome })),
         unidades: unidades.map((u) => ({ sigla: u.sigla, nome: u.nome })),
-        tiposValor: tipos.map((t) => ({ id: t.id, nome: t.nome, lucro: Number(t.lucro), uso: t.uso })),
+        // só as tabelas que valem nesta empresa (as que o produto já tem aparecem de qualquer forma)
+        tiposValor: tipos.filter((t) => !loja || !t.lojas.length || t.lojas.includes(loja.id)).map((t) => ({ id: t.id, nome: t.nome, lucro: Number(t.lucro), uso: t.uso })),
         locais: locais.map((l) => ({ id: l.id, codigo: l.codigo, deposito: l.deposito.nome })),
         depositos: depositos.map((dp) => ({ id: dp.id, nome: dp.nome, quantidade: saldos.filter((s) => s.local.depositoId === dp.id).reduce((a, s) => a + Number(s.quantidade), 0) })),
         lojas: empresas.map((e) => ({ id: e.id, nome: e.nomeFantasia || e.razaoSocial, cnpj: cnpjFmt(e.cnpj) })),

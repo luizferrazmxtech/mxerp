@@ -5,6 +5,7 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/db";
 import { exigirUsuario } from "@/lib/auth/atual";
 import { lerNumero } from "./tipos";
+import { preencherTabela } from "./preencherTabela";
 
 export type Resultado = { ok: boolean; mensagem: string } | null;
 const GER = ["ADMIN", "GERENTE"] as const;
@@ -87,6 +88,7 @@ export async function salvarTipoValorAcao(_: Resultado, f: FormData): Promise<Re
   if (!lojas.length && (await prisma.empresa.count())) return { ok: false, mensagem: "Selecione ao menos uma loja" }; // sem empresa: vazio = todas
   if (!padrao && !(await prisma.tipoValor.count({ where: { padrao: true, NOT: id ? { id } : undefined } })))
     return { ok: false, mensagem: "Deixe ao menos um valor de venda como padrão" };
+  let criada = "";
   try {
     await prisma.$transaction(async (tx) => {
       if (padrao) await tx.tipoValor.updateMany({ where: { padrao: true, NOT: id ? { id } : undefined }, data: { padrao: false } });
@@ -95,10 +97,26 @@ export async function salvarTipoValorAcao(_: Resultado, f: FormData): Promise<Re
         // o valor padrão é o preço que vai para vendas, OS e PDV
         await tx.$executeRaw`UPDATE "Produto" p SET "precoVenda" = v.valor FROM "ProdutoValor" v WHERE v."produtoId" = p.id AND v."tipoValorId" = ${t.id}`;
       }
+      if (!id) criada = t.id;
     });
   } catch (e) { return unico(e, "Já existe um valor de venda com esse nome"); }
   revalidatePath("/valores-venda");
-  redirect("/valores-venda");
+  // tabela nova nasce sem valor em nenhum produto: abre nela para preencher todos de uma vez
+  redirect(criada ? `/valores-venda/${criada}?nova=1` : "/valores-venda");
+}
+
+/** Valores de venda › tabela › "Preencher os valores dos produtos": todos os produtos de uma vez, a partir do custo ou de outra tabela. */
+export async function preencherTabelaAcao(_: Resultado, f: FormData): Promise<Resultado> {
+  const u = await exigirUsuario([...GER]);
+  const base = txt(f, "base");
+  const percentual = lerNumero(txt(f, "percentual")) ?? 0;
+  if (!base) return { ok: false, mensagem: "Escolha de onde vêm os valores" };
+  try {
+    const n = await preencherTabela(txt(f, "id"), { base, percentual, soVazios: f.get("soVazios") === "1" }, u.id);
+    revalidatePath("/valores-venda");
+    revalidatePath("/produtos");
+    return { ok: true, mensagem: n ? `${n} produto(s) receberam valor nesta tabela.` : "Nenhum produto mudou: todos já tinham esse valor (ou a tabela de origem está sem valores)." };
+  } catch (e) { return { ok: false, mensagem: e instanceof Error ? e.message : String(e) }; }
 }
 
 export async function excluirTipoValorAcao(id: string) {

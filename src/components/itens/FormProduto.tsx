@@ -62,6 +62,8 @@ export default function FormProduto({ inicial, op, abaInicial, voltar, vistoria 
   const [removidas, setRemovidas] = useState<string[]>([]);
   const set = <K extends keyof InicialProduto>(k: K, v: InicialProduto[K]) => setD((x) => ({ ...x, [k]: v }));
   const custoFinal = (lerNumero(d.custo) ?? 0) + (lerNumero(d.despesasAcessorias) ?? 0) + (lerNumero(d.outrasDespesas) ?? 0);
+  // "Novo valor de venda" só serve enquanto existir tabela desta empresa que o produto ainda não tem
+  const semTabelaLivre = op.tiposValor.filter((t) => !d.valores.some((v) => v.tipoValorId === t.id)).length <= d.valores.filter((v) => !v.tipoValorId).length;
   const setValor = (i: number, m: Partial<DadosProduto["valores"][number]>) => set("valores", d.valores.map((v, j) => (j === i ? { ...v, ...m } : v)));
   const un = d.unidade || "UN";
 
@@ -225,8 +227,12 @@ export default function FormProduto({ inicial, op, abaInicial, voltar, vistoria 
                 </table>
                 <div className="mt-3 flex gap-2">
                   <button type="button" className="btn-sec" onClick={() => set("valores", d.valores.map((v) => ({ ...v, lucroUtilizado: v.lucroSugerido, valor: n2(valorSugerido(custoFinal, lerNumero(v.lucroSugerido) ?? 0)) })))}><Icone nome="caixa" size={14} /> Calcular valor de venda</button>
-                  <button type="button" className="btn-sec" disabled={d.valores.length >= op.tiposValor.length} onClick={() => set("valores", [...d.valores, { tipoValorId: "", nome: "", lucroSugerido: "0", lucroUtilizado: "0", valor: "0,00", ativo: true }])}><Icone nome="mais" size={14} /> Novo valor de venda</button>
+                  <button type="button" className="btn-sec" disabled={semTabelaLivre} onClick={() => set("valores", [...d.valores, { tipoValorId: "", nome: "", lucroSugerido: "0", lucroUtilizado: "0", valor: "0,00", ativo: true }])}><Icone nome="mais" size={14} /> Novo valor de venda</button>
                 </div>
+                <p className="mt-2 text-[12px] text-slate-500">
+                  {semTabelaLivre ? "Este produto já está em todas as tabelas de valor cadastradas. " : ""}
+                  Para ter outro preço (à vista, parcelado, atacado…), <a href="/valores-venda/adicionar" target="_blank" rel="noreferrer" className="font-semibold text-marca hover:underline">cadastre uma nova tabela em Valores de venda</a>: lá dá para preencher todos os produtos de uma vez. Linha com valor 0,00 ainda não tem preço e não é usada na venda.
+                </p>
               </div>
             </Bloco>
           </div>

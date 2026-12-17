@@ -5,7 +5,7 @@ import Link from "@/components/Link";
 import { useState } from "react";
 import Icone from "@/components/Icone";
 import { Bloco, Campo } from "@/components/ui/Pagina";
-import { salvarEtiquetaAcao, salvarGradeAcao, salvarGrupoAcao, salvarTipoValorAcao, salvarUnidadeAcao, type Resultado } from "@/lib/itens/auxiliares";
+import { preencherTabelaAcao, salvarEtiquetaAcao, salvarGradeAcao, salvarGrupoAcao, salvarTipoValorAcao, salvarUnidadeAcao, type Resultado } from "@/lib/itens/auxiliares";
 import { PADROES_ETIQUETA, PAGINAS, paginaDe, tamanhoPagina, type MedidasEtiqueta } from "@/lib/itens/etiquetas";
 import { lerNumero } from "@/lib/itens/tipos";
 import { USOS_VALOR } from "@/lib/veiculos/negocio";
@@ -46,6 +46,40 @@ export function FormUnidade({ u }: { u?: { id: string; nome: string; sigla: stri
   );
 }
 
+/** Preenche o valor de todos os produtos numa tabela de uma vez (tabela nova nasce vazia). */
+export function FormPreencherTabela({ t, outras, situacao, nova }: { t: { id: string; nome: string; lucro: number }; outras: { id: string; nome: string; padrao: boolean }[]; situacao: { produtos: number; comValor: number }; nova?: boolean }) {
+  const [r, , pendente, formAcao] = useFormAcao<Resultado>(preencherTabelaAcao, null);
+  const [base, setBase] = useState(outras.find((o) => o.padrao)?.id ?? outras[0]?.id ?? "CUSTO");
+  const [pct, setPct] = useState("");
+  const faltam = Math.max(0, situacao.produtos - situacao.comValor);
+  const p = lerNumero(pct) ?? 0;
+  return (
+    <form {...formAcao} id="preencher">
+      <input type="hidden" name="id" value={t.id} />
+      <Bloco icone="valor" titulo={<>Preencher os <b>valores dos produtos</b> nesta tabela</>} subtitulo="Calcula o valor de todos os produtos de uma vez, sem abrir um por um.">
+        {nova && <p className="mb-3 rounded border border-emerald-300 bg-emerald-50 px-3 py-2 text-[13px] text-emerald-900">Tabela <b>{t.nome}</b> criada. Ela ainda não tem valor em nenhum produto: preencha abaixo para ela aparecer no cadastro dos produtos e nas vendas.</p>}
+        <p className="mb-3 text-[13px] text-slate-600">{situacao.comValor} de {situacao.produtos} produto(s) ativo(s) têm valor nesta tabela{faltam > 0 ? <>, <b className="text-amber-700">faltam {faltam}</b></> : null}.</p>
+        <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Campo rotulo="Calcular a partir de" className="lg:col-span-2">
+            <select name="base" value={base} onChange={(e) => setBase(e.target.value)} className="campo">
+              {outras.map((o) => <option key={o.id} value={o.id}>Tabela {o.nome}{o.padrao ? " (padrão)" : ""}</option>)}
+              <option value="CUSTO">Custo do produto + lucro desta tabela ({String(t.lucro).replace(".", ",")}%)</option>
+            </select>
+          </Campo>
+          {base !== "CUSTO" && <Campo rotulo="Acréscimo ou desconto (%)"><input name="percentual" value={pct} onChange={(e) => setPct(e.target.value)} className="campo text-right" placeholder="Ex.: 8 ou -5" /></Campo>}
+          <label className="flex items-center gap-2 pb-2 text-[13px]"><input type="checkbox" name="soVazios" value="1" defaultChecked /> Só produtos ainda sem valor nesta tabela</label>
+        </div>
+        <p className="mt-2 text-[12px] text-slate-500">{base === "CUSTO"
+          ? <>Cada produto fica com o custo final mais {String(t.lucro).replace(".", ",")}% de lucro.</>
+          : <>Exemplo: um produto de R$ 100,00 na tabela {outras.find((o) => o.id === base)?.nome} fica com R$ {(Math.round(100 * (1 + p / 100) * 100) / 100).toLocaleString("pt-BR", { minimumFractionDigits: 2 })} nesta tabela. Use número negativo para desconto.</>}
+          {" "}Desmarcando a caixa, quem já tem valor nesta tabela é recalculado também.</p>
+        {r && <p className={`mt-3 rounded px-3 py-2 text-[13px] ${r.ok ? "bg-emerald-50 text-emerald-800" : "bg-red-50 text-red-700"}`}>{r.mensagem}</p>}
+        <div className="mt-3"><button className="btn" disabled={pendente}>{pendente ? "Preenchendo os produtos…" : "Preencher os produtos"}</button></div>
+      </Bloco>
+    </form>
+  );
+}
+
 export function FormTipoValor({ t, lojas }: { t?: { id: string; nome: string; lucro: number; porRegras: boolean; padrao: boolean; lojas: string[]; uso: string }; lojas: { id: string; nome: string }[] }) {
   const [r, , pendente, formAcao] = useFormAcao<Resultado>(salvarTipoValorAcao, null);
   const marcadas = t?.lojas.length ? t.lojas : lojas.map((l) => l.id);
@@ -65,7 +99,7 @@ export function FormTipoValor({ t, lojas }: { t?: { id: string; nome: string; lu
           <Campo rotulo="Usar como tabela de" className="lg:col-span-2">
             <select name="uso" defaultValue={t?.uso ?? ""} className="campo">{USOS_VALOR.map((u) => <option key={u.valor} value={u.valor}>{u.nome}</option>)}</select>
           </Campo>
-          <p className="self-end text-[12px] text-slate-500 lg:col-span-2">Com uma tabela à vista e outra parcelada, a lista de produtos mostra os dois preços lado a lado.</p>
+          <p className="self-end text-[12px] text-slate-500 lg:col-span-2">Basta criar uma das duas: a tabela padrão faz o papel da outra. Nas vendas, Pix, débito e dinheiro usam o preço à vista e as outras formas o parcelado, e a lista de produtos mostra os dois preços.</p>
         </div>
       </Bloco>
       <Bloco icone="lojas" titulo={<>Selecione as <b>lojas</b></>} subtitulo="Selecione ao menos uma loja">
