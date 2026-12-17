@@ -37,7 +37,9 @@ export default async function PaginaFormProduto({ id, aba, voltar, veiculo, vist
   ]);
   const loja = await lojaAtual();
   const segVeiculos = loja?.segmento === SEGMENTO_VEICULOS;
-  const saldos = id ? await prisma.saldo.findMany({ where: { produtoId: id }, include: { local: { select: { depositoId: true } } } }) : [];
+  // produto com variações: o estoque é a soma das variações (o saldo fica em cada uma)
+  const idsEstoque = id ? [id, ...(await prisma.produto.findMany({ where: { paiId: id }, select: { id: true } })).map((f) => f.id)] : [];
+  const saldos = id ? await prisma.saldo.findMany({ where: { produtoId: { in: idsEstoque } }, include: { local: { select: { depositoId: true } } } }) : [];
   const padrao = tipos.find((t) => t.padrao) ?? tipos[0];
   let inicial: InicialProduto = {
     nome: "", codigo: "", gtin: "", grupoId: "", controlaEstoque: true, emiteNota: true, possuiVariacoes: false, possuiComposicao: false,

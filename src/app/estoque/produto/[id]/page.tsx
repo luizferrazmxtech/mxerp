@@ -10,6 +10,7 @@ import Resumo from "@/components/ui/Resumo";
 import Icone from "@/components/Icone";
 import TabelaReservas from "@/components/estoque/TabelaReservas";
 import { reservasDoProduto } from "@/lib/estoque/reservas";
+import { estoquesDe } from "@/lib/itens/produtos";
 import { darEntrada, darSaida, definirLocalPadrao, fazerTransferencia, salvarFiscalProduto } from "../../actions";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +23,33 @@ export default async function ProdutoEstoque({ params }: { params: Promise<{ id:
   const { id } = await params;
   const produto = await prisma.produto.findUnique({ where: { id }, include: { localPadrao: true } });
   if (!produto) notFound();
+  // produto com variações não tem estoque próprio: o ajuste é feito em cada variação
+  const variacoes = await prisma.produto.findMany({ where: { paiId: id }, orderBy: { codigo: "asc" }, select: { id: true, codigo: true, variacaoNome: true, ativo: true } });
+  if (variacoes.length) {
+    const est = await estoquesDe(variacoes.map((v) => v.id));
+    return (
+      <Pagina voltar="/estoque" titulo="Estoque do produto" icone="estoque" trilha={[{ rotulo: "Estoque", href: "/estoque" }, { rotulo: "Produto" }]}>
+        <h2 className="mb-1 flex items-center gap-2 text-[18px]"><Icone nome="produtos" size={18} /> {produto.nome}</h2>
+        <p className="mb-3 text-[13px] text-slate-500">Este produto tem variações. O estoque fica em cada variação: escolha qual ajustar ou transferir.</p>
+        <div className="cartao overflow-x-auto">
+          <table className="tabela">
+            <thead><tr><th>Código</th><th>Variação</th><th className="text-right">Físico</th><th className="text-right">Reservado</th><th></th></tr></thead>
+            <tbody>{variacoes.map((v) => {
+              const e = est.get(v.id);
+              return (
+                <tr key={v.id} className={v.ativo ? "" : "opacity-50"}>
+                  <td>{v.codigo}</td><td>{v.variacaoNome ?? v.codigo}</td>
+                  <td className="text-right font-semibold">{qtd(e?.fisico ?? 0)} {produto.unidade}</td><td className="text-right">{qtd(e?.reservado ?? 0)}</td>
+                  <td className="text-right"><Link href={`/estoque/produto/${v.id}`} className="text-marca hover:underline">Ajustar ou transferir</Link></td>
+                </tr>
+              );
+            })}</tbody>
+          </table>
+        </div>
+        <Link href={`/produtos/${id}?aba=movimentacoes`} className="mt-3 inline-block text-marca hover:underline">Ver movimentações de todas as variações</Link>
+      </Pagina>
+    );
+  }
 
   const [resumo, porLocal, locais, reservas, movimentos] = await Promise.all([
     prisma.$transaction((tx) => resumoProduto(tx, id)),

@@ -250,7 +250,9 @@ export default function FormProduto({ inicial, op, abaInicial, voltar, vistoria 
                     <Campo rotulo="Quantidade atual"><div className="flex"><input className="campo rounded-r-none text-right" value={d.quantidadeInicial} onChange={(e) => set("quantidadeInicial", e.target.value)} disabled={!d.controlaEstoque || d.possuiVariacoes} placeholder={d.possuiVariacoes ? "por variação (aba Dados)" : undefined} /><span className="rounded-r border border-l-0 border-slate-300 bg-slate-50 px-2 py-[7px] text-[12px]">{un}</span></div></Campo>
                   )}
                 </div>
-                {d.id && <p className="mt-2 text-[11px] text-slate-500">Para mudar a quantidade use Estoque › ajuste, assim fica registrado nas movimentações.</p>}
+                {d.id && <p className="mt-2 text-[11px] text-slate-500">{d.variacoes.some((v) => v.id)
+                  ? <>Soma das variações. O estoque de cada uma aparece na aba Dados; para mudar, use Estoque › ajuste na variação, assim fica registrado nas movimentações.</>
+                  : <>Para mudar a quantidade use Estoque › ajuste, assim fica registrado nas movimentações.</>}</p>}
               </Bloco>
             ))}
             <Bloco icone="locais" titulo={<>Defina a <b>prateleira</b> do produto</>} subtitulo="Local onde o produto fica guardado; as entradas vão para ele.">
