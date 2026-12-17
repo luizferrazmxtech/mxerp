@@ -1,5 +1,6 @@
 import { NextResponse, type NextRequest } from "next/server";
 import { COOKIE, usuarioDoToken } from "@/lib/auth/sessao";
+import { comPapelDaLoja } from "@/lib/auth/papelLoja";
 import { acaoDaArea, podeAcessar } from "@/lib/auth/permissoes";
 import { acoesLiberadas, type ChaveAcao } from "@/lib/auth/permissoesAcao";
 import { COOKIE_CLIENTE, clienteDoToken } from "@/lib/portal/sessao";
@@ -41,7 +42,9 @@ export async function middleware(req: NextRequest) {
   // Pré-carregamento de links e chamadas automáticas de /api (consultas em segundo plano) não contam.
   const prefetch = !!req.headers.get("next-router-prefetch") || req.headers.get("purpose") === "prefetch";
   const atividade = caminho === "/api/sessao/ativo" || (!api && !prefetch);
-  const usuario = await usuarioDoToken(req.cookies.get(COOKIE)?.value, { atividade });
+  const doToken = await usuarioDoToken(req.cookies.get(COOKIE)?.value, { atividade });
+  // papel da empresa selecionada (um usuário pode ser gerente numa empresa e atendente em outra)
+  const usuario = doToken ? await comPapelDaLoja(doToken, req.cookies.get("mxerp_loja")?.value) : null;
   if (!usuario) {
     if (api) return NextResponse.json({ erro: "faça login" }, { status: 401 });
     const url = new URL("/login", req.url);

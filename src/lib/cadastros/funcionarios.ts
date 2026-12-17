@@ -34,8 +34,22 @@ export async function salvarFuncionario(d: DadosFuncionario, editor: { id: strin
     const outro = await prisma.usuario.findUnique({ where: { email }, select: { id: true } });
     if (outro && outro.id !== id) throw new Error("Já existe funcionário com esse e-mail");
   }
-  const atual = id ? await prisma.usuario.findUniqueOrThrow({ where: { id }, select: { senhaHash: true, acessoSistema: true, papel: true, ativo: true } }) : null;
+  const atual = id ? await prisma.usuario.findUniqueOrThrow({ where: { id }, select: { senhaHash: true, acessoSistema: true, papel: true, ativo: true, lojas: true } }) : null;
   const admin = editor.papel === "ADMIN";
+  // empresas de acesso: só o administrador muda (senão um gerente limitado a uma empresa se liberava nas outras)
+  let lojas = d.lojas;
+  if (admin) {
+    // todas as ativas marcadas = todas (vazio), inclusive as empresas cadastradas depois
+    const ativas = await prisma.empresa.findMany({ where: { ativa: true }, select: { id: true } });
+    if (ativas.length && ativas.every((e) => lojas.includes(e.id))) lojas = [];
+  } else {
+    if (atual) lojas = atual.lojas;
+    else {
+      const meu = (await prisma.usuario.findUnique({ where: { id: editor.id }, select: { lojas: true } }))?.lojas ?? [];
+      if (meu.length) lojas = lojas.filter((l) => meu.includes(l));
+      if (!lojas.length) lojas = meu;
+    }
+  }
   const comissao = d.comissao.trim() ? Number(d.comissao.replace(",", ".")) : null;
   if (comissao !== null && !(comissao >= 0 && comissao <= 100)) throw new Error("Comissão deve ficar entre 0 e 100%");
   const salario = d.salario?.trim() ? Number(d.salario.trim().replace(/\./g, "").replace(",", ".")) : null;
@@ -49,7 +63,7 @@ export async function salvarFuncionario(d: DadosFuncionario, editor: { id: strin
     comissao, liberacaoComissao: d.liberacaoComissao, ...(d.salario !== undefined ? { salario } : {}),
     telefone: t(d.telefone), celular: t(d.celular), celular2: t(d.celular2),
     cep: d.cep.replace(/\D/g, "") || null, logradouro: t(d.logradouro), numero: t(d.numero), complemento: t(d.complemento), bairro: t(d.bairro),
-    cidade: t(d.cidade), codigoMunicipio: t(d.codigoMunicipio), uf: t(d.uf)?.toUpperCase().slice(0, 2) ?? null, lojas: d.lojas,
+    cidade: t(d.cidade), codigoMunicipio: t(d.codigoMunicipio), uf: t(d.uf)?.toUpperCase().slice(0, 2) ?? null, lojas,
   };
   // acesso ao sistema
   let acesso: { acessoSistema?: boolean; papel?: PapelUsuario; senhaHash?: string } = {};

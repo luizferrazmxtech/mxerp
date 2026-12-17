@@ -15,7 +15,8 @@ export async function GET(req: NextRequest) {
   const res = new NextResponse(null, { status: 303, headers: { Location: ir } });
   if (lojas.some((l) => l.id === loja)) {
     res.cookies.set(COOKIE_LOJA, loja, { httpOnly: true, sameSite: "lax", path: "/", maxAge: 365 * 86400 });
+    return res;
   }
-  // sem acesso à outra empresa: abre o documento mesmo assim (a consulta por id não é filtrada), sem trocar
-  return res;
+  // sem acesso à outra empresa (Usuários › Empresas): não abre
+  return new NextResponse(null, { status: 303, headers: { Location: "/?negado=empresa" } });
 }

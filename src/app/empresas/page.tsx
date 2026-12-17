@@ -3,7 +3,7 @@ import { Pagina, Pilula } from "@/components/ui/Pagina";
 import { exigirArea } from "@/lib/auth/atual";
 import { prisma } from "@/lib/db";
 import { temCertificadoServidor } from "@/lib/fiscal/certificado";
-import { lojaAtual } from "@/lib/empresa/atual";
+import { empresasDoUsuarioRestrito, lojaAtual } from "@/lib/empresa/atual";
 
 export const dynamic = "force-dynamic";
 export const metadata = { title: "Empresas (lojas)" };
@@ -14,11 +14,13 @@ const cnpjFmt = (c: string) => c.replace(/^(\d{2})(\d{3})(\d{3})(\d{4})(\d{2})$/
 /** Lojas = empresas (CNPJs). Cada uma tem seus dados fiscais, certificado, numeração, estoque e financeiro. */
 export default async function Empresas() {
   await exigirArea("/empresas");
-  const [lista, atual] = await Promise.all([prisma.empresa.findMany({ orderBy: { createdAt: "asc" } }), lojaAtual()]);
+  const [todas, atual, restritas] = await Promise.all([prisma.empresa.findMany({ orderBy: { createdAt: "asc" } }), lojaAtual(), empresasDoUsuarioRestrito()]);
+  // usuário limitado a algumas empresas só vê (e só cadastra) as dele
+  const lista = restritas ? todas.filter((e) => restritas.includes(e.id)) : todas;
   const hoje = new Date();
   return (
     <Pagina titulo="Empresas (lojas)" icone="lojas" trilha={[{ rotulo: "Configurações" }, { rotulo: "Empresas" }]}
-      acoes={<Link href="/empresas/nova" className="btn-verde">+ Adicionar</Link>}>
+      acoes={restritas ? undefined : <Link href="/empresas/nova" className="btn-verde">+ Adicionar</Link>}>
       <p className="mb-3 text-[13px] text-slate-600">
         Cada loja é um CNPJ. Clientes, fornecedores, produtos e serviços são compartilhados; vendas, OS, orçamentos, compras,
         financeiro, estoque e notas fiscais ficam separados por loja. Troque de loja no cartão da empresa, no topo do menu.

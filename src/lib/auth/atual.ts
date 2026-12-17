@@ -2,10 +2,13 @@ import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
 import type { PapelUsuario } from "@prisma/client";
 import { COOKIE, usuarioDoToken } from "./sessao";
+import { comPapelDaLoja } from "./papelLoja";
 
-/** Usuário logado (páginas e ações). */
+/** Usuário logado (páginas e ações), com o papel que ele tem na empresa selecionada (Usuários › Empresas). */
 export async function usuarioAtual() {
-  return usuarioDoToken((await cookies()).get(COOKIE)?.value);
+  const c = await cookies();
+  const u = await usuarioDoToken(c.get(COOKIE)?.value);
+  return u ? comPapelDaLoja(u, c.get("mxerp_loja")?.value) : null;
 }
 
 /** Para ações sensíveis: garante login e, se pedido, um dos papéis. */
