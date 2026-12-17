@@ -135,13 +135,14 @@ export default function FormFuncionario({ inicial, lojas, liberacoes, papeis, ad
         </div>
       </Bloco>
 
-      <Bloco icone="lojas" titulo={<>Selecione as <b>lojas de acesso</b></>} subtitulo="Selecione no mínimo uma loja."
+      <Bloco icone="lojas" titulo={<>Selecione as <b>lojas de acesso</b></>}
+        subtitulo={admin ? "Selecione no mínimo uma loja. Todas marcadas = todas, inclusive as cadastradas depois. Papel diferente por loja: Usuários › Empresas e papéis." : "Só o administrador muda as lojas de acesso."}
         acoes={<span className="text-[12px] text-slate-500">{d.lojas.length} de {lojas.length} lojas selecionadas</span>}>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
           {lojas.map((l) => {
             const sel = d.lojas.includes(l.id);
             return (
-              <button type="button" key={l.id} onClick={() => set("lojas", sel ? d.lojas.filter((x) => x !== l.id) : [...d.lojas, l.id])}
+              <button type="button" key={l.id} disabled={!admin} onClick={() => set("lojas", sel ? d.lojas.filter((x) => x !== l.id) : [...d.lojas, l.id])}
                 className={`flex items-center gap-3 rounded border p-3 text-left ${sel ? "border-marca bg-marca/5" : "border-slate-200 hover:bg-slate-50"}`}>
                 <span className={`flex h-5 w-5 items-center justify-center rounded border ${sel ? "border-marca bg-marca text-white" : "border-slate-300"}`}>{sel && <Icone nome="ok" size={13} />}</span>
                 <span><span className="block text-[13px] font-semibold uppercase">{l.nome}</span><span className="text-[11px] text-slate-500">{l.cnpj}{sel ? " · Com acesso" : ""}</span></span>

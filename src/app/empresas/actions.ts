@@ -11,7 +11,7 @@ import { lerConfigNfse, validarConfigNfse } from "@/lib/fiscal/configNfse";
 import { prisma } from "@/lib/db";
 import { codigoIbge } from "@/lib/cadastros/municipio";
 import { exigirUsuario } from "@/lib/auth/atual";
-import { lojasDoUsuario } from "@/lib/empresa/atual";
+import { empresasDoUsuarioRestrito, lojasDoUsuario } from "@/lib/empresa/atual";
 import { COOKIE_LOJA, limparCacheLojas } from "@/lib/empresa/loja";
 import { atribuirSemLoja, conferirIeEmpresa, criarDepositoDaLoja, definirUltimoNumero } from "@/lib/empresa/empresas";
 import { buscarDadosCnpj } from "@/lib/cadastros/consultaCnpj";
@@ -34,6 +34,14 @@ const inteiro = (v: FormDataEntryValue | null) => {
   return n;
 };
 
+/** Usuário limitado a algumas empresas só altera as dele e não cadastra empresa nova. */
+async function conferirEmpresaDoUsuario(id: string | null) {
+  const restritas = await empresasDoUsuarioRestrito();
+  if (!restritas) return;
+  if (!id) throw new Error("Só quem tem acesso a todas as empresas cadastra uma empresa nova");
+  if (!restritas.includes(id)) throw new Error("Você não tem acesso a esta empresa");
+}
+
 /** Troca a loja atual (cartão da empresa, no topo do menu). */
 export async function trocarLoja(form: FormData) {
   await exigirUsuario();
@@ -50,6 +58,7 @@ export async function salvarEmpresa(_: Res, form: FormData): Promise<Res> {
   await exigirUsuario(["ADMIN", "GERENTE"]);
   let id = s(form.get("id")) || null;
   try {
+    await conferirEmpresaDoUsuario(id);
     const cnpj = s(form.get("cnpj")).replace(/\D/g, "");
     if (cnpj.length !== 14) throw new Error("Informe o CNPJ com 14 dígitos");
     if (!cnpjValido(cnpj)) throw new Error("CNPJ inválido: os dígitos verificadores não conferem");
@@ -177,6 +186,7 @@ function lerTitular(pem: string) {
 export async function testarSefaz(_: Res, form: FormData): Promise<Res> {
   await exigirUsuario(["ADMIN", "GERENTE"]);
   try {
+    await conferirEmpresaDoUsuario(s(form.get("id")));
     const e = await prisma.empresa.findUniqueOrThrow({ where: { id: s(form.get("id")) } });
     if (!e.uf) throw new Error("Informe a UF da empresa");
     const modelo = Number(form.get("modelo")) === 65 ? 65 : 55;
@@ -210,6 +220,7 @@ export async function consultarCnpjEmpresa(cnpj: string, id?: string | null): Pr
 export async function testarIbsCbsAcao(empresaId: string) {
   await exigirUsuario(["ADMIN"]);
   try {
+    await conferirEmpresaDoUsuario(empresaId);
     const { testarIbsCbsProducaoRestrita } = await import("@/lib/fiscal/testeIbsCbs");
     return await testarIbsCbsProducaoRestrita(empresaId);
   } catch (e) {

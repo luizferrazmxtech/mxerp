@@ -5,6 +5,7 @@ import { exigirArea } from "@/lib/auth/atual";
 import { prisma } from "@/lib/db";
 import { temCertificadoServidor } from "@/lib/fiscal/certificado";
 import { ultimoNumero } from "@/lib/empresa/empresas";
+import { empresasDoUsuarioRestrito } from "@/lib/empresa/atual";
 import FormEmpresa from "./FormEmpresa";
 
 export const dynamic = "force-dynamic";
@@ -15,6 +16,8 @@ export default async function Empresa({ params }: { params: Promise<{ id: string
   const { id } = await params;
   const e = id === "nova" ? null : await prisma.empresa.findUnique({ where: { id } });
   if (id !== "nova" && !e) notFound();
+  const restritas = await empresasDoUsuarioRestrito();
+  if (restritas && (id === "nova" || !restritas.includes(id))) notFound();
   const ultimos = e
     ? { nfe: await ultimoNumero(e, "NFE"), nfce: await ultimoNumero(e, "NFCE"), dps: await ultimoNumero(e, "DPS") }
     : { nfe: 0, nfce: 0, dps: 0 };

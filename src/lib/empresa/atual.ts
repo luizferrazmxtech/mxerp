@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import type { Empresa } from "@prisma/client";
 import { prisma } from "@/lib/db";
 import { usuarioAtual } from "@/lib/auth/atual";
-import { COOKIE_LOJA, escolherLoja, lojasPermitidas } from "./loja";
+import { COOKIE_LOJA, empresasRestritas, escolherLoja, lojasPermitidas } from "./loja";
 
 /** Empresa sem a imagem do logo (que só o DANFE e os impressos precisam). */
 export type EmpresaLoja = Omit<Empresa, "logo">;
@@ -45,3 +45,14 @@ export async function balcaoLiberado(): Promise<boolean> {
 }
 
 export const MSG_SEM_BALCAO = "Esta empresa não faz venda balcão. Troque para a empresa certa no topo do menu.";
+
+/**
+ * Empresas do usuário limitado a parte delas (Usuários › Empresas); null = entra em todas. Para telas que listam as
+ * próprias empresas (Empresas), que não passam pelo filtro da loja.
+ */
+export const empresasDoUsuarioRestrito = cache(async (): Promise<string[] | null> => {
+  const u = await usuarioAtual();
+  if (!u) return [];
+  const todas = await prisma.empresa.findMany({ orderBy: { createdAt: "asc" }, select: { id: true, ativa: true } });
+  return empresasRestritas(todas, u.lojas ?? []);
+});

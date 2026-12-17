@@ -112,7 +112,7 @@ export default async function Inicio({ searchParams }: { searchParams: Promise<{
         </div>
       </div>
       {sp.negado && (
-        <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">Você não tem permissão para abrir aquela tela. Fale com o administrador.</div>
+        <div className="mb-3 rounded border border-amber-300 bg-amber-50 px-3 py-2 text-[13px] text-amber-800">{sp.negado === "empresa" ? "Aquele documento é de uma empresa à qual você não tem acesso. Fale com o administrador." : "Você não tem permissão para abrir aquela tela. Fale com o administrador."}</div>
       )}
 
       {avisosBoleto > 0 && (

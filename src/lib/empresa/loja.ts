@@ -6,8 +6,8 @@ import { aoAvisoDosIrmaos, avisarIrmaos } from "@/lib/processos/irmaos";
 /**
  * Multiempresa ("lojas", como no Gestão Click): cada CNPJ é uma Empresa.
  *
- *  - Compartilhado entre as lojas: clientes, fornecedores, produtos, serviços, plano de contas, formas de pagamento,
- *    contas bancárias e usuários (cada usuário escolhe em quais lojas entra, em Usuario.lojas; vazio = todas).
+ *  - Compartilhado entre as lojas: clientes, fornecedores, produtos, serviços e usuários (cada usuário entra nas
+ *    lojas de Usuario.lojas, vazio = todas, e pode ter outro papel numa delas em Usuario.papelPorLoja).
  *  - Separado por loja (coluna empresaId): vendas, OS, orçamentos, compras, financeiro, caixa do PDV, notas fiscais,
  *    contratos, chamados, estoque (depósitos) e os documentos de estoque.
  *
@@ -136,6 +136,11 @@ async function lojaReal(base: PrismaClient): Promise<string | null> {
   if (!sessao) return null; // agendador e rotas públicas: sem loja
   const todas = await empresas(base);
   if (!todas.length) return null;
+  return escolherLoja(lojasPermitidas(todas, await lojasDaSessao(base, sessao)), cookieLoja);
+}
+
+/** Usuario.lojas de quem está logado (guardado por 30 s). */
+async function lojasDaSessao(base: PrismaClient, sessao: string): Promise<string[]> {
   const chave = createHash("sha256").update(sessao).digest("hex");
   let u = cacheUsuario.get(chave);
   if (!u || u.ate < Date.now()) {
@@ -143,10 +148,64 @@ async function lojaReal(base: PrismaClient): Promise<string | null> {
     u = { lojas: s?.usuario.lojas ?? [], ate: Date.now() + 30_000 };
     cacheUsuario.set(chave, u);
   }
-  return escolherLoja(lojasPermitidas(todas, u.lojas), cookieLoja);
+  return u.lojas;
+}
+
+/**
+ * Usuário limitado a parte das empresas (Usuários › Empresas): ids das empresas em que ele entra. null = sem limite
+ * (entra em todas as ativas, agendador, scripts, naLoja/todasAsLojas, nenhuma empresa cadastrada).
+ */
+export function empresasRestritas(todas: EmpresaResumo[], doUsuario: string[]): string[] | null {
+  if (!doUsuario.length) return null;
+  const ativas = todas.filter((e) => e.ativa);
+  const lista = lojasPermitidas(todas, doUsuario);
+  return lista.length < ativas.length ? lista.map((e) => e.id) : null;
+}
+
+async function restricaoDaRequisicao(base: PrismaClient): Promise<string[] | null> {
+  if (contexto.getStore()) return null; // naLoja / todasAsLojas: rotina interna
+  let sessao: string | undefined;
+  try {
+    const { cookies } = await import("next/headers");
+    sessao = (await cookies()).get("mxerp_sessao")?.value;
+  } catch {
+    return null;
+  }
+  if (!sessao) return null;
+  const todas = await empresas(base);
+  if (!todas.length) return null;
+  return empresasRestritas(todas, await lojasDaSessao(base, sessao));
+}
+
+/** Empresa efetiva de um usuário (a do cookie, se ele tem acesso; senão a primeira permitida). */
+export async function lojaEfetivaDoUsuario(lojasDoUsuario: string[], cookieLoja: string | null | undefined): Promise<string | null> {
+  const { prisma } = await import("@/lib/db");
+  const todas = await empresas(prisma as unknown as PrismaClient);
+  return escolherLoja(lojasPermitidas(todas, lojasDoUsuario), cookieLoja);
+}
+
+/**
+ * Documentos que um usuário limitado a algumas empresas não abre nem por link (id, número, chave…) quando são de
+ * outra empresa. Ficam de fora as contas (Lancamento) e as notas: a OS da MXTECH com serviços faturados pela VFX
+ * precisa enxergar as parcelas e a NFS-e da VFX para não lançar nem emitir de novo.
+ */
+export const DOCUMENTOS_RESTRITOS = new Set([
+  "Venda", "OrdemServico", "Orcamento", "Compra", "CaixaPdv", "Contrato", "Devolucao", "Cotacao", "Chamado",
+  "AjusteEstoque", "Inventario", "PedidoMarketplace", "CarteiraFechamento", "Financeira", "Vistoria", "Negociacao",
+]);
+
+/** where + "empresa entre as permitidas (ou sem empresa)", mantendo os campos únicos no topo (findUnique). */
+export function filtrarPorEmpresas(where: unknown, ids: string[]) {
+  const f = { OR: [{ empresaId: { in: ids } }, { empresaId: null }] };
+  if (!where || typeof where !== "object" || !Object.keys(where).length) return f;
+  const w = where as Record<string, unknown>;
+  const and = w.AND === undefined ? [] : Array.isArray(w.AND) ? w.AND : [w.AND];
+  return { ...w, AND: [...and, f] };
 }
 
 const LEITURAS = new Set(["findMany", "findFirst", "findFirstOrThrow", "count", "aggregate", "groupBy"]);
+/** Leituras de um registro pelo campo único (nunca filtradas pela loja: só pela restrição do usuário). */
+const UNICOS = new Set(["findUnique", "findUniqueOrThrow"]);
 
 /**
  * true quando o where aponta para um registro específico (não é uma listagem).
@@ -357,8 +416,14 @@ export function extensaoLoja(base: PrismaClient) {
           if (model in MODELOS_DERIVADOS) return derivado(base, model, operation, (args ?? {}) as Record<string, unknown>, query);
           if (!MODELOS_POR_LOJA.has(model)) return query(args);
           const a = (args ?? {}) as Record<string, unknown>;
+          const porReferencia = UNICOS.has(operation) || (LEITURAS.has(operation) && consultaPorReferencia(a.where, true, MODELOS_NUMERADOS.has(model)));
+          if (porReferencia && DOCUMENTOS_RESTRITOS.has(model)) {
+            // usuário limitado a algumas empresas: o link para o documento de outra empresa não abre
+            const ids = await restricaoDaRequisicao(base);
+            if (ids) return query({ ...a, where: filtrarPorEmpresas(a.where, ids) });
+          }
           if (operation === "create" || operation === "createMany" || operation === "upsert" || LEITURAS.has(operation)) {
-            if (LEITURAS.has(operation) && consultaPorReferencia(a.where, true, MODELOS_NUMERADOS.has(model))) return query(args);
+            if (porReferencia) return query(args);
             const loja = await lojaDoContexto(base);
             if (!loja) return query(args);
             if (operation === "create") return query({ ...a, data: comLoja(a.data, loja) });

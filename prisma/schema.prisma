@@ -109,7 +109,8 @@ model Usuario {
   uf                String?           @db.Char(2)
   foto              Bytes?
   fotoTipo          String?
-  lojas             String[] // ids de Empresa com acesso
+  lojas             String[] // ids de Empresa com acesso (vazio = todas, inclusive as cadastradas depois)
+  papelPorLoja      Json? // papel diferente em alguma empresa: { "<empresaId>": "GERENTE" }; sem a empresa = o papel acima
   preferencias      Json? // colunas escolhidas nas listagens etc.
   // verificação em duas etapas (Google Authenticator), opcional: cada um ativa em Minha senha
   totpSegredo       String? // cifrado (src/lib/seguranca/segredos.ts)
