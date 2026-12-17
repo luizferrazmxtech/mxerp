@@ -87,14 +87,21 @@ export async function criarCliente(f: FormData) {
 export async function salvarCliente(f: FormData) {
   await exigirAdmin();
   const id = txt(f, "id");
-  if ((await prisma.cliente.findUniqueOrThrow({ where: { id } })).interno) voltar(`/clientes/${id}`, { erro: "O sistema da MXTECH não tem cadastro de cobrança" });
+  // tela velha ou formulário sem o código do cliente: avisa em vez de derrubar a página
+  const atual = id ? await prisma.cliente.findUnique({ where: { id } }) : null;
+  if (!atual) voltar("/clientes", { erro: "Não encontrei esse cliente. Abra o cadastro de novo pela lista e salve outra vez." });
+  if (atual.interno) voltar(`/clientes/${id}`, { erro: "O sistema da MXTECH não tem cadastro de cobrança" });
   const d = dadosCliente(f);
   const erro = validar(d);
   if (erro) voltar(`/clientes/${id}?aba=dados`, { erro });
-  await prisma.cliente.update({ where: { id }, data: d });
-  // faturas em aberto ainda sem boleto acompanham o valor novo
-  const valor = d.valorMensal ?? Number((await prisma.plano.findUniqueOrThrow({ where: { id: d.planoId } })).valorMensal);
-  await prisma.fatura.updateMany({ where: { clienteId: id, situacao: "ABERTA", codigoSolicitacao: null }, data: { valor } });
+  const plano = await prisma.plano.findUnique({ where: { id: d.planoId } });
+  if (!plano) voltar(`/clientes/${id}?aba=dados`, { erro: "Esse plano não existe mais. Escolha outro" });
+  try {
+    await prisma.cliente.update({ where: { id }, data: d });
+    // faturas em aberto ainda sem boleto acompanham o valor novo
+    const valor = d.valorMensal ?? Number(plano.valorMensal);
+    await prisma.fatura.updateMany({ where: { clienteId: id, situacao: "ABERTA", codigoSolicitacao: null }, data: { valor } });
+  } catch (e) { voltar(`/clientes/${id}?aba=dados`, { erro: `Não consegui salvar: ${msg(e).split("\n").filter(Boolean).pop()}` }); }
   voltar(`/clientes/${id}?aba=dados`, { ok: "Dados salvos" });
 }
 

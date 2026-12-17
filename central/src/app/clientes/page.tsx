@@ -11,7 +11,7 @@ import Icone from "@/components/Icone";
 
 export const dynamic = "force-dynamic";
 
-export default async function Clientes({ searchParams }: { searchParams: Promise<{ filtro?: string; ok?: string }> }) {
+export default async function Clientes({ searchParams }: { searchParams: Promise<{ filtro?: string; ok?: string; erro?: string }> }) {
   const sp = await searchParams;
   const hoje = diaSP();
   await conferirCriando().catch(() => {});
@@ -33,6 +33,7 @@ export default async function Clientes({ searchParams }: { searchParams: Promise
     <Pagina titulo="Clientes" icone="clientes" trilha={[{ rotulo: "Clientes" }]}
       acoes={<Link className="btn" href="/clientes/novo"><Icone nome="mais" size={15} /> Adicionar</Link>}>
       {sp.ok && <Aviso>{sp.ok}</Aviso>}
+      {sp.erro && <Aviso tipo="erro">{sp.erro}</Aviso>}
       <Resumo cartoes={[
         { rotulo: "Clientes ativos", valor: ativos.length, icone: "clientes", cor: "tinta", legenda: moeda(ativos.reduce((s, x) => s + valorDoCliente(x.c), 0)) + " por mês" },
         { rotulo: "Com atraso", valor: atraso, icone: "atrasado", cor: "vermelho", pct: ativos.length ? (atraso / ativos.length) * 100 : 0, href: filtro("atraso"), ativo: sp.filtro === "atraso" },
