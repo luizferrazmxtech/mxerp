@@ -48,15 +48,17 @@ export default async function VerProduto({ params, searchParams }: { params: Pro
   // propostas só na empresa que é loja de veículos (o veículo pode ser aberto por link em outra empresa)
   const lojaVeiculos = !!p.veiculo && (await lojaAtual())?.segmento === "VEICULOS";
   const aba = ABAS.some((a) => a.chave === sp.aba) ? sp.aba! : "valores";
+  // produto com variações: o saldo fica em cada variação; aqui mostra a soma
+  const idsEstoque = [id, ...p.filhos.map((f) => f.id)];
   const [foto, criador, campos, saldos, reservado, empresas, depositos, reservadoCarros] = await Promise.all([
     prisma.anexo.findFirst({ where: { entidade: "FOTO_PRODUTO", entidadeId: id }, orderBy: [{ ordem: "asc" }, { createdAt: "asc" }], select: { id: true } }),
     p.criadoPorId ? prisma.usuario.findUnique({ where: { id: p.criadoPorId }, select: { nome: true } }) : null,
     prisma.campoExtra.findMany({ where: { entidade: "PRODUTO" }, orderBy: [{ ordem: "asc" }, { nome: "asc" }] }),
-    prisma.saldo.findMany({ where: { produtoId: id }, include: { local: { include: { deposito: true } } } }),
-    prisma.reserva.aggregate({ where: { produtoId: id, status: "ATIVA", localId: { not: null } }, _sum: { quantidade: true } }),
+    prisma.saldo.findMany({ where: { produtoId: { in: idsEstoque } }, include: { local: { include: { deposito: true } } } }),
+    prisma.reserva.aggregate({ where: { produtoId: { in: idsEstoque }, status: "ATIVA", localId: { not: null } }, _sum: { quantidade: true } }),
     prisma.empresa.findMany({ select: { id: true, nomeFantasia: true, razaoSocial: true } }),
     prisma.deposito.findMany({ where: { ativo: true }, orderBy: { nome: "asc" } }),
-    prisma.reserva.aggregate({ where: { produtoId: id, status: "ATIVA", local: { deposito: { equipeId: { not: null } } } }, _sum: { quantidade: true } }),
+    prisma.reserva.aggregate({ where: { produtoId: { in: idsEstoque }, status: "ATIVA", local: { deposito: { equipeId: { not: null } } } }, _sum: { quantidade: true } }),
   ]);
   const temVariacoes = p.filhos.length > 0;
   const reservasDocs = aba === "estoque" && !temVariacoes ? await reservasDoProduto(id) : [];
@@ -201,7 +203,7 @@ export default async function VerProduto({ params, searchParams }: { params: Pro
             </div>
           )}
 
-          {aba === "movimentacoes" && <Movimentacoes id={id} sp={sp} base={base} unidade={p.unidade} />}
+          {aba === "movimentacoes" && <Movimentacoes id={id} sp={sp} base={base} unidade={p.unidade} variacoes={p.filhos.map((f) => ({ id: f.id, nome: f.variacaoNome ?? f.codigo }))} />}
 
           {aba === "fiscal" && (
             <div className="cartao p-4 text-[13px]">
@@ -248,12 +250,15 @@ export default async function VerProduto({ params, searchParams }: { params: Pro
   );
 }
 
-async function Movimentacoes({ id, sp, base, unidade }: { id: string; sp: { de?: string; ate?: string }; base: string; unidade: string }) {
+async function Movimentacoes({ id, sp, base, unidade, variacoes }: { id: string; sp: { de?: string; ate?: string }; base: string; unidade: string; variacoes: { id: string; nome: string }[] }) {
+  // produto com variações: o estoque mexe em cada variação, então o kardex do principal junta o de todas
+  const nomeVariacao = new Map(variacoes.map((v) => [v.id, v.nome]));
+  const comVariacoes = variacoes.length > 0;
   const hoje = new Date();
   const de = sp.de ?? new Date(hoje.getTime() - 30 * 86400000).toISOString().slice(0, 10);
   const ate = sp.ate ?? hoje.toISOString().slice(0, 10);
   const lista = await prisma.movimentoEstoque.findMany({
-    where: { produtoId: id, createdAt: { gte: new Date(de + "T00:00:00-03:00"), lte: new Date(ate + "T23:59:59-03:00") } },
+    where: { produtoId: { in: [id, ...variacoes.map((v) => v.id)] }, createdAt: { gte: new Date(de + "T00:00:00-03:00"), lte: new Date(ate + "T23:59:59-03:00") } },
     include: { local: { select: { codigo: true } }, usuario: { select: { nome: true } } }, orderBy: { createdAt: "desc" }, take: 500,
   });
   const docs = await documentosDosMovimentos(lista);
@@ -268,10 +273,10 @@ async function Movimentacoes({ id, sp, base, unidade }: { id: string; sp: { de?:
       {lista.length ? (
         <div className="cartao overflow-x-auto">
           <table className="tabela">
-            <thead><tr><th>Data</th><th>Tipo</th><th>Origem / destino</th><th>Local</th><th className="text-right">Quantidade</th><th>Usuário</th><th>Observação</th></tr></thead>
+            <thead><tr><th>Data</th>{comVariacoes && <th>Variação</th>}<th>Tipo</th><th>Origem / destino</th><th>Local</th><th className="text-right">Quantidade</th><th>Usuário</th><th>Observação</th></tr></thead>
             <tbody>{lista.map((m) => (
               <tr key={m.id}>
-                <td>{dataSP(m.createdAt)} {horaSP(m.createdAt)}</td><td>{TIPO_MOV[m.tipo] ?? m.tipo}</td><td><OrigemMov mov={m} doc={documentoDe(docs, m)} /></td>
+                <td>{dataSP(m.createdAt)} {horaSP(m.createdAt)}</td>{comVariacoes && <td><Link href={`/produtos/${m.produtoId}?aba=movimentacoes`} className="text-marca hover:underline">{nomeVariacao.get(m.produtoId) ?? "—"}</Link></td>}<td>{TIPO_MOV[m.tipo] ?? m.tipo}</td><td><OrigemMov mov={m} doc={documentoDe(docs, m)} /></td>
                 <td>{m.local.codigo}</td><td className={`text-right ${m.tipo.includes("SAIDA") ? "text-red-600" : "text-emerald-700"}`}>{m.tipo.includes("SAIDA") ? "−" : "+"}{qtd(m.quantidade)} {unidade}</td>
                 <td>{m.usuario?.nome ?? ""}</td><td className="text-[12px] text-slate-500">{m.observacao}</td>
               </tr>
