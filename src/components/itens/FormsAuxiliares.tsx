@@ -80,7 +80,7 @@ export function FormPreencherTabela({ t, outras, situacao, nova }: { t: { id: st
   );
 }
 
-export function FormTipoValor({ t, lojas }: { t?: { id: string; nome: string; lucro: number; porRegras: boolean; padrao: boolean; lojas: string[]; uso: string }; lojas: { id: string; nome: string }[] }) {
+export function FormTipoValor({ t, lojas }: { t?: { id: string; nome: string; lucro: number; porRegras: boolean; padrao: boolean; lojas: string[]; uso: string; soAVista?: boolean }; lojas: { id: string; nome: string }[] }) {
   const [r, , pendente, formAcao] = useFormAcao<Resultado>(salvarTipoValorAcao, null);
   const marcadas = t?.lojas.length ? t.lojas : lojas.map((l) => l.id);
   return (
@@ -99,6 +99,13 @@ export function FormTipoValor({ t, lojas }: { t?: { id: string; nome: string; lu
           <Campo rotulo="Usar como tabela de" className="lg:col-span-2">
             <select name="uso" defaultValue={t?.uso ?? ""} className="campo">{USOS_VALOR.map((u) => <option key={u.valor} value={u.valor}>{u.nome}</option>)}</select>
           </Campo>
+          <Campo rotulo="Formas de pagamento aceitas" className="lg:col-span-2">
+            <select name="soAVista" defaultValue={t?.soAVista ? "1" : "0"} className="campo">
+              <option value="0">Todas</option>
+              <option value="1">Só Pix, dinheiro e débito (formas com preço à vista)</option>
+            </select>
+          </Campo>
+          <p className="text-[12px] text-slate-500 lg:col-span-2">Tabela que só aceita Pix, dinheiro e débito (ex.: Revenda): se a venda tiver outra forma de pagamento, os produtos dela passam para a tabela parcelada. As formas que contam são as marcadas com &quot;preço à vista&quot; em Financeiro › Formas de pagamento. A tabela de uso à vista já funciona assim.</p>
           <p className="self-end text-[12px] text-slate-500 lg:col-span-2">Basta criar uma das duas: a tabela padrão faz o papel da outra. Nas vendas, Pix, débito e dinheiro usam o preço à vista e as outras formas o parcelado, e a lista de produtos mostra os dois preços.</p>
         </div>
       </Bloco>

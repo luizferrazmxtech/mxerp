@@ -19,7 +19,7 @@ import { salvarPedidoForm } from "@/lib/vendas/acoes";
 import { salvarOsForm } from "@/lib/os/acoes";
 import { CAMPOS_OS, DURACOES_AGENDA, PRIORIDADES, TIPOS_ATENDIMENTO, equipamentoVazio, totaisOs, type DadosOs, type EquipamentoForm } from "@/lib/os/tipos";
 import { BANDEIRAS, calcularTaxa, maxVezes, pct, temTabela, tipoCartao } from "@/lib/financeiro/taxasCartao";
-import { ajustarPrecos, tabelaDoItem, valeAVista, type TabelasPorForma } from "@/lib/itens/precoForma";
+import { ajustarPrecos, exigeAVista, tabelaDoItem, temParAVista, valeAVista, type TabelasPorForma } from "@/lib/itens/precoForma";
 import { CAMPOS_DADOS, CAMPOS_VENDA, COLUNAS_ITENS, gerarParcelas, lerNumero, redistribuirParcelas, subtotalProduto, subtotalServico, totais, type DadosOrcamento, type LinhaProduto, type LinhaServico } from "@/lib/orcamentos/tipos";
 
 export type InicialOrcamento = DadosOrcamento & Partial<Omit<DadosOs, keyof DadosOrcamento>> & { id?: string; proximoNumero: number; anexos: { id: string; nome: string }[];
@@ -123,6 +123,7 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
   const aVistaAntes = useRef(aVista);
   const [avisoPreco, setAvisoPreco] = useState("");
   const nomeTabela = (id: string) => op.tiposValor.find((t) => t.id === id)?.nome ?? "";
+  const soAVistaNomes = tabelasForma ? [...(temParAVista(tabelasForma) ? [tabelasForma.avista] : []), ...(tabelasForma.soAVista ?? [])].map(nomeTabela).filter(Boolean) : [];
   useEffect(() => {
     // só quando a forma muda na tela: documento antigo aberto para editar não é reprecificado sozinho
     if (aVistaAntes.current === aVista) return;
@@ -132,7 +133,7 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
     if (r.trocados) setD((x) => ({ ...x, produtos: ajustarPrecos(x.produtos, tabelasForma, aVista, n2).linhas }));
     const partes = [
       r.trocados ? `${r.trocados} item(ns) ${aVista ? "voltaram para" : "passaram para"} a tabela ${nomeTabela(aVista ? tabelasForma.avista : tabelasForma.parcelado)}` : "",
-      !aVista && r.semPreco ? `${r.semPreco} item(ns) sem valor na tabela ${nomeTabela(tabelasForma.parcelado)} ficaram com o preço à vista` : "",
+      !aVista && r.semPreco ? `${r.semPreco} item(ns) sem valor na tabela ${nomeTabela(tabelasForma.parcelado)} ficaram com o preço que tinham` : "",
       r.manuais ? `${r.manuais} item(ns) com valor digitado à mão não foram alterados` : "",
     ].filter(Boolean);
     setAvisoPreco(partes.length ? `${aVista ? "Todas as formas de pagamento aceitam o preço à vista" : "Há forma de pagamento sem preço à vista"}: ${partes.join("; ")}.` : "");
@@ -224,7 +225,7 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
                   <select className="campo" value={l.tipoValorId} onChange={(e) => {
                     const v = l.valores?.find((x) => x.tipoValorId === e.target.value);
                     setProd(i, { tipoValorId: e.target.value, ...(v ? { valorUnit: n2(v.valor) } : {}) });
-                  }}>{op.tiposValor.map((t) => <option key={t.id} value={t.id} disabled={aVista === false && t.id === tabelasForma?.avista && t.id !== l.tipoValorId}>{t.nome}</option>)}</select>
+                  }}>{op.tiposValor.map((t) => <option key={t.id} value={t.id} disabled={aVista === false && exigeAVista(tabelasForma, t.id) && t.id !== l.tipoValorId}>{t.nome}</option>)}</select>
                 </td>
                 <td><input className="campo text-right" value={l.valorUnit} onChange={(e) => setProd(i, { valorUnit: e.target.value })} /></td>
                 {vi("desconto") && <td><Desconto valor={l.desconto} pct={l.descontoPct} onValor={(v) => setProd(i, { desconto: v })} onPct={(v) => setProd(i, { descontoPct: v })} /></td>}
@@ -475,7 +476,7 @@ export default function FormOrcamento({ inicial, op, vis, modo = "orcamento" }: 
                 </label>
               ))}
             </div>
-            {tabelasForma && <p className="mb-3 text-[12px] text-slate-600">O preço da tabela <b>{nomeTabela(tabelasForma.avista)}</b> vale só com {op.formas.filter((f) => f.precoAVista).map((f) => f.nome).join(", ") || "as formas marcadas com preço à vista"}. Com qualquer outra forma, os produtos passam para a tabela <b>{nomeTabela(tabelasForma.parcelado)}</b>.</p>}
+            {tabelasForma && <p className="mb-3 text-[12px] text-slate-600">O preço {soAVistaNomes.length > 1 ? "das tabelas" : "da tabela"} <b>{soAVistaNomes.join(", ")}</b> vale só com {op.formas.filter((f) => f.precoAVista).map((f) => f.nome).join(", ") || "as formas marcadas com preço à vista"}. Com qualquer outra forma, os produtos passam para a tabela <b>{nomeTabela(tabelasForma.parcelado)}</b>.</p>}
             <div className="grid items-end gap-3 sm:grid-cols-2 lg:grid-cols-5">
               <Campo rotulo="Forma de pagamento"><select className="campo" value={d.formaPagamentoId} onChange={(e) => set("formaPagamentoId", e.target.value)}><option value="">Selecione</option>{op.formas.map((f) => <option key={f.id} value={f.id}>{f.nome}</option>)}</select></Campo>
               {d.condicao === "AVISTA" ? (

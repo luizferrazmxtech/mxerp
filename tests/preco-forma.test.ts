@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { ajustarPrecos, precoPelaForma, tabelaDoItem, tabelasPorForma, valeAVista } from "@/lib/itens/precoForma";
+import { ajustarPrecos, exigeAVista, precoPelaForma, tabelaDoItem, tabelasPorForma, temParAVista, valeAVista } from "@/lib/itens/precoForma";
 
 const T = { avista: "tv_av", parcelado: "tv_pa" };
 const fmt = (v: number) => v.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
@@ -62,5 +62,65 @@ describe("preço à vista × parcelado pela forma de pagamento", () => {
     expect(precoPelaForma({ avista: 100, parcelado: 115 }, null)).toBe(100);
     expect(precoPelaForma({ avista: 100, parcelado: 115 }, false)).toBe(115);
     expect(precoPelaForma({ avista: 100, parcelado: null }, false)).toBe(100);
+  });
+
+  describe("tabela que só aceita Pix, dinheiro e débito (ex.: Revenda)", () => {
+    const R = { avista: "tv_av", parcelado: "tv_pa", soAVista: ["tv_rev"] };
+    const vals = [...valores, { tipoValorId: "tv_rev", valor: 80 }];
+
+    it("entra na regra junto com o par à vista × parcelado; sem o par, o destino é a padrão", () => {
+      expect(tabelasPorForma({ avista: "a", parcelado: "p" }, "p", ["r"])).toEqual({ avista: "a", parcelado: "p", soAVista: ["r"] });
+      // a própria à vista e o destino não contam como restritas
+      expect(tabelasPorForma({ avista: "a", parcelado: "p" }, "p", ["a", "p", "r", "r"])).toEqual({ avista: "a", parcelado: "p", soAVista: ["r"] });
+      const soRevenda = tabelasPorForma({ avista: null, parcelado: null }, "x", ["r"]);
+      expect(soRevenda).toEqual({ avista: "x", parcelado: "x", soAVista: ["r"] });
+      expect(temParAVista(soRevenda)).toBe(false);
+      expect(temParAVista(R)).toBe(true);
+      // restrita que é a própria padrão, sem tabela parcelada: não há para onde ir, a regra não existe
+      expect(tabelasPorForma({ avista: null, parcelado: null }, "x", ["x"])).toBeNull();
+    });
+
+    it("sabe quais tabelas exigem forma à vista", () => {
+      expect(exigeAVista(R, "tv_rev")).toBe(true);
+      expect(exigeAVista(R, "tv_av")).toBe(true);
+      expect(exigeAVista(R, "tv_pa")).toBe(false);
+      expect(exigeAVista(R, "tv_atacado")).toBe(false);
+      // sem o par, a padrão (que é o destino) não fica travada
+      expect(exigeAVista({ avista: "x", parcelado: "x", soAVista: ["r"] }, "x")).toBe(false);
+      expect(exigeAVista(null, "tv_rev")).toBe(false);
+    });
+
+    it("com cartão de crédito os itens da Revenda vão para a parcelada; com Pix ficam", () => {
+      const linhas = [
+        { tipoValorId: "tv_rev", valorUnit: "80,00", valores: vals },
+        { tipoValorId: "tv_av", valorUnit: "100,00", valores: vals },
+        { tipoValorId: "tv_atacado", valorUnit: "90,00", valores: vals },
+      ];
+      const credito = ajustarPrecos(linhas, R, false, fmt);
+      expect(credito.trocados).toBe(2);
+      expect(credito.linhas.map((l) => [l.tipoValorId, l.valorUnit])).toEqual([["tv_pa", "115,00"], ["tv_pa", "115,00"], ["tv_atacado", "90,00"]]);
+      const pix = ajustarPrecos(linhas, R, true, fmt);
+      expect(pix.trocados).toBe(0);
+      expect(pix.linhas).toBe(linhas);
+      expect(tabelaDoItem("tv_rev", R, false)).toBe("tv_pa");
+      expect(tabelaDoItem("tv_rev", R, true)).toBe("tv_rev");
+      expect(tabelaDoItem("tv_rev", R, null)).toBe("tv_rev");
+    });
+
+    it("valor digitado à mão e item sem preço no destino ficam como estão", () => {
+      const r = ajustarPrecos([
+        { tipoValorId: "tv_rev", valorUnit: "75,00", valores: vals },
+        { tipoValorId: "tv_rev", valorUnit: "80,00", valores: [{ tipoValorId: "tv_rev", valor: 80 }] },
+      ], R, false, fmt);
+      expect(r).toMatchObject({ trocados: 0, manuais: 1, semPreco: 1 });
+    });
+
+    it("empresa sem tabela à vista/parcelado: Revenda com cartão vai para a padrão e nada volta sozinho", () => {
+      const S = { avista: "tv_pa", parcelado: "tv_pa", soAVista: ["tv_rev"] };
+      const linhas = [{ tipoValorId: "tv_rev", valorUnit: "80,00", valores: vals }, { tipoValorId: "tv_pa", valorUnit: "115,00", valores: vals }];
+      const credito = ajustarPrecos(linhas, S, false, fmt);
+      expect(credito.linhas.map((l) => l.tipoValorId)).toEqual(["tv_pa", "tv_pa"]);
+      expect(ajustarPrecos(credito.linhas, S, true, fmt).trocados).toBe(0);
+    });
   });
 });
