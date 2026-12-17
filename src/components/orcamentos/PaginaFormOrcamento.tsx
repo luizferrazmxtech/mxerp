@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { centrosDeCustoUsados } from "@/lib/documentos/centros";
 import { prisma } from "@/lib/db";
+import { tabelasDaForma } from "@/lib/veiculos/precos";
 import { usuarioAtual } from "@/lib/auth/atual";
 import { colunasVisiveis } from "@/lib/ui/colunas";
 import { proximoNumeroOrcamento } from "@/lib/orcamentos/orcamentos";
@@ -22,7 +23,7 @@ export default async function PaginaFormOrcamento({ tipo, id }: { tipo?: "PRODUT
   const [vendedores, situacoes, formas, tiposValor, campos, centros, proximo, cfg, canais] = await Promise.all([
     prisma.usuario.findMany({ where: { ativo: true }, select: { id: true, nome: true }, orderBy: { nome: "asc" } }),
     prisma.situacaoOrcamento.findMany({ orderBy: { ordem: "asc" }, select: { id: true, nome: true } }),
-    prisma.formaPagamento.findMany({ where: { ativa: true }, select: { id: true, nome: true, tPag: true, taxa: true, taxas: true }, orderBy: { nome: "asc" } }).then((fs) => fs.map((f) => ({ ...f, taxa: Number(f.taxa) }))),
+    prisma.formaPagamento.findMany({ where: { ativa: true }, select: { id: true, nome: true, tPag: true, taxa: true, taxas: true, precoAVista: true }, orderBy: { nome: "asc" } }).then((fs) => fs.map((f) => ({ ...f, taxa: Number(f.taxa) }))),
     prisma.tipoValor.findMany({ orderBy: [{ padrao: "desc" }, { nome: "asc" }], select: { id: true, nome: true, padrao: true } }),
     prisma.campoExtra.findMany({ where: { entidade: "ORCAMENTO" }, orderBy: [{ ordem: "asc" }, { nome: "asc" }], select: { id: true, nome: true } }),
     centrosDeCustoUsados("orcamento"),
@@ -72,7 +73,7 @@ export default async function PaginaFormOrcamento({ tipo, id }: { tipo?: "PRODUT
   return (
     <Pagina titulo={`${acao} orçamento`} trilha={[{ rotulo: "Orçamentos", href: "/orcamentos" }, { rotulo: acao }]}>
       <FormOrcamento inicial={inicial}
-        op={{ vendedores, situacoes, formas, tiposValor, campos, centros: centros, canais: canalLista(canais.map((c) => c.nome), inicial.canal), freteMelhorEnvio: await freteAtivo() }}
+        op={{ vendedores, situacoes, formas, tiposValor, campos, centros: centros, canais: canalLista(canais.map((c) => c.nome), inicial.canal), freteMelhorEnvio: await freteAtivo(), tabelasForma: await tabelasDaForma() }}
         vis={{
           dados: colunasVisiveis(u?.preferencias, "orcamento-campos", CAMPOS_DADOS, CAMPOS_DADOS.map((c) => c.chave)),
           itens: colunasVisiveis(u?.preferencias, "orcamento-itens", COLUNAS_ITENS, COLUNAS_ITENS.map((c) => c.chave)),

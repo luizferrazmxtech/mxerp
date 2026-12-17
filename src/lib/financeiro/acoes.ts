@@ -156,6 +156,7 @@ export async function salvarFormaPagamentoAcao(_: Resultado, form: FormData): Pr
     nome, tPag, taxa, diasPrazo: Math.max(0, Math.trunc(lerNumero(str(form.get("diasPrazo"))) ?? 0)), ativa: form.get("ativa") !== "0",
     contaBancariaId: str(form.get("contaBancariaId")) || null, categoriaTaxaId: str(form.get("categoriaTaxaId")) || null,
     boletoInter: form.get("boletoInter") === "1", carteiraFornecedor: form.get("carteiraFornecedor") === "1", taxas: taxas as unknown as Prisma.InputJsonValue,
+    precoAVista: form.get("precoAVista") === "1",
     permuta: form.get("permuta") === "1", categoriaPermutaId: form.get("permuta") === "1" ? str(form.get("categoriaPermutaId")) || null : null,
   };
   if (data.permuta && (data.boletoInter || data.carteiraFornecedor)) return { ok: false, mensagem: "Troca / permuta não combina com boleto nem com carteira do fornecedor: deixe só uma das opções" };

@@ -12,9 +12,16 @@ import PixPdv from "@/components/pagseguro/PixPdv";
 import BuscaPessoa from "@/components/orcamentos/BuscaPessoa";
 import CupomFinal from "./CupomFinal";
 import type { PessoaBusca } from "@/lib/cadastros/tipos";
+import { precoPelaForma, valeAVista } from "@/lib/itens/precoForma";
 
-type Item = { produtoId: string; codigo: string; nome: string; locais: string | null; quantidade: number; valorUnit: number };
+type Item = { produtoId: string; codigo: string; nome: string; locais: string | null; quantidade: number; valorUnit: number;
+  /** empresa com tabela à vista/parcelado: os dois preços do produto; a forma de pagamento escolhe qual vale */
+  precos?: { avista: number; parcelado: number | null };
+  /** valor digitado à mão no caixa: a troca de forma de pagamento não mexe mais nele */
+  manual?: boolean };
 const brl = (n: number) => n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+/** Preço com que o produto entra no caixa: o padrão, ou o à vista/parcelado conforme a forma de pagamento. */
+const precoDe = (p: LinhaEstoque, aVista: boolean | null) => (p.precoAVista === undefined ? p.precoVenda : precoPelaForma({ avista: p.precoAVista, parcelado: p.precoParcelado ?? null }, aVista));
 
 function Tecla({ k, children }: { k: string; children: React.ReactNode }) {
   return <span className="whitespace-nowrap"><kbd className="rounded border bg-slate-50 px-1.5 text-[11px]">{k}</kbd> {children}</span>;
@@ -40,6 +47,16 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
 
   const total = Math.round((itens.reduce((s, i) => s + i.quantidade * i.valorUnit, 0) - desconto) * 100) / 100;
   const unidades = itens.reduce((s, i) => s + i.quantidade, 0);
+  // preço à vista só quando todas as formas escolhidas aceitam (dinheiro, débito, Pix); senão, o preço parcelado
+  const usadas = pagamentos.filter((p) => p.valor > 0);
+  const aVista = valeAVista((usadas.length ? usadas : pagamentos).map((p) => formas.find((f) => f.id === p.formaPagamentoId)));
+  const aVistaAgora = useRef(aVista);
+  aVistaAgora.current = aVista;
+  useEffect(() => {
+    setItens((atual) => (atual.some((i) => i.precos && !i.manual && i.valorUnit !== precoPelaForma(i.precos, aVista))
+      ? atual.map((i) => (i.precos && !i.manual ? { ...i, valorUnit: precoPelaForma(i.precos, aVista) } : i)) : atual));
+  }, [aVista]);
+  const parcelados = aVista === false ? itens.filter((i) => i.precos && !i.manual && i.precos.parcelado && i.precos.parcelado !== i.precos.avista).length : 0;
 
   useEffect(() => {
     if (q.trim().length < 2) { setOpcoes([]); return; }
@@ -72,7 +89,8 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
     setItens((atual) => {
       const ja = atual.find((i) => i.produtoId === p.id);
       if (ja) return atual.map((i) => (i.produtoId === p.id ? { ...i, quantidade: i.quantidade + 1 } : i));
-      return [...atual, { produtoId: p.id, codigo: p.codigo, nome: p.nome, locais: p.locais, quantidade: 1, valorUnit: p.precoVenda }];
+      return [...atual, { produtoId: p.id, codigo: p.codigo, nome: p.nome, locais: p.locais, quantidade: 1, valorUnit: precoDe(p, aVistaAgora.current),
+        precos: p.precoAVista === undefined ? undefined : { avista: p.precoAVista, parcelado: p.precoParcelado ?? null } }];
     });
     setQ(""); setOpcoes([]); setResultado(null);
     busca.current?.focus();
@@ -135,7 +153,7 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
                 {opcoes.map((o, i) => (
                   <li key={o.id}>
                     <button type="button" onMouseEnter={() => setFoco(i)} onClick={() => incluir(o)} className={`block w-full border-b border-slate-100 px-3 py-2 text-left text-[13px] ${i === foco ? "bg-slate-100" : fundoEstoque(o.situacao)}`}>
-                      <LinhaItemBusca codigo={o.codigo} nome={o.nome} unidade={o.unidade} valor={o.precoVenda} disponivel={o.disponivel} situacao={o.situacao} minimo={o.minimo} extra={o.locais ?? "sem local"} />
+                      <LinhaItemBusca codigo={o.codigo} nome={o.nome} unidade={o.unidade} valor={precoDe(o, aVista)} disponivel={o.disponivel} situacao={o.situacao} minimo={o.minimo} extra={o.locais ?? "sem local"} />
                     </button>
                   </li>
                 ))}
@@ -154,7 +172,7 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
                     <td><input className="campo py-1 text-right" type="number" min={0.001} step="any" value={i.quantidade}
                       onChange={(e) => setItens(itens.map((x, j) => (j === k ? { ...x, quantidade: Number(e.target.value) } : x)))} /></td>
                     <td><input className="campo py-1 text-right" type="number" step="0.01" value={i.valorUnit}
-                      onChange={(e) => setItens(itens.map((x, j) => (j === k ? { ...x, valorUnit: Number(e.target.value) } : x)))} /></td>
+                      onChange={(e) => setItens(itens.map((x, j) => (j === k ? { ...x, valorUnit: Number(e.target.value), manual: true } : x)))} /></td>
                     <td className="text-right">{brl(i.quantidade * i.valorUnit)}</td>
                     <td><button className="btn-icone text-red-600" title="Remover" onClick={() => setItens(itens.filter((_, j) => j !== k))}><Icone nome="excluir" size={13} /></button></td>
                   </tr>
@@ -179,6 +197,7 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
             <span className="text-[13px] text-slate-500">Total</span>
             <span className="text-[34px] font-semibold leading-none">{brl(total)}</span>
           </div>
+          {parcelados > 0 && <p className="rounded border border-sky-300 bg-sky-50 px-2 py-1 text-[12px] text-sky-900">Preço parcelado em {parcelados} item(ns): há forma de pagamento sem preço à vista. Só com {formas.filter((f) => f.precoAVista).map((f) => f.nome).join(", ") || "as formas marcadas"} vale o preço à vista.</p>}
           <Pagamentos key={chave} formas={formas} total={total} onChange={setPagamentos} />
           <button className="btn w-full py-3 text-[16px]" disabled={!itens.length || pendente || total <= 0} onClick={() => fechar()}>
             {pendente ? "Finalizando…" : "Finalizar venda (F8)"}

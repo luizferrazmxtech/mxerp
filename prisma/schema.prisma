@@ -1892,6 +1892,9 @@ model FormaPagamento {
   /// recebido e as duas são compensadas uma com a outra (src/lib/financeiro/permuta.ts)
   permuta            Boolean            @default(false)
   categoriaPermutaId String? // plano de contas da conta a pagar do bem recebido (vazio = "Compra de mercadorias (estoque)")
+  /// venda, OS, orçamento e PDV: só com formas marcadas vale o preço da tabela "à vista"; com qualquer outra, os
+  /// itens usam a tabela "parcelado" (src/lib/itens/precoForma.ts). Dinheiro, débito e Pix nascem marcadas.
+  precoAVista        Boolean            @default(false)
   pagamentos         VendaPagamento[]
   lancamentos        Lancamento[]
   orcamentos         Orcamento[]

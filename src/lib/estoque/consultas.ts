@@ -11,6 +11,9 @@ export type LinhaEstoque = {
   nome: string;
   unidade: string;
   precoVenda: number;
+  /** só no PDV de empresa com tabela à vista/parcelado: os dois preços, para a forma de pagamento escolher */
+  precoAVista?: number;
+  precoParcelado?: number | null;
   fisico: number;
   reservado: number;
   falta: number;

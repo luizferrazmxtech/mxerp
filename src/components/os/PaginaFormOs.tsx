@@ -1,6 +1,7 @@
 import { notFound } from "next/navigation";
 import { centrosDeCustoUsados } from "@/lib/documentos/centros";
 import { prisma } from "@/lib/db";
+import { tabelasDaForma } from "@/lib/veiculos/precos";
 import { usuarioAtual } from "@/lib/auth/atual";
 import { lojaAtual } from "@/lib/empresa/atual";
 import { colunasVisiveis } from "@/lib/ui/colunas";
@@ -24,7 +25,7 @@ export default async function PaginaFormOs({ id, clienteId }: { id?: string; cli
   const [usuarios, situacoes, formas, tiposValor, campos, centros, proximo, cfg, canais, padrao, equipes] = await Promise.all([
     prisma.usuario.findMany({ where: { ativo: true }, select: { id: true, nome: true, papel: true, tecnico: true }, orderBy: { nome: "asc" } }),
     prisma.situacaoOsConfig.findMany({ orderBy: { ordem: "asc" } }),
-    prisma.formaPagamento.findMany({ where: { ativa: true }, select: { id: true, nome: true, tPag: true, taxa: true, taxas: true }, orderBy: { nome: "asc" } }).then((fs) => fs.map((f) => ({ ...f, taxa: Number(f.taxa) }))),
+    prisma.formaPagamento.findMany({ where: { ativa: true }, select: { id: true, nome: true, tPag: true, taxa: true, taxas: true, precoAVista: true }, orderBy: { nome: "asc" } }).then((fs) => fs.map((f) => ({ ...f, taxa: Number(f.taxa) }))),
     prisma.tipoValor.findMany({ orderBy: [{ padrao: "desc" }, { nome: "asc" }], select: { id: true, nome: true, padrao: true } }),
     prisma.campoExtra.findMany({ where: { entidade: "OS" }, orderBy: [{ ordem: "asc" }, { nome: "asc" }], select: { id: true, nome: true } }),
     centrosDeCustoUsados("os"),
@@ -103,7 +104,7 @@ export default async function PaginaFormOs({ id, clienteId }: { id?: string; cli
     <Pagina titulo={`${acao} OS`} trilha={[{ rotulo: "Ordens de serviços", href: "/os" }, { rotulo: acao }]}>
       <FormOrcamento inicial={inicial} modo="os"
         op={{ vendedores: usuarios, tecnicos: tecnicos.length ? tecnicos : usuarios, equipes, carros, situacoes: situacoes.map((s) => ({ id: s.id, nome: `${s.nome} (${avisoSituacaoOs(s)})` })), formas, tiposValor, campos,
-          centros: centros, canais: canalLista(canais.map((c) => c.nome), inicial.canal), empresas, obras }}
+          centros: centros, canais: canalLista(canais.map((c) => c.nome), inicial.canal), empresas, obras, tabelasForma: await tabelasDaForma() }}
         vis={{
           dados: colunasVisiveis(u?.preferencias, "os-campos", CAMPOS_OS, CAMPOS_OS.map((c) => c.chave)),
           itens: colunasVisiveis(u?.preferencias, "os-itens", COLUNAS_ITENS, COLUNAS_ITENS.map((c) => c.chave)),
