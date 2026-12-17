@@ -22,6 +22,15 @@ export async function daLojaAtual<T extends { empresaId: string | null }>(r: T |
   return loja && r.empresaId && r.empresaId !== loja ? null : r;
 }
 
+/**
+ * Das tabelas de valor de venda, só as que valem na loja atual (tabela sem loja marcada vale em todas). `usadas` são
+ * as tabelas dos itens de um documento já gravado: continuam na lista para o item não perder a tabela ao editar.
+ */
+export async function tabelasDaLoja<T extends { id: string; lojas: string[] }>(tipos: T[], usadas: (string | null | undefined)[] = []): Promise<T[]> {
+  const loja = await lojaAtualId();
+  return tipos.filter((t) => !loja || !t.lojas.length || t.lojas.includes(loja) || usadas.includes(t.id));
+}
+
 /** Tabelas de valor de venda marcadas como "à vista" e "parcelado" que valem na loja atual. */
 export async function tabelasDeUso() {
   const loja = await lojaAtualId();
