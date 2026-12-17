@@ -78,7 +78,12 @@ export async function salvarTipoValorAcao(_: Resultado, f: FormData): Promise<Re
   const id = txt(f, "id"), nome = txt(f, "nome"), lucro = lerNumero(txt(f, "lucro")) ?? 0;
   const padrao = f.get("padrao") === "1", porRegras = f.get("porRegras") === "1", lojas = f.getAll("lojas").map(String);
   const uso = ["AVISTA", "PARCELADO"].includes(txt(f, "uso")) ? txt(f, "uso") : "";
+  // só aceita as formas de pagamento com preço à vista (a de uso à vista já é assim)
+  const soAVista = f.get("soAVista") === "1" && uso !== "AVISTA";
   if (!nome) return { ok: false, mensagem: "Informe o nome" };
+  if (soAVista && uso === "PARCELADO") return { ok: false, mensagem: "A tabela parcelada é a que recebe os produtos quando a forma de pagamento não é à vista: ela precisa aceitar todas as formas." };
+  if (soAVista && padrao && !(await prisma.tipoValor.count({ where: { uso: "PARCELADO", NOT: id ? { id } : undefined } })))
+    return { ok: false, mensagem: "A tabela padrão só pode aceitar só Pix, dinheiro e débito se existir uma tabela parcelada para receber os produtos nas outras formas. Marque antes outra tabela como parcelada." };
   if (uso) {
     // uma tabela à vista e uma parcelada por loja: é por esse uso que a lista de produtos e as propostas acham o preço
     const outra = (await prisma.tipoValor.findMany({ where: { uso }, select: { id: true, nome: true, lojas: true } }))
@@ -92,7 +97,7 @@ export async function salvarTipoValorAcao(_: Resultado, f: FormData): Promise<Re
   try {
     await prisma.$transaction(async (tx) => {
       if (padrao) await tx.tipoValor.updateMany({ where: { padrao: true, NOT: id ? { id } : undefined }, data: { padrao: false } });
-      const t = id ? await tx.tipoValor.update({ where: { id }, data: { nome, lucro, padrao, porRegras, lojas, uso } }) : await tx.tipoValor.create({ data: { nome, lucro, padrao, porRegras, lojas, uso } });
+      const t = id ? await tx.tipoValor.update({ where: { id }, data: { nome, lucro, padrao, porRegras, lojas, uso, soAVista } }) : await tx.tipoValor.create({ data: { nome, lucro, padrao, porRegras, lojas, uso, soAVista } });
       if (padrao) {
         // o valor padrão é o preço que vai para vendas, OS e PDV
         await tx.$executeRaw`UPDATE "Produto" p SET "precoVenda" = v.valor FROM "ProdutoValor" v WHERE v."produtoId" = p.id AND v."tipoValorId" = ${t.id}`;

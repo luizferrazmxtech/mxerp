@@ -7,14 +7,30 @@
  * crédito, boleto, financiamento…), usam a parcelada.
  */
 
-/** As duas tabelas em jogo. Loja só com tabela à vista: a parcelada é a padrão; só com parcelada: a à vista é a padrão. */
-export type TabelasPorForma = { avista: string; parcelado: string };
+/**
+ * As tabelas em jogo. Loja só com tabela à vista: a parcelada é a padrão; só com parcelada: a à vista é a padrão.
+ * `soAVista` são as outras tabelas que só aceitam as formas com preço à vista (ex.: "Revenda" só com Pix, dinheiro
+ * ou débito): com qualquer outra forma, os itens delas também vão para a parcelada. Loja sem o par à vista/parcelado
+ * mas com tabela restrita: `avista` e `parcelado` são a mesma tabela (a padrão), que é para onde os itens vão.
+ */
+export type TabelasPorForma = { avista: string; parcelado: string; soAVista?: string[] };
 
-export function tabelasPorForma(uso: { avista: string | null; parcelado: string | null }, padrao: string | null): TabelasPorForma | null {
-  if (!uso.avista && !uso.parcelado) return null;
+export function tabelasPorForma(uso: { avista: string | null; parcelado: string | null }, padrao: string | null, restritas: string[] = []): TabelasPorForma | null {
   const avista = uso.avista ?? padrao, parcelado = uso.parcelado ?? padrao;
-  return avista && parcelado && avista !== parcelado ? { avista, parcelado } : null;
+  const par = (uso.avista || uso.parcelado) && avista && parcelado && avista !== parcelado ? { avista, parcelado } : null;
+  // restrita que já é o destino (a parcelada ou a padrão) não tem para onde ir: fica sem restrição
+  const destino = par?.parcelado ?? padrao;
+  const soAVista = [...new Set(restritas)].filter((id) => id !== destino && id !== par?.avista);
+  if (par) return soAVista.length ? { ...par, soAVista } : par;
+  return soAVista.length && destino ? { avista: destino, parcelado: destino, soAVista } : null;
 }
+
+/** A empresa tem o par de tabelas à vista × parcelado (e não só tabela restrita)? */
+export const temParAVista = (t: TabelasPorForma | null | undefined): t is TabelasPorForma => !!t && t.avista !== t.parcelado;
+
+/** A tabela só pode ser usada com as formas de pagamento com preço à vista? */
+export const exigeAVista = (t: TabelasPorForma | null | undefined, tipoValorId: string) =>
+  !!t && ((t.avista !== t.parcelado && tipoValorId === t.avista) || !!t.soAVista?.includes(tipoValorId));
 
 /**
  * true = todas as formas escolhidas aceitam o preço à vista; false = alguma não aceita; null = nenhuma forma
@@ -29,7 +45,7 @@ export function valeAVista(formas: ({ precoAVista?: boolean } | undefined)[]): b
 export function tabelaDoItem(tipoValorId: string, tabelas: TabelasPorForma | null | undefined, vale: boolean | null): string {
   if (!tabelas || vale === null) return tipoValorId;
   if (vale && tipoValorId === tabelas.parcelado) return tabelas.avista;
-  if (!vale && tipoValorId === tabelas.avista) return tabelas.parcelado;
+  if (!vale && exigeAVista(tabelas, tipoValorId)) return tabelas.parcelado;
   return tipoValorId;
 }
 
@@ -37,17 +53,20 @@ type Linha = { tipoValorId: string; valorUnit: string; valores?: { tipoValorId: 
 const numero = (s: string) => Number(s.replace(/\./g, "").replace(",", ".")) || 0;
 
 /**
- * Passa os itens da tabela à vista para a parcelada (ou de volta) quando a forma de pagamento muda.
+ * Passa os itens da tabela à vista (e das tabelas que só aceitam forma à vista) para a parcelada quando a forma de
+ * pagamento muda; de volta, os da parcelada vão para a à vista (a tabela restrita o usuário escolhe de novo).
  * Fica como está: item em outra tabela, item avulso, item com valor digitado à mão (diferente do valor da tabela
  * em que está) e item sem valor na tabela de destino (`semPreco`).
  */
 export function ajustarPrecos<L extends Linha>(linhas: L[], tabelas: TabelasPorForma | null | undefined, vale: boolean | null, fmt: (v: number) => string) {
   let trocados = 0, semPreco = 0, manuais = 0;
   if (!tabelas || vale === null) return { linhas, trocados, semPreco, manuais };
-  const origem = vale ? tabelas.parcelado : tabelas.avista, destino = vale ? tabelas.avista : tabelas.parcelado;
+  const destino = vale ? tabelas.avista : tabelas.parcelado;
+  // com forma à vista, voltam os itens da parcelada; sem ela, saem os da à vista e os das tabelas restritas
+  const sai = (id: string) => (vale ? id === tabelas.parcelado && id !== destino : exigeAVista(tabelas, id));
   const novas = linhas.map((l) => {
-    if (l.avulso || l.tipoValorId !== origem || !l.valores) return l;
-    const atual = l.valores.find((v) => v.tipoValorId === origem)?.valor;
+    if (l.avulso || !sai(l.tipoValorId) || !l.valores) return l;
+    const atual = l.valores.find((v) => v.tipoValorId === l.tipoValorId)?.valor;
     if (atual === undefined || Math.abs(atual - numero(l.valorUnit)) > 0.005) { manuais++; return l; }
     const novo = l.valores.find((v) => v.tipoValorId === destino)?.valor ?? 0;
     if (!(novo > 0)) { semPreco++; return l; }

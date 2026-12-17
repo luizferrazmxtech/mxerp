@@ -416,6 +416,7 @@ model TipoValor {
   padrao    Boolean        @default(false) // o valor padrão vai para Produto.precoVenda
   lojas     String[]
   uso       String         @default("") // "" geral | AVISTA (Pix, débito e dinheiro) | PARCELADO (cartão parcelado e financiamento)
+  soAVista  Boolean        @default(false) // só aceita as formas de pagamento com preço à vista (FormaPagamento.precoAVista); a de uso AVISTA já é assim
   valores   ProdutoValor[]
 }
 

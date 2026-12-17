@@ -39,10 +39,17 @@ export async function tabelasDeUso() {
   return { avista: vale.find((t) => t.uso === "AVISTA") ?? null, parcelado: vale.find((t) => t.uso === "PARCELADO") ?? null };
 }
 
-/** As tabelas "à vista" e "parcelado" que a forma de pagamento escolhe na loja atual (null = a loja não usa isso). */
+/**
+ * As tabelas "à vista" e "parcelado" que a forma de pagamento escolhe na loja atual, mais as tabelas marcadas para
+ * aceitar só as formas com preço à vista (null = a loja não usa nada disso).
+ */
 export async function tabelasDaForma(): Promise<TabelasPorForma | null> {
-  const [uso, padrao] = await Promise.all([tabelasDeUso(), prisma.tipoValor.findFirst({ orderBy: [{ padrao: "desc" }, { nome: "asc" }], select: { id: true } })]);
-  return tabelasPorForma({ avista: uso.avista?.id ?? null, parcelado: uso.parcelado?.id ?? null }, padrao?.id ?? null);
+  const [uso, padrao, restritas] = await Promise.all([
+    tabelasDeUso(),
+    prisma.tipoValor.findFirst({ orderBy: [{ padrao: "desc" }, { nome: "asc" }], select: { id: true } }),
+    prisma.tipoValor.findMany({ where: { soAVista: true }, select: { id: true, lojas: true } }).then((l) => tabelasDaLoja(l)),
+  ]);
+  return tabelasPorForma({ avista: uso.avista?.id ?? null, parcelado: uso.parcelado?.id ?? null }, padrao?.id ?? null, restritas.map((t) => t.id));
 }
 
 export type PrecosProduto = { avista: number | null; parcelado: number | null };
