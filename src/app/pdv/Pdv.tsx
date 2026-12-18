@@ -12,7 +12,8 @@ import PixPdv from "@/components/pagseguro/PixPdv";
 import BuscaPessoa from "@/components/orcamentos/BuscaPessoa";
 import CupomFinal from "./CupomFinal";
 import type { PessoaBusca } from "@/lib/cadastros/tipos";
-import { precoPelaForma, valeAVista } from "@/lib/itens/precoForma";
+import { aVistaNoPdv, precoPelaForma, valeAVista, type TabelaPdv } from "@/lib/itens/precoForma";
+import { descontoEmReais, trocarTipoDesconto, type TipoDesconto } from "@/lib/pdv/desconto";
 
 type Item = { produtoId: string; codigo: string; nome: string; locais: string | null; quantidade: number; valorUnit: number;
   /** empresa com tabela à vista/parcelado: os dois preços do produto; a forma de pagamento escolhe qual vale */
@@ -27,13 +28,15 @@ function Tecla({ k, children }: { k: string; children: React.ReactNode }) {
   return <span className="whitespace-nowrap"><kbd className="rounded border bg-slate-50 px-1.5 text-[11px]">{k}</kbd> {children}</span>;
 }
 
-export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = true, podeCancelar = false, podeNfce = true, empresa = null }: { podeNfce?: boolean; empresa?: { id: string; nome: string; cnpj: string } | null; formas: Forma[]; caixa: { numero: number | null; operador: string; abertoEm: string; vendas: number; total: number }; podeDesconto?: boolean; podeSangria?: boolean; podeCancelar?: boolean }) {
+export default function Pdv({ formas, caixa, temTabelas = false, podeDesconto = true, podeSangria = true, podeCancelar = false, podeNfce = true, empresa = null }: { podeNfce?: boolean; empresa?: { id: string; nome: string; cnpj: string } | null; /** a empresa tem tabela à vista e parcelado: o operador escolhe qual vale (padrão parcelado) */ temTabelas?: boolean; formas: Forma[]; caixa: { numero: number | null; operador: string; abertoEm: string; vendas: number; total: number }; podeDesconto?: boolean; podeSangria?: boolean; podeCancelar?: boolean }) {
   const router = useRouter();
   const [q, setQ] = useState("");
   const [opcoes, setOpcoes] = useState<LinhaEstoque[]>([]);
   const [foco, setFoco] = useState(0);
   const [itens, setItens] = useState<Item[]>([]);
-  const [desconto, setDesconto] = useState(0);
+  const [descontoDigitado, setDescontoDigitado] = useState(0);
+  const [tipoDesconto, setTipoDesconto] = useState<TipoDesconto>("PCT"); // padrão em %, F9 troca para R$
+  const [tabela, setTabela] = useState<TabelaPdv>("PARCELADO"); // padrão parcelado, F7 troca para à vista
   const [pagamentos, setPagamentos] = useState<LinhaPag[]>([]);
   const [resultado, setResultado] = useState<ResultadoSimples>(null);
   const [chave, setChave] = useState(0); // recria o editor de pagamentos depois de cada venda
@@ -45,18 +48,22 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
   const busca = useRef<HTMLInputElement>(null);
   const campoDesconto = useRef<HTMLInputElement>(null);
 
-  const total = Math.round((itens.reduce((s, i) => s + i.quantidade * i.valorUnit, 0) - desconto) * 100) / 100;
+  const subtotal = Math.round(itens.reduce((s, i) => s + i.quantidade * i.valorUnit, 0) * 100) / 100;
+  const desconto = descontoEmReais(subtotal, descontoDigitado, tipoDesconto);
+  const total = Math.round((subtotal - desconto) * 100) / 100;
   const unidades = itens.reduce((s, i) => s + i.quantidade, 0);
   // preço à vista só quando todas as formas escolhidas aceitam (dinheiro, débito, Pix); senão, o preço parcelado
   const usadas = pagamentos.filter((p) => p.valor > 0);
-  const aVista = valeAVista((usadas.length ? usadas : pagamentos).map((p) => formas.find((f) => f.id === p.formaPagamentoId)));
+  const valeForma = valeAVista((usadas.length ? usadas : pagamentos).map((p) => formas.find((f) => f.id === p.formaPagamentoId)));
+  // a tabela escolhida manda; à vista só se as formas aceitarem (com cartão de crédito volta para o parcelado)
+  const aVista = temTabelas ? aVistaNoPdv(tabela, valeForma) : valeForma;
   const aVistaAgora = useRef(aVista);
   aVistaAgora.current = aVista;
   useEffect(() => {
     setItens((atual) => (atual.some((i) => i.precos && !i.manual && i.valorUnit !== precoPelaForma(i.precos, aVista))
       ? atual.map((i) => (i.precos && !i.manual ? { ...i, valorUnit: precoPelaForma(i.precos, aVista) } : i)) : atual));
   }, [aVista]);
-  const parcelados = aVista === false ? itens.filter((i) => i.precos && !i.manual && i.precos.parcelado && i.precos.parcelado !== i.precos.avista).length : 0;
+  const parcelados = temTabelas && tabela === "AVISTA" && valeForma === false ? itens.filter((i) => i.precos && !i.manual && i.precos.parcelado && i.precos.parcelado !== i.precos.avista).length : 0;
 
   useEffect(() => {
     if (q.trim().length < 2) { setOpcoes([]); return; }
@@ -78,6 +85,8 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
       if (e.key === "F2") { e.preventDefault(); busca.current?.focus(); }
       if (e.key === "F3") { e.preventDefault(); campoCliente.current?.querySelector<HTMLInputElement>("input.campo")?.focus(); }
       if (e.key === "F4") { e.preventDefault(); campoDesconto.current?.focus(); campoDesconto.current?.select(); }
+      if (e.key === "F7" && temTabelas) { e.preventDefault(); setTabela((t) => (t === "AVISTA" ? "PARCELADO" : "AVISTA")); }
+      if (e.key === "F9" && podeDesconto) { e.preventDefault(); trocarDesconto(); campoDesconto.current?.focus(); }
       if (e.key === "F8") { e.preventDefault(); fechar(); }
       if (e.key === "F10") { e.preventDefault(); router.push("/pdv?acao=fechar"); }
     };
@@ -96,6 +105,11 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
     busca.current?.focus();
   }
 
+  function trocarDesconto() {
+    setDescontoDigitado(trocarTipoDesconto(subtotal, descontoDigitado, tipoDesconto));
+    setTipoDesconto((t) => (t === "PCT" ? "RS" : "PCT"));
+  }
+
   function fechar(cobrancaPixId?: string) {
     if (!itens.length || pendente || total <= 0) return;
     const soma = (ok: (f: Forma | undefined) => boolean | undefined) => Math.round(pagamentos.filter((p) => p.valor > 0 && ok(formas.find((f) => f.id === p.formaPagamentoId))).reduce((s, p) => s + p.valor, 0) * 100) / 100;
@@ -112,7 +126,7 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
       setPixValor(null);
       setResultado(r);
       if (r?.ok) {
-        setItens([]); setDesconto(0); setCliente(null); setChave((k) => k + 1); router.refresh();
+        setItens([]); setDescontoDigitado(0); setTipoDesconto("PCT"); setTabela("PARCELADO"); setCliente(null); setChave((k) => k + 1); router.refresh();
         if (r.vendaId) setCupom({ vendaId: r.vendaId, numero: r.numero }); else busca.current?.focus();
       }
     });
@@ -189,15 +203,36 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
             <BuscaPessoa key={chave} papel="cliente" inicial={cliente} onEscolher={setCliente} placeholder="Consumidor final: digite nome, CPF/CNPJ ou telefone" />
           </div>
           <div className="flex justify-between text-[13px] text-slate-600"><span>{itens.length} item(ns) · {unidades} un.</span></div>
-          <div className="flex items-center justify-between text-[13px]">
+          {temTabelas && (
+            <div className="flex items-center justify-between text-[13px]">
+              <span>Tabela (F7)</span>
+              <div className="flex overflow-hidden rounded border" role="group" aria-label="Tabela de preço">
+                {(["AVISTA", "PARCELADO"] as const).map((t) => (
+                  <button key={t} type="button" onClick={() => setTabela(t)} aria-pressed={tabela === t}
+                    className={`px-3 py-1 ${tabela === t ? "bg-slate-800 text-white" : "bg-white text-slate-700 hover:bg-slate-50"}`}>
+                    {t === "AVISTA" ? "À vista" : "Parcelado"}
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
+          <div className="flex items-center justify-between gap-2 text-[13px]">
             <span>Desconto (F4)</span>
-            <input ref={campoDesconto} disabled={!podeDesconto} title={podeDesconto ? undefined : "Sem permissão para dar desconto"} className="campo w-28 py-1 text-right" type="number" step="0.01" value={desconto || ""} onChange={(e) => setDesconto(Number(e.target.value))} />
+            <div className="flex items-center gap-1">
+              {tipoDesconto === "PCT" && desconto > 0 && <span className="text-[12px] text-slate-500">{brl(desconto)}</span>}
+              <button type="button" disabled={!podeDesconto} onClick={() => { trocarDesconto(); campoDesconto.current?.focus(); }}
+                title="Trocar entre % e R$ (F9)" className="rounded border bg-white px-2 py-1 font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-50">
+                {tipoDesconto === "PCT" ? "%" : "R$"}
+              </button>
+              <input ref={campoDesconto} disabled={!podeDesconto} title={podeDesconto ? undefined : "Sem permissão para dar desconto"} className="campo w-24 py-1 text-right" type="number" min={0} max={tipoDesconto === "PCT" ? 100 : undefined} step="0.01"
+                placeholder={tipoDesconto === "PCT" ? "%" : "R$"} value={descontoDigitado || ""} onChange={(e) => setDescontoDigitado(Number(e.target.value))} />
+            </div>
           </div>
           <div className="flex items-end justify-between border-t pt-3">
             <span className="text-[13px] text-slate-500">Total</span>
             <span className="text-[34px] font-semibold leading-none">{brl(total)}</span>
           </div>
-          {parcelados > 0 && <p className="rounded border border-sky-300 bg-sky-50 px-2 py-1 text-[12px] text-sky-900">Preço parcelado em {parcelados} item(ns): há forma de pagamento sem preço à vista. Só com {formas.filter((f) => f.precoAVista).map((f) => f.nome).join(", ") || "as formas marcadas"} vale o preço à vista.</p>}
+          {parcelados > 0 && <p className="rounded border border-sky-300 bg-sky-50 px-2 py-1 text-[12px] text-sky-900">Preço parcelado em {parcelados} item(ns): há forma de pagamento sem preço à vista. Só com {formas.filter((f) => f.precoAVista).map((f) => f.nome).join(", ") || "as formas marcadas"} vale a tabela à vista.</p>}
           <Pagamentos key={chave} formas={formas} total={total} onChange={setPagamentos} />
           <button className="btn w-full py-3 text-[16px]" disabled={!itens.length || pendente || total <= 0} onClick={() => fechar()}>
             {pendente ? "Finalizando…" : "Finalizar venda (F8)"}
@@ -216,7 +251,8 @@ export default function Pdv({ formas, caixa, podeDesconto = true, podeSangria = 
       {cupom && <CupomFinal vendaId={cupom.vendaId} numero={cupom.numero} podeNfce={podeNfce} onVoltar={() => { setCupom(null); setTimeout(() => busca.current?.focus(), 0); }} />}
       {pixValor != null && <PixPdv valor={pixValor.valor} provedor={pixValor.provedor} onPago={(id) => fechar(id)} onFechar={() => setPixValor(null)} />}
       <div className="mt-4 flex flex-wrap justify-center gap-x-6 gap-y-1 rounded-md border bg-white py-2 text-[12px] text-slate-600">
-        <Tecla k="F2">Buscar produto</Tecla><Tecla k="F3">Cliente</Tecla><Tecla k="F4">Desconto</Tecla><Tecla k="F8">Finalizar venda</Tecla>
+        <Tecla k="F2">Buscar produto</Tecla><Tecla k="F3">Cliente</Tecla><Tecla k="F4">Desconto</Tecla><Tecla k="F9">Desconto % / R$</Tecla>
+        {temTabelas && <Tecla k="F7">À vista / Parcelado</Tecla>}<Tecla k="F8">Finalizar venda</Tecla>
         <Tecla k="F10">Fechar caixa</Tecla><Tecla k="Esc">Limpar busca</Tecla>
       </div>
     </div>
